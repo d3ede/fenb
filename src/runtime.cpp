@@ -280,7 +280,8 @@ void Runtime::resetFrame() {
     invalidateDrawState();
 }
 bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle) {
-    if (!lost_ && !hudStarted_ && settings.enabled && (settings.sky || settings.fog) && !compare &&
+    if (!lost_ && !hudStarted_ && settings.enabled &&
+        (settings.sky || settings.fog || settings.terrainClouds) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && drawFVF_ == 0x152 && !particle.data &&
         !particle.buffered.indexed && particle.type == D3DPT_TRIANGLELIST &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
@@ -288,7 +289,8 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         if (SUCCEEDED(device_->GetTexture(0, texture.out())) && texture.p &&
             texture->GetType() == D3DRTYPE_TEXTURE &&
             grass_->isTerrainCloud(static_cast<IDirect3DTexture9 *>(texture.p))) {
-            effects_->sceneFX().beginTerrainCloud(settings, particle.buffered);
+            effects_->sceneFX().beginTerrainCloud(settings, particle.buffered,
+                                                   static_cast<IDirect3DTexture9 *>(texture.p));
             return false;
         }
     }

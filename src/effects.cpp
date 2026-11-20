@@ -33,7 +33,7 @@ void Effects::invalidate() {
     scene_.invalidate();
 }
 void Effects::idle(const Settings &s) {
-    if (!s.enabled || (!s.sky && s.nightFoliage <= 0)) {
+    if (!s.enabled || (!s.sky && !s.terrainClouds && s.nightFoliage <= 0)) {
         invalidate();
         return;
     }

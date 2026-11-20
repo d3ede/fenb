@@ -1,5 +1,6 @@
 #include "scene_fx.hpp"
 #include <generated/scene_shaders.hpp>
+#include "generated/terrain_cloud_art.hpp"
 #include "generated/emitter_catalog.hpp"
 #include "generated/foliage_catalog.hpp"
 #include "generated/grass_catalog.hpp"
@@ -136,6 +137,8 @@ void SceneFX::invalidate() {
     skyPS_.out();
     terrainCloudPS_.out();
     terrainCloudCoveragePS_.out();
+    terrainCloudArt_.out();
+    terrainCloudArtIndex_ = -1;
     terrainCloudCoverage_.clear();
     flarePS_.out();
     skyVS_.out();
@@ -191,6 +194,8 @@ size_t SceneFX::bytes() const {
         n += t.bytes();
     for (auto &t : emitterPosition_)
         n += t.bytes();
+    if (terrainCloudArt_.p)
+        n += sizeof(terrain_cloud_art::Data[0]);
     return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes();
 }
 void SceneFX::observe(const Settings &s) {
@@ -1394,8 +1399,49 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
     return true;
 }
 
-bool SceneFX::beginTerrainCloud(const Settings &s, const SurfaceDraw &draw) {
-    if (terrainCloudActive_)
+void SceneFX::bindTerrainCloudArt(const Settings &s, IDirect3DTexture9 *source) {
+    using namespace terrain_cloud_art;
+    const int style = int(s.terrainCloudStyle), tint = int(s.terrainCloudTint);
+    if (style < 0 || style >= int(StyleCount) || tint < 0 || tint >= int(TintCount) ||
+        source->GetLevelCount() != Levels)
+        return;
+    D3DSURFACE_DESC desc{};
+    if (FAILED(source->GetLevelDesc(0, &desc)) || desc.Width != Size || desc.Height != Size ||
+        (desc.Format != D3DFMT_DXT1 && desc.Format != D3DFMT_A8R8G8B8 && desc.Format != D3DFMT_X8R8G8B8))
+        return;
+
+    const int index = style * int(TintCount) + tint;
+    if (terrainCloudArtIndex_ != index) {
+        terrainCloudArtIndex_ = index;
+        terrainCloudArt_.out();
+        Com<IDirect3DTexture9> art;
+        if (FAILED(device_->CreateTexture(Size, Size, Levels, 0, D3DFMT_DXT1, D3DPOOL_MANAGED,
+                                          art.out(), nullptr)))
+            return;
+        const auto *data = reinterpret_cast<const BYTE *>(Data[index]);
+        for (UINT level = 0; level < Levels; ++level) {
+            const UINT rows = std::max(1u, (Size >> level) / 4);
+            const UINT bytes = rows * 8;
+            D3DLOCKED_RECT lock{};
+            if (FAILED(art->LockRect(level, &lock, nullptr, 0)))
+                return;
+            for (UINT y = 0; y < rows; ++y) {
+                memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch, data, bytes);
+                data += bytes;
+            }
+            if (FAILED(art->UnlockRect(level)))
+                return;
+        }
+        std::swap(terrainCloudArt_.p, art.p);
+    }
+    if (terrainCloudArt_.p && SUCCEEDED(device_->SetTexture(0, terrainCloudArt_))) {
+        source->AddRef();
+        terrainCloudOriginal_.p = source;
+    }
+}
+
+bool SceneFX::beginTerrainCloud(const Settings &s, const SurfaceDraw &draw, IDirect3DTexture9 *source) {
+    if (terrainCloudActive_ || terrainCloudOriginal_.p)
         return false;
     constexpr D3DRENDERSTATETYPE keys[] = {
         D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND
@@ -1409,6 +1455,8 @@ bool SceneFX::beginTerrainCloud(const Settings &s, const SurfaceDraw &draw) {
         state[4] != D3DBLEND_INVSRCALPHA || FAILED(device_->GetPixelShader(nativePS.out())) || nativePS.p)
         return false;
     terrainCloudSeen_ = true;
+    if (s.terrainClouds)
+        bindTerrainCloudArt(s, source);
     const bool enhance = s.sky && s.skyStrength > 0;
     if (!enhance && (!s.fog || !draw.primitives))
         return false;
@@ -1504,7 +1552,8 @@ bool SceneFX::beginTerrainCloud(const Settings &s, const SurfaceDraw &draw) {
             SUCCEEDED(vertices->GetDesc(&desc)) && !(desc.Usage & D3DUSAGE_DYNAMIC)) {
             auto command = std::make_unique<TerrainCloudDraw>();
             std::swap(command->vertices.p, vertices.p);
-            device_->GetTexture(0, command->texture.out());
+            source->AddRef();
+            command->texture.p = source;
             command->geometry = draw;
             command->offset = offset;
             command->stride = stride;
@@ -1585,6 +1634,10 @@ bool SceneFX::drawTerrainCloudCoverage() {
 }
 
 void SceneFX::endTerrainCloud() {
+    if (terrainCloudOriginal_.p) {
+        device_->SetTexture(0, terrainCloudOriginal_);
+        terrainCloudOriginal_.out();
+    }
     if (!terrainCloudActive_)
         return;
     device_->SetVertexShader(nullptr);

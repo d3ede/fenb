@@ -5,6 +5,9 @@
     "overrides": {
       "scene_high_quality": 1,
       "local_lighting": 1,
+      "terrain_clouds": 1,
+      "terrain_cloud_style": 0,
+      "terrain_cloud_tint": 0,
       "materials": 1,
       "material_strength": 0.85,
       "material_relief": 0.35,

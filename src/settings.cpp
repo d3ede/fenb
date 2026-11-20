@@ -135,6 +135,8 @@ void Settings::sanitize() {
 #undef SCENE_FLOAT
     grassQuality=std::round(grassQuality);
     grassStyle=std::round(grassStyle);
+    terrainCloudStyle = std::round(terrainCloudStyle);
+    terrainCloudTint = std::round(terrainCloudTint);
     skateTrailStyle=std::round(skateTrailStyle);
     skateParticleStyle=std::round(skateParticleStyle);
 }

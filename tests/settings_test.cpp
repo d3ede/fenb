@@ -33,6 +33,27 @@ int main() {
     }
     Settings s;
     {
+        Settings clouds;
+        const wchar_t *path = L"build/terrain-cloud-settings.ini";
+        FILE *legacy = _wfopen(path, L"wb");
+        CHECK(legacy && fputs("[SceneFX]\nsky=0\n", legacy) >= 0 && fclose(legacy) == 0);
+        CHECK(clouds.load(path) && !clouds.sky && !clouds.terrainClouds &&
+              clouds.terrainCloudStyle == 0 && clouds.terrainCloudTint == 0);
+        clouds.terrainClouds = true;
+        clouds.terrainCloudStyle = 2.8f;
+        clouds.terrainCloudTint = 1.9f;
+        clouds.language = Language::Spanish;
+        clouds.sanitize();
+        CHECK(clouds.terrainCloudStyle == 2 && clouds.terrainCloudTint == 2);
+        CHECK(clouds.save(path));
+        Settings loaded;
+        CHECK(loaded.load(path) && loaded == clouds);
+        loaded.resetSceneSection(20);
+        CHECK(loaded.terrainClouds && loaded.terrainCloudStyle == 0 && loaded.terrainCloudTint == 0 &&
+              loaded.language == Language::Spanish && !loaded.sky);
+        DeleteFileW(path);
+    }
+    {
         const wchar_t *path = L"build/tree-settings.ini";
         FILE *legacy = _wfopen(path, L"w");
         CHECK(legacy);
@@ -493,6 +514,8 @@ int main() {
           potato.saturation==builtIn.saturation && potato.temperature==builtIn.temperature && potato.tint==builtIn.tint &&
           potato.shadows==builtIn.shadows && potato.highlights==builtIn.highlights && potato.bloomStrength==builtIn.bloomStrength);
     Settings highEnd;highEnd.preset(1);
+    CHECK(!builtIn.terrainClouds && highEnd.terrainClouds &&
+          highEnd.terrainCloudStyle == 0 && highEnd.terrainCloudTint == 0);
     CHECK(highEnd.grass&&highEnd.grassSnow&&highEnd.grassStyle==0&&highEnd.grassQuality==2&&highEnd.grassDistance==55&&
           highEnd.grassDensity==1.5f&&highEnd.grassWidth==.042f&&highEnd.grassSlope==60&&highEnd.materials);
     CHECK(highEnd.ssao && highEnd.sunRays && highEnd.sky && highEnd.fog && highEnd.dof &&

@@ -56,6 +56,9 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.rayLength = 1.050000f;
     s.rayDecay = 0.975000f;
     s.sky = true;
+    s.terrainClouds = false;
+    s.terrainCloudStyle = 0.000000f;
+    s.terrainCloudTint = 0.000000f;
     s.skyStrength = 0.620000f;
     s.skyHorizon = 0.650000f;
     s.cloudContrast = 1.080000f;
@@ -175,6 +178,9 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     case 1: // Default (High-end PC)
     s.sceneQuality = true;
     s.localLighting = true;
+    s.terrainClouds = true;
+    s.terrainCloudStyle = 0.000000f;
+    s.terrainCloudTint = 0.000000f;
     s.materials = true;
     s.materialStrength = 0.850000f;
     s.materialRelief = 0.350000f;

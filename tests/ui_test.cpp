@@ -315,7 +315,40 @@ int main() {
         activate(popup,midRangeId.c_str());
         CHECK(r.settings.matchingPreset()==BuiltInProfileOrder[2] &&
               r.settings.language==static_cast<Language>(language) && r.settings.grassStyle==1);
-        r.editorPage=4;r.editorSelection[4]=3;frame();frame();
+        r.editorPage=4;frame();frame();
+        selectItem("clouds");CHECK(r.editorSelection[4]==2);
+        CHECK(!r.settings.terrainClouds);
+        const auto selectCloudOption = [&](int value) {
+            auto &stack = ImGui::GetCurrentContext()->OpenPopupStack;
+            if (stack.empty() || !stack.back().Window)
+                return false;
+            const auto scope = stack.back().Window->IDStack.back();
+            ImGui::ActivateItemByID(ImHashStr("###option", 0, ImHashData(&value, sizeof(value), scope)));
+            frame();frame();
+            return stack.empty();
+        };
+        control("clouds","enabled");CHECK(r.settings.terrainClouds);
+        control("clouds","##terrain-cloud-style");
+        CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-terrain-cloud-styles.png").c_str()));
+        CHECK(selectCloudOption(0)&&r.settings.terrainCloudStyle==0);
+        control("clouds","##terrain-cloud-tint");
+        CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-terrain-cloud-tints.png").c_str()));
+        CHECK(selectCloudOption(2)&&r.settings.terrainCloudTint==2);
+        control("clouds","##terrain-cloud-style");
+        CHECK(selectCloudOption(2)&&r.settings.terrainCloudStyle==2&&r.settings.terrainCloudTint==2);
+        CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-terrain-clouds.png").c_str()));
+        control("clouds","enabled");
+        CHECK(!r.settings.terrainClouds&&r.settings.terrainCloudStyle==2&&r.settings.terrainCloudTint==2);
+        control("clouds","##terrain-cloud-style");
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+        CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-terrain-clouds-off.png").c_str()));
+        control("clouds","enabled");
+        CHECK(r.settings.terrainClouds&&r.settings.terrainCloudStyle==2&&r.settings.terrainCloudTint==2);
+        control("clouds","reset-section");
+        CHECK(r.settings.terrainClouds&&r.settings.terrainCloudStyle==0&&r.settings.terrainCloudTint==0&&
+              r.settings.language==static_cast<Language>(language));
+        selectItem("snow");CHECK(r.editorSelection[4]==3);
+        selectItem("trees");
         r.settings.trees=false;r.settings.treeBark=true;
         r.settings.treeFoliage=r.settings.treeWinterFoliage=false;frame();
         control("trees","tree-bark");CHECK(r.settings.treeBark);

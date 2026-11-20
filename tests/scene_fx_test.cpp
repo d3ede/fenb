@@ -1,4 +1,5 @@
 #include "effects.hpp"
+#include "generated/terrain_cloud_art.hpp"
 #include "state_guard.hpp"
 #include <cstdio>
 #include <cstring>
@@ -287,6 +288,7 @@ int main(int argc, char **argv) {
     nativeGrass->SetPrivateData(EmitterTag,&grassTag,4,0);
     bool nativeFogScene = false, horizonCube = false, hostilePostState = false, swapHudDepth = false;
     bool terrainCloud = false, recognizeTerrainCloud = true;
+    bool nativeSizeCloud = false;
     float terrainCloudPhase = 0;
     struct CloudVertex { float x, y, z, nx, ny, nz; DWORD color; float u, v; };
     constexpr DWORD cloudOpacity = 0xd6ffffff;
@@ -312,6 +314,19 @@ int main(int argc, char **argv) {
             ((DWORD *)((BYTE *)lock.pBits + y * lock.Pitch))[x] = D3DCOLOR_ARGB(221, v, v, v);
         }
     cloudArt->UnlockRect(0);
+    Com<IDirect3DTexture9> nativeCloudArt;
+    CHECK(SUCCEEDED(d->CreateTexture(256, 256, 9, 0, D3DFMT_DXT1, D3DPOOL_MANAGED,
+                                     nativeCloudArt.out(), nullptr)));
+    for (UINT level = 0; level < nativeCloudArt->GetLevelCount(); ++level) {
+        CHECK(SUCCEEDED(nativeCloudArt->LockRect(level, &lock, nullptr, 0)));
+        const UINT blocks = std::max(1u, (256u >> level) / 4);
+        for (UINT y = 0; y < blocks; ++y)
+            for (UINT x = 0; x < blocks; ++x) {
+                const uint64_t opaqueWhite = 0x0000ffff;
+                memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch + x * 8, &opaqueWhite, 8);
+            }
+        CHECK(SUCCEEDED(nativeCloudArt->UnlockRect(level)));
+    }
     Com<IDirect3DCubeTexture9> fogSky;
     CHECK(SUCCEEDED(d->CreateCubeTexture(4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
                                        fogSky.out(), nullptr)));
@@ -720,7 +735,8 @@ int main(int argc, char **argv) {
             d->SetTransform(D3DTS_TEXTURE0, &cloudTextureTransform);
             d->SetFVF(0x152);
             d->SetStreamSource(0, cloudVertices, 0, sizeof(CloudVertex));
-            d->SetTexture(0, cloudArt);
+            auto *sourceCloud = nativeSizeCloud ? nativeCloudArt.p : cloudArt.p;
+            d->SetTexture(0, sourceCloud);
             d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
             d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
             d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
@@ -738,11 +754,34 @@ int main(int argc, char **argv) {
             const float constant[] = {.25f, .5f, .75f, 1};
             d->SetPixelShaderConstantF(24, constant, 1);
             d->SetVertexShaderConstantF(4, constant, 1);
+            const bool enhanced = recognizeTerrainCloud && settings.sky && settings.skyStrength > 0;
             if (recognizeTerrainCloud)
-                ok = fx.sceneFX().beginTerrainCloud(settings, {D3DPT_TRIANGLESTRIP, 0, 2}) ==
-                     bool(settings.sky && settings.skyStrength > 0);
+                ok = fx.sceneFX().beginTerrainCloud(settings, {D3DPT_TRIANGLESTRIP, 0, 2}, sourceCloud) == enhanced;
+            Com<IDirect3DBaseTexture9> bound;
+            ok &= SUCCEEDED(d->GetTexture(0, bound.out())) && bound.p;
+            if (nativeSizeCloud && settings.terrainClouds && bound.p &&
+                bound->GetType() == D3DRTYPE_TEXTURE) {
+                auto *replacement = static_cast<IDirect3DTexture9 *>(bound.p);
+                D3DSURFACE_DESC description{};
+                ok &= bound.p != sourceCloud && replacement->GetLevelCount() == 9 &&
+                      SUCCEEDED(replacement->GetLevelDesc(0, &description)) &&
+                      description.Format == D3DFMT_DXT1 && description.Width == 256 && description.Height == 256;
+                if (bound.p != sourceCloud) {
+                    const unsigned index = unsigned(settings.terrainCloudStyle) * terrain_cloud_art::TintCount +
+                                           unsigned(settings.terrainCloudTint);
+                    D3DLOCKED_RECT pixels{};
+                    if (SUCCEEDED(replacement->LockRect(0, &pixels, nullptr, D3DLOCK_READONLY))) {
+                        ok &= memcmp(pixels.pBits, terrain_cloud_art::Data[index], 256 / 4 * 8) == 0;
+                        replacement->UnlockRect(0);
+                    } else
+                        ok = false;
+                }
+            } else {
+                ok &= bound.p == sourceCloud;
+            }
             ok &= SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2));
             fx.sceneFX().endTerrainCloud();
+            ok &= SUCCEEDED(d->GetTexture(0, bound.out())) && bound.p == sourceCloud;
             float restored[4]{};
             DWORD fog = 0, blend = 0, depthWrite = 1;
             d->GetRenderState(D3DRS_FOGENABLE, &fog);
@@ -936,9 +975,37 @@ int main(int argc, char **argv) {
     CHECK(std::abs(Luma(terrainAddedHaze[inFrontOfCloud]) - Luma(terrainNativeHaze[inFrontOfCloud])) > 15);
     CHECK(Difference(terrainWithoutHazeContinuity, terrainAddedHaze) > 1000);
     CHECK(Difference(terrainNativeHaze, terrainAddedHaze) > 1000);
+    // Exercise texture switching with both SkyFX and fog inactive.
+    settings.fog = false;
+    nativeFogScene = false;
+    nativeSizeCloud = true;
+    CHECK(render()); auto originalCloudArt = Read(d);
+    settings.terrainClouds = true;
+    for (unsigned style = 0; style < terrain_cloud_art::StyleCount; ++style)
+        for (unsigned tint = 0; tint < terrain_cloud_art::TintCount; ++tint) {
+            settings.terrainCloudStyle = float(style);
+            settings.terrainCloudTint = float(tint);
+            CHECK(render());
+            CHECK(Difference(originalCloudArt, Read(d)) > 10000);
+        }
+    const auto lastCloudArt = Read(d);
+    const unsigned changedPixels = Difference(lastCloudArt, originalCloudArt);
+    // The binding and mip bytes are checked exactly above. Compare how close
+    // the resolved frames are to the original and selected cloud renders.
+    settings.terrainClouds = false;
+    CHECK(render());
+    CHECK(Difference(Read(d), originalCloudArt) < changedPixels / 2);
+    settings.terrainClouds = true;
+    CHECK(render());
+    CHECK(Difference(Read(d), lastCloudArt) < changedPixels / 2);
+    settings.terrainClouds = false;
+    settings.resetSceneSection(20);
+    nativeSizeCloud = false;
     terrainCloud = false;
     settings.sky = false;
+    settings.fog = true;
     nativeFogScene = horizonCube = false;
+    CHECK(render());
     CHECK(SceneFXFixture::hasSkyBackdrop(fx.sceneFX()));
     disableEffect(3);
     settings.nightFoliage = 0;

@@ -15,6 +15,12 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/trees.hpp"
   DEPENDS tools/embed-trees.mjs tools/trees.json ${FENB_TREE_TEXTURES}
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_source_files_properties(src/runtime.cpp PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/trees.hpp")
+set(FENB_TERRAIN_CLOUD_ART "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/terrain_cloud_art.hpp")
+file(GLOB FENB_TERRAIN_CLOUD_TEXTURES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/clouds/*.dds")
+add_custom_command(OUTPUT "${FENB_TERRAIN_CLOUD_ART}"
+  COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-cloud-texture.mjs"
+  DEPENDS tools/generate-cloud-texture.mjs ${FENB_TERRAIN_CLOUD_TEXTURES})
+set_source_files_properties(src/scene_fx.cpp PROPERTIES OBJECT_DEPENDS "${FENB_TERRAIN_CLOUD_ART}")
 set(FENB_MATERIAL_CATALOG "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/material_catalog.hpp")
 add_custom_command(OUTPUT "${FENB_MATERIAL_CATALOG}"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/material-catalog.mjs"
@@ -90,6 +96,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp
 target_sources(d3d9 PRIVATE src/updater.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp")
 target_sources(d3d9 PRIVATE src/optimization.cpp)
 target_sources(d3d9 PRIVATE "${FENB_MATERIAL_CATALOG}")
+target_sources(d3d9 PRIVATE "${FENB_TERRAIN_CLOUD_ART}")
 set(FENB_MATERIAL_SHADERS)
 foreach(shader material_ps material_bark_ps material_snow_ps material_winter_ps)
   list(APPEND FENB_MATERIAL_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/${shader}.hpp")

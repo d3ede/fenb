@@ -256,7 +256,10 @@ struct PanelItem {
     int link = -1;
     const char *title = nullptr;
 };
-constexpr int WorldUnderstoryItem = 5;
+enum WorldPanelItem {
+    WorldTimeItem, WorldWeatherItem, WorldCloudItem, WorldSnowItem, WorldTreesItem,
+    WorldGrassItem, WorldUnderstoryItem, WorldPuddlesItem
+};
 std::vector<PanelItem> PanelItems(Runtime &r) {
     auto &s = r.settings;
     auto g = [](UiText v) { return Tr(v); };
@@ -296,6 +299,7 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
     case 4:
         return {{"time", g(UiText::PanelWorld), Tr(UiText::TimeOfDay), &s.timeOverride},
                 {"weather", g(UiText::PanelWorld), Tr(UiText::WeatherOverride), &s.weatherOverride},
+                {"clouds",g(UiText::EnvironmentGroup),g(UiText::TerrainClouds),&s.terrainClouds},
                 {"snow",g(UiText::EnvironmentGroup),g(UiText::WeatherSnow)},
                 {"trees",g(UiText::Vegetation),g(UiText::Trees),&s.trees},
                 {"grass",g(UiText::Vegetation),g(UiText::Grass),nullptr,9},
@@ -405,6 +409,7 @@ void PanelToggle(const char *id, const char *label, bool &value, const char *hel
 void ResetPanelParameters(int page, int item, Settings &s, bool puddleItem=false) {
     if(puddleItem){s.resetSceneSection(17);return;}
     if(page==4&&item==WorldUnderstoryItem){s.resetSceneSection(19);return;}
+    if(page==4&&item==WorldCloudItem){s.resetSceneSection(20);return;}
     if(page==9){const Settings d;
         if(item==0){s.grassStyle=d.grassStyle;s.grassQuality=d.grassQuality;s.grassDistance=d.grassDistance;s.grassDensity=d.grassDensity;s.grassSlope=d.grassSlope;s.grassFade=d.grassFade;}
         if(item==1){s.grassHeight=d.grassHeight;s.grassWidth=d.grassWidth;s.grassVariation=d.grassVariation;}
@@ -485,10 +490,10 @@ void ResetPanelParameters(int page, int item, Settings &s, bool puddleItem=false
     if (page == 3 && item == 2)
         s.msaaSamples = 0;
     if (page == 4) {
-        if (item == 0) {
+        if (item == WorldTimeItem) {
             DF(timeMinutes);
             DF(freezeTime);
-        } else {
+        } else if (item == WorldWeatherItem) {
             DF(weatherType);
             DF(weatherIntensity);
         }
@@ -758,7 +763,7 @@ void PanelParameters(Runtime &r, int item) {
             break;
         }
         }
-    if (page == 4 && !strcmp(PanelItems(r)[item].id,"puddles")) {
+    if (page == 4 && item == WorldPuddlesItem) {
         SR(PuddleCoverage, PuddleCoverageHelp, puddleCoverage, 0, 1, "%.2f", .05f);
         SR(PuddleSize, PuddleSizeHelp, puddleSize, .5f, 12, "%.1f", .5f);
         SR(Strength, PuddleStrengthHelp, puddleStrength, 0, 1, "%.2f", .05f);
@@ -771,7 +776,7 @@ void PanelParameters(Runtime &r, int item) {
         if(s.enabled && s.puddles && !r.sceneStatus().depth)PanelNote(Tr(UiText::SceneDepthUnavailable));
     }
     if (page == 4) {
-        if (item == 0) {
+        if (item == WorldTimeItem) {
             float minutes = r.environmentMinutes(), before = minutes;
             Row(UiText::TimeOfDay, Tr(UiText::TimeOfDayHelp), minutes, 0, 1439, 720, "%.0f", 1, true,
                 "time-of-day");
@@ -780,7 +785,7 @@ void PanelParameters(Runtime &r, int item) {
             ImGui::BeginDisabled(!s.timeOverride);
             PanelToggle("freeze-time", Tr(UiText::FreezeTime), s.freezeTime, Tr(UiText::FreezeTimeHelp));
             ImGui::EndDisabled();
-        } else if(item==1) {
+        } else if(item==WorldWeatherItem) {
             const char *names[] = {Tr(UiText::WeatherClear), Tr(UiText::WeatherRain),
                                    Tr(UiText::WeatherSnow)};
             ImGui::BeginDisabled(!s.enabled || !s.weatherOverride);
@@ -792,7 +797,20 @@ void PanelParameters(Runtime &r, int item) {
             uiParameterDisabled = disabled;
         }
     }
-    if (page == 4 && item == 3) {
+    if (page == 4 && item == WorldCloudItem) {
+        const char *styles[] = {Tr(UiText::TerrainCloudBanks), Tr(UiText::TerrainCloudVeil),
+                                Tr(UiText::TerrainCloudBroken)};
+        const char *tints[] = {Tr(UiText::TerrainCloudCool), Tr(UiText::TerrainCloudNeutral),
+                               Tr(UiText::TerrainCloudWarm)};
+        int style = int(s.terrainCloudStyle), tint = int(s.terrainCloudTint);
+        ImGui::BeginDisabled(!s.enabled);
+        PanelCombo(UiText::TerrainCloudStyle, "terrain-cloud-style", style, styles, int(std::size(styles)));
+        PanelCombo(UiText::TerrainCloudTint, "terrain-cloud-tint", tint, tints, int(std::size(tints)));
+        ImGui::EndDisabled();
+        s.terrainCloudStyle = float(style);
+        s.terrainCloudTint = float(tint);
+    }
+    if (page == 4 && item == WorldTreesItem) {
         PanelNote(Tr(UiText::TreesExperimental));
         ImGui::BeginDisabled(uiParameterDisabled || !s.enabled);
         PanelToggle("tree-bark", Tr(UiText::TreeBark), s.treeBark);
@@ -819,7 +837,7 @@ void PanelParameters(Runtime &r, int item) {
         else if (r.understoryUnavailable())
             PanelNote(Tr(UiText::UnderstoryUnavailable));
     }
-    if (page == 4 && item == 2) {
+    if (page == 4 && item == WorldSnowItem) {
         const bool combined = s.trees && s.treeWinterFoliage && s.winterGround && s.winterProps;
         bool winter = combined;
         ImGui::BeginDisabled(!s.enabled);
@@ -877,7 +895,7 @@ PanelMaster EditorMaster(Runtime &r) {
     }
 }
 bool CanResetPanel(int page, int item) {
-    if(page==4&&(item==2||item==3))return false;
+    if(page==4&&(item==WorldSnowItem||item==WorldTreesItem))return false;
     if (page == 3)
         return item == 2;
     if (page == 5)
@@ -1057,9 +1075,10 @@ void PanelEditor(Runtime &r) {
                              selected==2?UiText::OptimizationSkillsHelp:selected==3?UiText::OptimizationPetsHelp:
                              selected==4?UiText::VisiblePlayersHelp:selected==5?UiText::VisibleMonstersHelp:UiText::VisiblePetsHelp);
     if(r.editorPage==5&&selected<2)help=Tr(selected==0?UiText::V2CursorSampleNote:UiText::V2MotionNote);
-    if(r.editorPage==4&&selected==3)help=Tr(UiText::TreesExperimental);
+    if(r.editorPage==4&&selected==WorldCloudItem)help=Tr(UiText::TerrainCloudHelp);
+    if(r.editorPage==4&&selected==WorldTreesItem)help=Tr(UiText::TreesExperimental);
     if(r.editorPage==4&&selected==WorldUnderstoryItem)help=Tr(UiText::UnderstoryHelp);
-    const bool puddleItem=r.editorPage==4 && !strcmp(item.id,"puddles");
+    const bool puddleItem=r.editorPage==4 && selected==WorldPuddlesItem;
     if(puddleItem)help=Tr(UiText::PuddlesHelp);
     ImGui::InvisibleButton("description", {std::max(1.f,w-(showEnable?40:5)),25});
     Tip(help);
@@ -1104,7 +1123,7 @@ void PanelEditor(Runtime &r) {
     if(puddleItem)uiParameterDisabled|=!s.enabled;
     if(r.editorPage==8)uiParameterDisabled|=!s.enabled || (selected<3&&!s.materials);
     if(r.editorPage==9)uiParameterDisabled|=!s.enabled||!s.grass||!supported;
-    if (r.editorPage == 0 || r.editorPage == 3 || (r.editorPage == 4 && selected == 1) ||
+    if (r.editorPage == 0 || r.editorPage == 3 || (r.editorPage == 4 && selected == WorldWeatherItem) ||
         (r.editorPage == 2 && selected != 8))
         uiParameterDisabled |= !s.enabled;
     PanelParameters(r, selected);
