@@ -35,6 +35,12 @@ struct Settings {
 #include "scene_settings.inc"
 #undef SCENE_BOOL
 #undef SCENE_FLOAT
+    bool hasUnderstory() const {
+        return (understoryGrass && understoryGrassFrequency > 0) ||
+               (understoryBush && understoryBushFrequency > 0) ||
+               (understoryFlowers && understoryFlowersFrequency > 0);
+    }
+    bool hasGroundVegetation() const { return grass || hasUnderstory(); }
     bool postEnabled() const {
         return bloom || color || ssao || sunRays || fog || dof || adaptation || localLighting || fxaa ||
                smaa || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);

@@ -65,6 +65,29 @@ int main() {
         DeleteFileW(L"build/grass-settings.ini");
     }
     {
+        Settings plants;
+        CHECK(!plants.hasGroundVegetation()&&plants.understoryGrassFrequency==100&&
+              plants.understoryBushFrequency==100&&plants.understoryFlowersFrequency==100);
+        plants.understoryGrass=true;
+        plants.understoryBush=true;
+        plants.understoryFlowers=true;
+        plants.understoryGrassFrequency=0;
+        plants.understoryBushFrequency=400;
+        plants.understoryFlowersFrequency=45;
+        plants.language=Language::Russian;
+        plants.sanitize();
+        CHECK(plants.hasUnderstory()&&plants.understoryBushFrequency==300);
+        const wchar_t *path=L"build/undergrowth-settings.ini";
+        CHECK(plants.save(path));
+        Settings restored;
+        CHECK(restored.load(path)&&restored==plants);
+        restored.resetSceneSection(19);
+        CHECK(restored.understoryGrass&&restored.understoryBush&&restored.understoryFlowers&&
+              restored.understoryGrassFrequency==100&&restored.understoryBushFrequency==100&&
+              restored.understoryFlowersFrequency==100&&restored.language==Language::Russian);
+        DeleteFileW(path);
+    }
+    {
         Settings materials;
         CHECK(!materials.materials&&materials.materialStrength==.75f&&materials.materialSnow==.75f);
         materials.materials=true;materials.materialRelief=2;materials.materialGlints=-1;

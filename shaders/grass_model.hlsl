@@ -92,3 +92,55 @@ float4 GrassModelPS(Output i):COLOR0 {
     float luma=dot(color,float3(.2126,.7152,.0722));color=lerp(luma,color,CardControl.y)*CardControl.x;
     return float4(lerp(FogColor.rgb,color,i.color.a),1);
 }
+
+row_major float4x4 PlantMotion:register(c20);
+float4 Plant:register(c24); // acceptance probability, scale range, species salt
+float4 PlantGrid:register(c25); // cell spacing, radius, world salt
+struct PlantInput {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 cell:TEXCOORD2;};
+
+Output UnderstoryVS(PlantInput i) {
+    Output o=(Output)0;
+    o.position=float4(2,2,2,1);
+    float2 cell=i.cell+Extra.yz;
+    float2 seed=cell+Plant.w+PlantGrid.z;
+    float2 patch=floor(cell/4)+PlantGrid.z;
+    float probability=Plant.x*lerp(.12,1.88,Hash(patch+21.2));
+    if(Hash(seed+18.7)>=probability)return o;
+    float2 origin=(cell+(float2(Hash(seed+3.2),Hash(seed+11.6))-.5)*.80)*PlantGrid.x;
+    float distance=length(origin-Center.xz);
+    if(distance>=PlantGrid.y)return o;
+    float2 rootUV=.5+(origin-Map.xy)*float2(1,-1)/(2*Map.z);
+    if(any(rootUV<0)||any(rootUV>1))return o;
+    float4 surface=Surface(rootUV);
+    if(surface.g<.18||surface.b<.7071||surface.a<0)return o;
+    float contact=tex2Dlod(Contacts,float4(rootUV,0,0)).r;
+    bool water=contact>2,paving=contact>1&&!water,solid=contact>0&&!water;
+    float obstacle=Center.y+(paving?contact-1.5:.5-contact)*1024;
+    float clearance=obstacle-surface.r;
+    bool blocked=solid&&(paving?clearance>=-.5&&clearance<=.85:clearance>=-.10&&clearance<=.14);
+    if(blocked||(water&&surface.r<=Center.y+(contact-2.5)*1024+.025))return o;
+
+    float sn,cs;
+    sincos(Hash(seed+41.7)*6.2831853,sn,cs);
+    float scale=lerp(Plant.y,Plant.z,Hash(seed+72.1));
+    scale*=1-smoothstep(.80*PlantGrid.y,PlantGrid.y,distance);
+    float3 local=mul(float4(i.position,1),PlantMotion).xyz*scale;
+    float3 p=float3(origin.x+local.x*cs-local.z*sn,surface.r+local.y,origin.y+local.x*sn+local.z*cs);
+    float3 n=mul(float4(i.normal,0),PlantMotion).xyz;
+    n=float3(n.x*cs-n.z*sn,n.y,n.x*sn+n.z*cs);
+    float light=.45+.55*abs(dot(normalize(n),SunDirection.xyz));
+    float3 lighting=Ambient.rgb+SunColor.rgb*light;
+    lighting/=max(1,max(lighting.r,max(lighting.g,lighting.b)));
+    o.position=mul(float4(p,1),ViewProjection);
+    o.color=float4(lighting,FogFactor(p));
+    o.uv=float3(i.uv,0);
+    o.groundUV=.5+(p.xz-Map.xy)*float2(1,-1)/(2*Map.z);
+    return o;
+}
+
+float4 UnderstoryPS(Output i):COLOR0 {
+    float4 art=tex2D(Summer,i.uv.xy);
+    clip(art.a-176.0/255.0);
+    clip(tex2D(Ground,i.groundUV).g-.02);
+    return float4(lerp(FogColor.rgb,art.rgb*i.color.rgb,i.color.a),1);
+}

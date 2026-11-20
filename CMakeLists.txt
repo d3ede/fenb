@@ -150,11 +150,15 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_capture_v
 set(FENB_GRASS_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_capture_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_capture_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_blade_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_blade_adapted_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_blade_ps.hpp")
 list(APPEND FENB_GRASS_SHADERS "${FENB_GRASS_ART}")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" GrassModelVS vs_3_0
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp" GrassModelPS ps_3_0
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" UnderstoryVS vs_3_0
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp" UnderstoryPS ps_3_0
   DEPENDS shaderc shaders/grass_model.hlsl)
-list(APPEND FENB_GRASS_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp")
+list(APPEND FENB_GRASS_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp")
 target_sources(d3d9 PRIVATE src/grass.cpp "${FENB_GRASS_CATALOG}" ${FENB_GRASS_SHADERS})
 
 include(CTest)

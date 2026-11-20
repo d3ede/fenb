@@ -89,6 +89,7 @@ class Runtime {
     bool backgroundActivitySupported() { return fpsLimiter_.backgroundSupported(); }
     bool environmentSupported() { return environment_.supported(); }
     bool grassSupported();
+    bool understoryUnavailable() const;
     float environmentMinutes() const { return environment_.minutes(settings); }
     void beforeDraw(UINT primitives = 0, UINT vertices = 0);
     void targetCleared(DWORD flags, DWORD rectangles);

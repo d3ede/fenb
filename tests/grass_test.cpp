@@ -42,6 +42,7 @@ struct GrassFXFixture {
     static UINT bladeVertices(const GrassFX &g){return g.bands_[0].vertices;}
     static bool hasLeafArt(const GrassFX &g){return g.leafArt_.p&&g.winterArt_.p;}
     static bool hasOriginalModel(const GrassFX &g){for(const auto &b:g.bands_)if(b.vertices!=720||b.triangles!=720)return false;return true;}
+    static bool understory(const GrassFX &g){return g.understoryFrame_&&!g.plantProgramsFailed_&&g.rendered_;}
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
     static size_t queued(const GrassFX &g){return g.pending_.size();}
     static float contact(GrassFX &g,float x,float z){
@@ -65,18 +66,20 @@ struct GrassFXFixture {
 };
 int main(int argc,char **argv){
     setvbuf(stdout,nullptr,_IONBF,0);
-    bool msaa=false,mixed=false;const char *assets=nullptr,*proxy=nullptr;
-    for(int arg=1;arg<argc;++arg){if(!strcmp(argv[arg],"--msaa"))msaa=true;else if(!strcmp(argv[arg],"--mixed"))mixed=true;else if(!strcmp(argv[arg],"--proxy")&&arg+1<argc)proxy=argv[++arg];else assets=argv[arg];}
+    bool msaa=false,mixed=false,understoryOnly=false;const char *assets=nullptr,*proxy=nullptr;
+    for(int arg=1;arg<argc;++arg){if(!strcmp(argv[arg],"--msaa"))msaa=true;else if(!strcmp(argv[arg],"--mixed"))mixed=true;else if(!strcmp(argv[arg],"--understory"))understoryOnly=true;else if(!strcmp(argv[arg],"--proxy")&&arg+1<argc)proxy=argv[++arg];else assets=argv[arg];}
+    if(understoryOnly)CHECK(assets);
     Gdiplus::GdiplusStartupInput startup;ULONG_PTR token;Gdiplus::GdiplusStartup(&token,&startup,nullptr);
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"FENBGrass";RegisterClassW(&wc);
     auto window=CreateWindowW(wc.lpszClassName,L"FENB grass",WS_OVERLAPPEDWINDOW,0,0,Width,Height,nullptr,nullptr,wc.hInstance,nullptr);
     Com<IDirect3D9> root;
     std::wstring proxyConfig;
-    auto writeProxyConfig=[&](bool grass,int style){
+    auto writeProxyConfig=[&](bool grass,int style,bool understory=false){
         FILE *file=_wfopen(proxyConfig.c_str(),L"wb");
         if(!file)return false;
         const int written=fprintf(file,"[General]\nenabled=1\nopen_on_start=0\nunlock_fps=0\n[Bloom]\nbloom=0\n[Color]\ncolor=0\n[WaterFX]\nwater=0\n[SceneFX]\ngrass=%d\ngrass_style=%d\ngrass_quality=2\ngrass_distance=12\ngrass_wind=0\n",int(grass),style);
-        return fclose(file)==0&&written>0;
+        const int plants=understory?fputs("understory_grass=1\nunderstory_bush=1\nunderstory_flowers=1\n",file):0;
+        return fclose(file)==0&&written>0&&plants>=0;
     };
     if(proxy){
         const auto dll=std::filesystem::absolute(proxy);
@@ -91,7 +94,9 @@ int main(int argc,char **argv){
     if(msaa){pp.MultiSampleType=D3DMULTISAMPLE_8_SAMPLES;CHECK(SUCCEEDED(root->CheckDeviceMultiSampleType(0,D3DDEVTYPE_HAL,pp.BackBufferFormat,TRUE,pp.MultiSampleType,nullptr)));}
     Com<IDirect3DDevice9> d;CHECK(SUCCEEDED(root->CreateDevice(0,D3DDEVTYPE_HAL,window,mixed?D3DCREATE_MIXED_VERTEXPROCESSING:D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,d.out())));
     if(mixed)CHECK(SUCCEEDED(d->SetSoftwareVertexProcessing(TRUE)));
-    GrassFX grass(d);CHECK(grass.supported());
+    std::wstring clientModelPath;
+    if(understoryOnly)clientModelPath=std::filesystem::path(assets).wstring()+L"\\";
+    GrassFX grass(d,clientModelPath);CHECK(grass.supported());
     if(!proxy){Com<IDirect3DVertexBuffer9> source;constexpr unsigned count=grass_bounds::Block*3;
         CHECK(SUCCEEDED(d->CreateVertexBuffer(count*sizeof(Vertex),D3DUSAGE_WRITEONLY,0,D3DPOOL_MANAGED,source.out(),nullptr)));
         void *upload=nullptr;CHECK(SUCCEEDED(source->Lock(0,0,&upload,0)));
@@ -371,6 +376,64 @@ int main(int argc,char **argv){
         }
         d->EndScene();return Read(d);
     };
+    if(understoryOnly&&proxy){
+        std::vector<DWORD> bare;
+        for(bool show:{false,true}){
+            CHECK(writeProxyConfig(false,0,show));
+            CHECK(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr)));
+            Sleep(600);
+            CHECK(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr)));
+            const auto image=render(true);
+            CHECK(image.size()==Width*Height&&(image[15*Width+15]&0xffffff)==0xdc2020);
+            CHECK(std::count_if(image.begin(),image.end(),[](DWORD p){return (p&0xffffff)==0xff00ff;})>100);
+            if(show){
+                size_t changed=0;
+                for(size_t i=Width*32;i<image.size();++i)changed+=image[i]!=bare[i];
+                CHECK(changed>1000&&Save(image,L"artifacts/understory/proxy-field.png"));
+            }else bare=image;
+        }
+        puts("PASS: the runtime proxy adds native plants before the HUD with stock grasses preserved.");
+        return 0;
+    }
+    if(understoryOnly){
+        settings.grass=false;
+        const auto bare=render(false);
+        CHECK(bare.size()==Width*Height);
+        auto difference=[&](const std::vector<DWORD> &image){
+            size_t changed=0;
+            for(size_t i=0;i<bare.size();++i){
+                bool distinct=false;
+                for(unsigned shift:{0u,8u,16u})
+                    distinct|=std::abs(int((bare[i]>>shift)&255)-int((image[i]>>shift)&255))>(msaa?2:0);
+                changed+=distinct;
+            }
+            return changed;
+        };
+        for(const auto &species:understory::SpeciesList){
+            settings.*species.enabled=true;
+            settings.*species.frequency=0;
+            CHECK(Delta(render(true),bare)<=(msaa?2u:0u));
+            settings.*species.frequency=50;
+            const auto sparse=render(true);
+            CHECK(GrassFXFixture::understory(grass)&&!grass.understoryUnavailable(settings)&&
+                  GrassFXFixture::count(grass)==0&&sparse.size()==bare.size()&&difference(sparse)>100);
+            settings.*species.frequency=300;
+            const auto dense=render(true);
+            CHECK(dense.size()==bare.size()&&difference(dense)>difference(sparse));
+            settings.*species.enabled=false;
+            settings.*species.frequency=100;
+        }
+        settings.understoryGrass=settings.understoryBush=settings.understoryFlowers=true;
+        const auto full=render(true);
+        CHECK(GrassFXFixture::understory(grass)&&!stateErrors);
+        CHECK(Save(bare,L"artifacts/understory/terrain.png")&&Save(full,L"artifacts/understory/100-percent.png"));
+        camera(.38f,.38f);
+        CHECK(Save(render(true),L"artifacts/understory/alternate-angle.png")&&GrassFXFixture::understory(grass));
+        grass.invalidate();
+        CHECK(!grass.bytes()&&render(true).size()==bare.size()&&GrassFXFixture::understory(grass));
+        puts("PASS: independent native undergrowth, density, state restoration and resource recreation.");
+        return 0;
+    }
     if(proxy){
         for(int mode:{0,1,2,3}){
             CHECK(writeProxyConfig(mode!=1,mode==2?1:0));

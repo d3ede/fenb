@@ -256,6 +256,7 @@ struct PanelItem {
     int link = -1;
     const char *title = nullptr;
 };
+constexpr int WorldUnderstoryItem = 5;
 std::vector<PanelItem> PanelItems(Runtime &r) {
     auto &s = r.settings;
     auto g = [](UiText v) { return Tr(v); };
@@ -298,6 +299,7 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
                 {"snow",g(UiText::EnvironmentGroup),g(UiText::WeatherSnow)},
                 {"trees",g(UiText::Vegetation),g(UiText::Trees),&s.trees},
                 {"grass",g(UiText::Vegetation),g(UiText::Grass),nullptr,9},
+                {"understory",g(UiText::Vegetation),g(UiText::Understory)},
                 {"puddles",g(UiText::WetSurfaces),g(UiText::Puddles),&s.puddles}};
     case 9:
         return {{"grass",g(UiText::Grass),g(UiText::GrassCoverage),&s.grass},
@@ -402,6 +404,7 @@ void PanelToggle(const char *id, const char *label, bool &value, const char *hel
 }
 void ResetPanelParameters(int page, int item, Settings &s, bool puddleItem=false) {
     if(puddleItem){s.resetSceneSection(17);return;}
+    if(page==4&&item==WorldUnderstoryItem){s.resetSceneSection(19);return;}
     if(page==9){const Settings d;
         if(item==0){s.grassStyle=d.grassStyle;s.grassQuality=d.grassQuality;s.grassDistance=d.grassDistance;s.grassDensity=d.grassDensity;s.grassSlope=d.grassSlope;s.grassFade=d.grassFade;}
         if(item==1){s.grassHeight=d.grassHeight;s.grassWidth=d.grassWidth;s.grassVariation=d.grassVariation;}
@@ -796,6 +799,26 @@ void PanelParameters(Runtime &r, int item) {
         PanelToggle("tree-foliage", Tr(UiText::TreeFoliage), s.treeFoliage, Tr(UiText::TreeFoliageHelp));
         ImGui::EndDisabled();
     }
+    if (page == 4 && item == WorldUnderstoryItem) {
+        const bool supported = r.grassSupported();
+        const bool disabled = !s.enabled || !supported;
+        ImGui::BeginDisabled(disabled);
+        auto plant = [&](const char *id, UiText name, bool &active, float &frequency) {
+            PanelToggle(id, Tr(name), active, Tr(UiText::UnderstoryHelp));
+            uiParameterDisabled = !active;
+            Row(UiText::UnderstoryFrequency, Tr(UiText::UnderstoryFrequencyHelp),
+                frequency, 0, 300, 100, "%.0f%%", 5);
+        };
+        plant("tall-grass", UiText::UnderstoryGrass, s.understoryGrass, s.understoryGrassFrequency);
+        plant("bush", UiText::UnderstoryBush, s.understoryBush, s.understoryBushFrequency);
+        plant("flowering-grass", UiText::UnderstoryFlowers, s.understoryFlowers, s.understoryFlowersFrequency);
+        uiParameterDisabled = false;
+        ImGui::EndDisabled();
+        if (!supported)
+            PanelNote(Tr(UiText::GrassUnavailable));
+        else if (r.understoryUnavailable())
+            PanelNote(Tr(UiText::UnderstoryUnavailable));
+    }
     if (page == 4 && item == 2) {
         const bool combined = s.trees && s.treeWinterFoliage && s.winterGround && s.winterProps;
         bool winter = combined;
@@ -1035,6 +1058,7 @@ void PanelEditor(Runtime &r) {
                              selected==4?UiText::VisiblePlayersHelp:selected==5?UiText::VisibleMonstersHelp:UiText::VisiblePetsHelp);
     if(r.editorPage==5&&selected<2)help=Tr(selected==0?UiText::V2CursorSampleNote:UiText::V2MotionNote);
     if(r.editorPage==4&&selected==3)help=Tr(UiText::TreesExperimental);
+    if(r.editorPage==4&&selected==WorldUnderstoryItem)help=Tr(UiText::UnderstoryHelp);
     const bool puddleItem=r.editorPage==4 && !strcmp(item.id,"puddles");
     if(puddleItem)help=Tr(UiText::PuddlesHelp);
     ImGui::InvisibleButton("description", {std::max(1.f,w-(showEnable?40:5)),25});

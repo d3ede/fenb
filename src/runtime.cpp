@@ -40,12 +40,12 @@ FILETIME FileTime(const std::wstring &path) {
 Runtime::Runtime(IDirect3DDevice9 *device)
     : device_(device), effects_(std::make_unique<Effects>(device)),
       water_(std::make_unique<WaterFX>(device)), sfx_(std::make_unique<SfxFX>(device)),
-      materials_(std::make_unique<MaterialFX>(device)),grass_(std::make_unique<GrassFX>(device)),
+      materials_(std::make_unique<MaterialFX>(device)),grass_(std::make_unique<GrassFX>(device,ModuleDirectory())),
       trees_(std::make_unique<TreeFX>(device)),skateTrail_(std::make_unique<skate_trail::Renderer>(device)),
       skateParticles_(std::make_unique<skate_particles::Renderer>(device)) {
     configPath = ModuleDirectory() + L"FENB.ini";
     settings.load(configPath);
-    grass_->beginFrame(settings.enabled&&settings.grass);
+    grass_->beginFrame(settings.enabled&&settings.hasGroundVegetation());
     recognizeProfile();
     Com<IDirect3DSwapChain9> chain;
     D3DPRESENT_PARAMETERS presentation{};
@@ -246,7 +246,7 @@ void Runtime::afterPresent(HRESULT result) {
 }
 void Runtime::resetFrame() {
     const bool effectsEnabled = settings.enabled && !compare;
-    const bool grassEnabled = effectsEnabled && settings.grass;
+    const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
     const bool winterEnabled = effectsEnabled && (settings.winterGround || settings.winterProps ||
                                                    (settings.trees && settings.treeWinterFoliage));
     float player[3]{};
@@ -286,7 +286,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     auto colorChannel=[](float v){return DWORD(std::clamp(v,0.f,1.f)*255+.5f);};
     if(skateDraw&&native_skate_particles::active&&drawFVF_==0x42&&!particle.data&&
        !particle.buffered.indexed&&particle.type==D3DPT_POINTLIST) {
-        if(sawWorld_&&settings.grass)grass_->drawBeforeEffect(settings,!inScene_);
+        if(sawWorld_&&settings.hasGroundVegetation())grass_->drawBeforeEffect(settings,!inScene_);
         const DWORD tint=(colorChannel(settings.skateParticleR)<<16)|(colorChannel(settings.skateParticleG)<<8)|
             colorChannel(settings.skateParticleB);
         skateParticles_->begin(skate_particles::Style(int(settings.skateParticleStyle)),tint,
@@ -298,20 +298,20 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
        particle.type==D3DPT_TRIANGLESTRIP&&particle.primitives>=2) {
         if(!skate->attempted) {
             skate->attempted=true;
-            const bool aboveGrass=sawWorld_&&settings.grass&&grass_->drawBeforeEffect(settings,!inScene_);
+            const bool aboveGrass=sawWorld_&&settings.hasGroundVegetation()&&grass_->drawBeforeEffect(settings,!inScene_);
             if(settings.skateTrailStyle>0) {
                 std::array<skate_trail::Point,512> trail;
                 const size_t count=native_skate::points(skate->trail,trail);
                 const DWORD tint=(colorChannel(settings.skateTrailR)<<16)|(colorChannel(settings.skateTrailG)<<8)|
                     colorChannel(settings.skateTrailB);
-                const float clearance=aboveGrass?std::min(.66f,settings.grassHeight*.67f):0;
+                const float clearance=aboveGrass&&settings.grass?std::min(.66f,settings.grassHeight*.67f):0;
                 if(count)skate->replaced=skateTrail_->draw({trail.data(),count},
                     skate_trail::Style(int(settings.skateTrailStyle)),tint,settings.skateTrailCustomColor,clearance);
             }
         }
         if(skate->replaced)return true;
     }
-    if(!lost_&&!hudStarted_&&settings.enabled&&settings.grass&&!compare&&!vertexShaderActive_&&fvfKnown_&&
+    if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundVegetation()&&!compare&&!vertexShaderActive_&&fvfKnown_&&
         (drawFVF_==0x102||drawFVF_==0x112||drawFVF_==0x142||drawFVF_==0x152)&&
         sceneBackbuffer_&&drawTarget_==sceneBackbuffer_){
         if(drawFVF_==0x152){
@@ -342,11 +342,11 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
         sfx_->begin(settings, waterDraws > 0, !hudStarted_,hudStarted_?ParticleDraw{}:particle);
-        if(sfx_->skipNativeDraw()&&sawWorld_&&settings.grass) {
+        if(sfx_->skipNativeDraw()&&sawWorld_&&settings.hasGroundVegetation()) {
             // Armor mist is translucent and is submitted when its native
             // model scope closes. Render opaque blades first even in maps
             // without an earlier native foliage trigger.
-            if(grass_->drawBeforeEffect(settings,!inScene_))sfx_->grassClearance(settings.grassHeight);
+            if(grass_->drawBeforeEffect(settings,!inScene_)&&settings.grass)sfx_->grassClearance(settings.grassHeight);
         }
     }
     if (!lost_ && settings.enabled && !compare && !vertexShaderActive_ && fvfKnown_ &&
@@ -410,7 +410,7 @@ void Runtime::emitterDraw(DrawCall draw, SurfaceDraw geometry) {
         effects_->sceneFX().captureEmitter(settings, draw);
     if ((settings.surfaceReflections || settings.puddles) && !hudStarted_)
         effects_->sceneFX().captureSurface(settings, draw, geometry);
-    if(settings.grass&&!hudStarted_&&sawWorld_)grass_->capture(settings,draw,geometry);
+    if(settings.hasGroundVegetation()&&!hudStarted_&&sawWorld_)grass_->capture(settings,draw,geometry);
 }
 void Runtime::surfaceBarrier() {
     auto &scene=effects_->sceneFX();
@@ -496,7 +496,7 @@ void Runtime::finishWorld() {
 #ifdef FENB_DIAGNOSTICS
     grass_->probe(*probe_,false);
 #endif
-    if(settings.grass)grass_->draw(settings,!inScene_);
+    if(settings.hasGroundVegetation())grass_->draw(settings,!inScene_);
 #ifdef FENB_DIAGNOSTICS
     grass_->probe(*probe_,true);
 #endif
@@ -649,6 +649,7 @@ double Runtime::gpuBytes() const {
                   skateTrail_->bytes()+skateParticles_->bytes());
 }
 bool Runtime::grassSupported(){return grass_->supported();}
+bool Runtime::understoryUnavailable() const {return grass_->understoryUnavailable(settings);}
 unsigned Runtime::activeMSAA() const {
     Com<IDirect3DSwapChain9> chain;
     D3DPRESENT_PARAMETERS p{};

@@ -16,6 +16,8 @@
 #include <generated/grass_blade_ps.hpp>
 #include <generated/grass_model_vs.hpp>
 #include <generated/grass_model_ps.hpp>
+#include <generated/understory_vs.hpp>
+#include <generated/understory_ps.hpp>
 #include <cstring>
 
 namespace {
@@ -44,7 +46,9 @@ struct VertexProcessing {
 }
 GrassFX::~GrassFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
 size_t GrassFX::bytes() const {
-    return (ground_.p?size_t(resolution_)*resolution_*20:0)+bufferBytes_+
+    size_t plants=plantCellCount_*sizeof(Cell);
+    for (const auto &plant:plants_) plants+=plant.bytes;
+    return (ground_.p?size_t(resolution_)*resolution_*20:0)+bufferBytes_+plants+
         ((leafArt_.p?1:0)+(winterArt_.p?1:0))*grass_card::TextureBytes;
 }
 bool GrassFX::supported(){
@@ -68,10 +72,17 @@ void GrassFX::invalidate(){
     captureVS_.out();capturePS_.out();bladeVS_.out();adaptedBladeVS_.out();bladePS_.out();declaration_.out();
     modelVS_.out();modelPS_.out();modelDeclaration_.out();
     for(auto &b:bands_){b.mesh.out();b.instances.out();b.indices.out();b.count=b.vertices=b.triangles=0;}
+    for(auto &plant:plants_){
+        plant.art.out();plant.vertices.out();plant.indices.out();plant.motion.clear();
+        plant.bytes=0;plant.attempted=false;
+    }
+    plantCells_.out();plantVS_.out();plantPS_.out();plantDeclaration_.out();
+    plantCellCount_=0;understoryFrame_=plantProgramsFailed_=false;
     resolution_=0;bufferBytes_=0;builtQuality_=-1;initialized_=started_=rendered_=false;clear_=true;failed_=false;checked_=false;
 }
 void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris){
     flaris_=flaris;
+    understoryFrame_=false;
     for(auto *c:pending_)c->clear();pending_.clear();worldTarget_.out();worldDepth_.out();initialized_=started_=rendered_=false;clear_=true;
     if(!enabled&&enabled_)invalidate();
     enabled_=enabled;
@@ -107,7 +118,7 @@ unsigned GrassFX::classify(IDirect3DTexture9 *texture){
     texture->SetPrivateData(GrassTag,&kind,4,0);return kind;
 }
 bool GrassFX::programs(){
-    if(frame_.grassStyle>.5f){
+    if(frame_.grass&&frame_.grassStyle>.5f){
         if(!modelVS_.p&&FAILED(device_->CreateVertexShader(ShaderGrassModelVS,modelVS_.out())))return false;
         if(!modelPS_.p&&FAILED(device_->CreatePixelShader(ShaderGrassModelPS,modelPS_.out())))return false;
         if(!modelDeclaration_.p){
@@ -122,6 +133,7 @@ bool GrassFX::programs(){
     }
     if(!captureVS_.p&&FAILED(device_->CreateVertexShader(ShaderGrassCaptureVS,captureVS_.out())))return false;
     if(!capturePS_.p&&FAILED(device_->CreatePixelShader(ShaderGrassCapturePS,capturePS_.out())))return false;
+    if(!frame_.grass)return true;
     if(!bladeVS_.p&&FAILED(device_->CreateVertexShader(ShaderGrassBladeVS,bladeVS_.out())))return false;
     if(frame_.grassGroundTint&&!adaptedBladeVS_.p&&FAILED(device_->CreateVertexShader(ShaderGrassBladeAdaptedVS,adaptedBladeVS_.out())))return false;
     if(!bladePS_.p&&FAILED(device_->CreatePixelShader(ShaderGrassBladePS,bladePS_.out())))return false;
@@ -133,6 +145,79 @@ bool GrassFX::programs(){
             {1,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,2},D3DDECL_END()};
         if(FAILED(device_->CreateVertexDeclaration(elements,declaration_.out())))return false;
     }
+    return true;
+}
+
+bool GrassFX::understoryUnavailable(const Settings &s) const {
+    if(!s.hasUnderstory())return false;
+    if(plantProgramsFailed_)return true;
+    for(size_t i=0;i<plants_.size();++i){
+        const auto &species=understory::SpeciesList[i];
+        if(s.*species.enabled&&s.*species.frequency>0&&plants_[i].attempted&&!plants_[i].art.p)return true;
+    }
+    return false;
+}
+
+bool GrassFX::prepareUnderstory(const Settings &s) {
+    if(plantProgramsFailed_||!s.hasUnderstory()||plantDirectory_.empty())return false;
+    const auto modelDirectory=plantDirectory_+L"Model\\";
+    bool ready=false;
+    for(size_t i=0;i<plants_.size();++i){
+        const auto &species=understory::SpeciesList[i];
+        auto &plant=plants_[i];
+        if(!(s.*species.enabled)||s.*species.frequency<=0)continue;
+        if(!plant.attempted){
+            plant.attempted=true;
+            const auto model=understory::ReadFile(modelDirectory+species.model,128*1024);
+            understory::Mesh mesh;
+            if(!understory::ParseMesh(model,species,mesh))continue;
+            const auto dds=understory::ReadFile(modelDirectory+L"Texture\\"+species.texture,512*1024);
+            Com<IDirect3DVertexBuffer9> vertexBuffer;
+            Com<IDirect3DIndexBuffer9> indexBuffer;
+            const UINT vertexBytes=UINT(mesh.vertices.size()*sizeof(understory::Vertex));
+            const UINT indexBytes=UINT(mesh.indices.size()*sizeof(WORD));
+            if(FAILED(device_->CreateVertexBuffer(vertexBytes,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,vertexBuffer.out(),nullptr))||
+               FAILED(device_->CreateIndexBuffer(indexBytes,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,indexBuffer.out(),nullptr)))continue;
+            void *out=nullptr;
+            if(FAILED(vertexBuffer->Lock(0,0,&out,0)))continue;
+            memcpy(out,mesh.vertices.data(),vertexBytes);
+            if(FAILED(vertexBuffer->Unlock())||FAILED(indexBuffer->Lock(0,0,&out,0)))continue;
+            memcpy(out,mesh.indices.data(),indexBytes);
+            if(FAILED(indexBuffer->Unlock())||!understory::UploadTexture(device_,dds,plant.art))continue;
+            std::swap(vertexBuffer.p,plant.vertices.p);
+            std::swap(indexBuffer.p,plant.indices.p);
+            plant.vertexCount=UINT(mesh.vertices.size());plant.triangles=UINT(mesh.indices.size()/3);
+            plant.motion=std::move(mesh.motion);
+            plant.bytes=dds.size()+vertexBytes+indexBytes+plant.motion.size()*sizeof(D3DMATRIX);
+        }
+        ready|=plant.art.p!=nullptr;
+    }
+    if(!ready)return false;
+    if(plantCells_.p)return true;
+    const D3DVERTEXELEMENT9 elements[]={
+        {0,0,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},
+        {0,12,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_NORMAL,0},
+        {0,24,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,0},
+        {1,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,2},D3DDECL_END()};
+    if(FAILED(device_->CreateVertexShader(ShaderUnderstoryVS,plantVS_.out()))||
+       FAILED(device_->CreatePixelShader(ShaderUnderstoryPS,plantPS_.out()))||
+       FAILED(device_->CreateVertexDeclaration(elements,plantDeclaration_.out()))){
+        plantProgramsFailed_=true;return false;
+    }
+    using namespace understory;
+    constexpr int cells=int(Distance/Spacing)+2;
+    std::vector<Cell> roots;
+    for(int z=-cells;z<=cells;++z)for(int x=-cells;x<=cells;++x)
+        if(x*x+z*z<=cells*cells)roots.push_back({float(x),float(z)});
+    const UINT bytes=UINT(roots.size()*sizeof(Cell));
+    void *out=nullptr;
+    if(FAILED(device_->CreateVertexBuffer(bytes,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,plantCells_.out(),nullptr))||
+       FAILED(plantCells_->Lock(0,0,&out,0))){
+        plantProgramsFailed_=true;return false;
+    }
+    memcpy(out,roots.data(),bytes);
+    if(FAILED(plantCells_->Unlock())){plantProgramsFailed_=true;return false;}
+    plantCellCount_=UINT(roots.size());
     return true;
 }
 bool GrassFX::createLeafArt(){
@@ -213,6 +298,8 @@ bool GrassFX::initialize(const Settings &s){
     VertexProcessing hardware(device_);
     frame_=s;
     frame_.grassGroundTint=s.grassGroundTint&&s.grassStyle<.5f;
+    understoryFrame_=!(flaris_&&s.winterGround)&&prepareUnderstory(s);
+    if(!s.grass&&!understoryFrame_)return false;
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view_))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection_))||
         std::abs(projection_._34-1)>.001f||std::abs(projection_._44)>.001f||
         FAILED(device_->GetViewport(&viewport_))||FAILED(device_->GetRenderTarget(0,worldTarget_.out()))||
@@ -221,7 +308,8 @@ bool GrassFX::initialize(const Settings &s){
     eye_[3]=1;
     if(!centered_)memcpy(center_,eye_,sizeof(center_));
     device_->GetRenderState(D3DRS_SRGBWRITEENABLE,&worldSrgb_);
-    const unsigned resolution=int(std::round(s.grassQuality))==0?256:int(std::round(s.grassQuality))==1?512:1024;
+    const int quality=int(std::round(s.grassQuality));
+    const unsigned resolution=!s.grass||quality==1?512:quality==0?256:1024;
     if(!ground_.p||resolution!=resolution_){
         groundSurface_.out();ground_.out();contactSurface_.out();contacts_.out();resolution_=resolution;
         if(FAILED(device_->CreateTexture(resolution,resolution,1,D3DUSAGE_RENDERTARGET,D3DFMT_A32B32G32R32F,D3DPOOL_DEFAULT,ground_.out(),nullptr))||
@@ -229,8 +317,9 @@ bool GrassFX::initialize(const Settings &s){
         if(FAILED(device_->CreateTexture(resolution,resolution,1,D3DUSAGE_RENDERTARGET,D3DFMT_R32F,D3DPOOL_DEFAULT,contacts_.out(),nullptr))||
            FAILED(contacts_->GetSurfaceLevel(0,contactSurface_.out()))){failed_=true;return false;}
     }
-    if(!programs()||(s.grassStyle>.5f&&!createLeafArt())||!geometry()){failed_=true;return false;}
-    map_[2]=s.grassDistance+2;map_[3]=1.f/resolution_;
+    if(!programs()||(s.grass&&((s.grassStyle>.5f&&!createLeafArt())||!geometry()))){failed_=true;return false;}
+    map_[2]=std::max(s.grass?s.grassDistance:0.f,understoryFrame_?understory::Distance:0.f)+2;
+    map_[3]=1.f/resolution_;
     const float texel=2*map_[2]/resolution_;
     map_[0]=std::floor(center_[0]/texel)*texel;map_[1]=std::floor(center_[2]/texel)*texel;
     DWORD value=0;device_->GetRenderState(D3DRS_AMBIENT,&value);Color(value,ambient_);
@@ -251,7 +340,7 @@ bool GrassFX::initialize(const Settings &s){
     initialized_=true;return true;
 }
 void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool water){
-    if(!enabled_||rendered_||failed_||!s.enabled||!s.grass)return;
+    if(!enabled_||rendered_||failed_||!s.enabled||!s.hasGroundVegetation())return;
     DWORD fvf=0,z=0,write=0,blend=0,src=0,dst=0;
     if(FAILED(device_->GetFVF(&fvf))||(water?fvf!=0x152:(fvf!=0x212&&fvf!=0x112)))return;
     D3DMATRIX world{};device_->GetTransform(D3DTS_WORLD,&world);
@@ -411,7 +500,7 @@ void GrassFX::flush(){
     for(auto *c:pending_)c->clear();pending_.clear();
 }
 bool GrassFX::replacesNativeCard(const Settings &s){
-    if(!enabled_||!started_||failed_||(winter_&&!s.grassSnow))return false;
+    if(!s.grass||!enabled_||!started_||failed_||(winter_&&!s.grassSnow))return false;
     Com<IDirect3DBaseTexture9> art;
     if(FAILED(device_->GetTexture(0,art.out()))||!art.p||art->GetType()!=D3DRTYPE_TEXTURE||
        classify(static_cast<IDirect3DTexture9 *>(art.p))!=2)return false;
@@ -445,8 +534,59 @@ bool GrassFX::drawBeforeEffect(const Settings &s,bool ownScene){
     draw(s,ownScene);
     return rendered_;
 }
+
+bool GrassFX::drawUnderstory(float (&p)[17][4]) {
+    device_->SetVertexDeclaration(plantDeclaration_);
+    device_->SetVertexShader(plantVS_);
+    device_->SetPixelShader(plantPS_);
+    device_->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_MIPFILTER})
+        device_->SetSamplerState(2,key,D3DTEXF_LINEAR);
+    device_->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+    device_->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    device_->SetSamplerState(2,D3DSAMP_MAXMIPLEVEL,0);
+    device_->SetSamplerState(2,D3DSAMP_MIPMAPLODBIAS,0);
+    device_->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
+    using namespace understory;
+    p[15][1]=std::floor(center_[0]/Spacing);
+    p[15][2]=std::floor(center_[2]/Spacing);
+    device_->SetVertexShaderConstantF(0,p[0],17);
+    device_->SetVertexShaderConstantF(17,center_,1);
+    const float grid[]={Spacing,Distance,float(uint32_t(worldKey_)%997)*.263f,0};
+    device_->SetVertexShaderConstantF(25,grid,1);
+    device_->SetStreamSource(1,plantCells_,0,sizeof(Cell));
+    device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|plantCellCount_);
+    device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
+    const auto identity=Identity();
+    const uint64_t tick=GetTickCount64();
+    for(size_t i=0;i<plants_.size();++i){
+        const auto &species=SpeciesList[i];
+        const auto &plant=plants_[i];
+        const float frequency=frame_.*species.frequency;
+        if(!plant.art.p||!(frame_.*species.enabled)||frequency<=0)continue;
+        const float params[]={species.probability*(frequency*.01f),species.minScale,species.maxScale,
+                             79.1f*float(i+1)};
+        device_->SetVertexShaderConstantF(24,params,1);
+        auto motion=identity;
+        if(plant.motion.size()>1){
+            const float frame=float(tick%((plant.motion.size()-1)*1000))*0.03f;
+            const auto a=size_t(frame)%(plant.motion.size()-1);
+            const float mix=frame-std::floor(frame);
+            for(unsigned row=0;row<4;++row)for(unsigned col=0;col<4;++col)
+                motion.m[row][col]=std::lerp(plant.motion[a].m[row][col],plant.motion[a+1].m[row][col],mix);
+        }
+        device_->SetVertexShaderConstantF(20,motion.m[0],4);
+        device_->SetTexture(2,plant.art);
+        device_->SetStreamSource(0,plant.vertices,0,sizeof(understory::Vertex));
+        device_->SetIndices(plant.indices);
+        if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,plant.vertexCount,0,plant.triangles)))return false;
+    }
+    return true;
+}
+
 void GrassFX::draw(const Settings &s,bool ownScene){
-    if(!enabled_||rendered_||!s.enabled||!s.grass||!started_||failed_||(winter_&&!s.grassSnow))return;
+    const bool dense=frame_.grass&&(!winter_||frame_.grassSnow);
+    if(!enabled_||rendered_||!s.enabled||!started_||failed_||(!dense&&!understoryFrame_))return;
     if(ownScene&&FAILED(device_->BeginScene()))return;
 #ifdef FENB_DIAGNOSTICS
     if(probe_)probe(*probe_,false);
@@ -456,14 +596,16 @@ void GrassFX::draw(const Settings &s,bool ownScene){
         if(guard.valid()&&!failed_&&!clear_){
             if(contactClear_&&!target(true))failed_=true;
             guard.isolateTargets();device_->SetRenderTarget(0,worldTarget_);device_->SetDepthStencilSurface(worldDepth_);device_->SetViewport(&viewport_);
-            const bool simple=frame_.grassStyle>.5f;
-            device_->SetVertexDeclaration(simple?modelDeclaration_.p:declaration_.p);
-            device_->SetVertexShader(simple?modelVS_.p:frame_.grassGroundTint?adaptedBladeVS_.p:bladeVS_.p);
-            device_->SetPixelShader(simple?modelPS_.p:bladePS_.p);
+            const bool simple=dense&&frame_.grassStyle>.5f;
+            if(dense){
+                device_->SetVertexDeclaration(simple?modelDeclaration_.p:declaration_.p);
+                device_->SetVertexShader(simple?modelVS_.p:frame_.grassGroundTint?adaptedBladeVS_.p:bladeVS_.p);
+                device_->SetPixelShader(simple?modelPS_.p:bladePS_.p);
+            }
             device_->SetTexture(0,ground_);
             device_->SetTexture(D3DVERTEXTEXTURESAMPLER0,ground_);
             device_->SetTexture(D3DVERTEXTEXTURESAMPLER1,contacts_);
-            if(frame_.grassStyle>.5f){
+            if(simple){
                 device_->SetTexture(2,leafArt_);
                 device_->SetTexture(3,winterArt_);
                 for(DWORD sampler:{2u,3u}){
@@ -503,7 +645,7 @@ void GrassFX::draw(const Settings &s,bool ownScene){
             const float card[]={frame_.grassBrightness,frame_.grassSaturation,frame_.grassDryness,frame_.grassStyle};
             device_->SetPixelShaderConstantF(19,card,1);
             for(int axis=0;axis<3;++axis)p[16][axis]=view_.m[axis][2];
-            for(auto &b:bands_){if(!b.count)continue;
+            if(dense)for(auto &b:bands_){if(!b.count)continue;
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);
                 p[15][1]=std::floor(center_[0]/b.spacing);p[15][2]=std::floor(center_[2]/b.spacing);
                 device_->SetVertexShaderConstantF(0,p[0],17);
@@ -514,6 +656,7 @@ void GrassFX::draw(const Settings &s,bool ownScene){
                 device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|b.count);device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
                 if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,b.vertices,0,b.triangles)))failed_=true;
             }
+            if(understoryFrame_&&!failed_&&!drawUnderstory(p))plantProgramsFailed_=true;
             if(!failed_)rendered_=true;
         }
     }

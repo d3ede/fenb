@@ -3,6 +3,7 @@
 #include "draw_call.hpp"
 #include "state_guard.hpp"
 #include "scene_tags.hpp"
+#include "understory.hpp"
 #include <bcrypt.h>
 #include <array>
 #ifdef FENB_DIAGNOSTICS
@@ -33,6 +34,23 @@ class GrassFX {
         float spacing=0,inner=0,outer=0,factor=1;
     };
     std::array<Band,3> bands_;
+    struct Plant {
+        Com<IDirect3DTexture9> art;
+        Com<IDirect3DVertexBuffer9> vertices;
+        Com<IDirect3DIndexBuffer9> indices;
+        std::vector<D3DMATRIX> motion;
+        UINT vertexCount=0, triangles=0;
+        size_t bytes=0;
+        bool attempted=false;
+    };
+    std::array<Plant,std::size(understory::SpeciesList)> plants_;
+    std::wstring plantDirectory_;
+    Com<IDirect3DVertexBuffer9> plantCells_;
+    Com<IDirect3DVertexShader9> plantVS_;
+    Com<IDirect3DPixelShader9> plantPS_;
+    Com<IDirect3DVertexDeclaration9> plantDeclaration_;
+    UINT plantCellCount_=0;
+    bool understoryFrame_=false, plantProgramsFailed_=false;
     struct Command {
         Com<IDirect3DVertexBuffer9> vertices;
         Com<IDirect3DIndexBuffer9> indices;
@@ -67,13 +85,16 @@ class GrassFX {
     bool createLeafArt();
     bool initialize(const Settings &);
     bool geometry();
+    bool prepareUnderstory(const Settings &);
+    bool drawUnderstory(float (&parameters)[17][4]);
     bool target(bool contacts=false);
     void apply(const Command &,bool heightOnly=false);
     void replay(const Command &);
 public:
-    explicit GrassFX(IDirect3DDevice9 *d):device_(d){}
+    explicit GrassFX(IDirect3DDevice9 *d, std::wstring directory={}):device_(d),plantDirectory_(std::move(directory)){}
     ~GrassFX();
     bool supported();
+    bool understoryUnavailable(const Settings &) const;
     void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false);
     void invalidate();
     void capture(const Settings &,DrawCall,SurfaceDraw={},bool water=false);

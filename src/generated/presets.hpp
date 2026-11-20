@@ -165,6 +165,12 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.grassSaturation = 1.100000f;
     s.grassDryness = 0.050000f;
     s.grassShading = 0.500000f;
+    s.understoryGrass = false;
+    s.understoryBush = false;
+    s.understoryFlowers = false;
+    s.understoryGrassFrequency = 100.000000f;
+    s.understoryBushFrequency = 100.000000f;
+    s.understoryFlowersFrequency = 100.000000f;
     switch(index) {
     case 1: // Default (High-end PC)
     s.sceneQuality = true;
