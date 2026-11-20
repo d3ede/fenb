@@ -138,7 +138,8 @@ void SceneFX::invalidate() {
     terrainCloudPS_.out();
     terrainCloudCoveragePS_.out();
     terrainCloudArt_.out();
-    terrainCloudArtIndex_ = -1;
+    terrainCloudArtKey_ = -1;
+    terrainCloudArtBytes_ = 0;
     terrainCloudCoverage_.clear();
     flarePS_.out();
     skyVS_.out();
@@ -194,8 +195,7 @@ size_t SceneFX::bytes() const {
         n += t.bytes();
     for (auto &t : emitterPosition_)
         n += t.bytes();
-    if (terrainCloudArt_.p)
-        n += sizeof(terrain_cloud_art::Data[0]);
+    n += terrainCloudArtBytes_;
     return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes();
 }
 void SceneFX::observe(const Settings &s) {
@@ -1402,8 +1402,9 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
 void SceneFX::bindTerrainCloudArt(const Settings &s, IDirect3DTexture9 *source) {
     using namespace terrain_cloud_art;
     const int style = int(s.terrainCloudStyle), tint = int(s.terrainCloudTint);
+    const UINT levels = source->GetLevelCount();
     if (style < 0 || style >= int(StyleCount) || tint < 0 || tint >= int(TintCount) ||
-        source->GetLevelCount() != Levels)
+        !levels || levels > Levels)
         return;
     D3DSURFACE_DESC desc{};
     if (FAILED(source->GetLevelDesc(0, &desc)) || desc.Width != Size || desc.Height != Size ||
@@ -1411,15 +1412,18 @@ void SceneFX::bindTerrainCloudArt(const Settings &s, IDirect3DTexture9 *source) 
         return;
 
     const int index = style * int(TintCount) + tint;
-    if (terrainCloudArtIndex_ != index) {
-        terrainCloudArtIndex_ = index;
+    const int key = index * int(Levels) + int(levels) - 1;
+    if (terrainCloudArtKey_ != key) {
+        terrainCloudArtKey_ = key;
         terrainCloudArt_.out();
+        terrainCloudArtBytes_ = 0;
         Com<IDirect3DTexture9> art;
-        if (FAILED(device_->CreateTexture(Size, Size, Levels, 0, D3DFMT_DXT1, D3DPOOL_MANAGED,
+        if (FAILED(device_->CreateTexture(Size, Size, levels, 0, D3DFMT_DXT1, D3DPOOL_MANAGED,
                                           art.out(), nullptr)))
             return;
-        const auto *data = reinterpret_cast<const BYTE *>(Data[index]);
-        for (UINT level = 0; level < Levels; ++level) {
+        const auto *first = reinterpret_cast<const BYTE *>(Data[index]);
+        const auto *data = first;
+        for (UINT level = 0; level < levels; ++level) {
             const UINT rows = std::max(1u, (Size >> level) / 4);
             const UINT bytes = rows * 8;
             D3DLOCKED_RECT lock{};
@@ -1433,6 +1437,7 @@ void SceneFX::bindTerrainCloudArt(const Settings &s, IDirect3DTexture9 *source) 
                 return;
         }
         std::swap(terrainCloudArt_.p, art.p);
+        terrainCloudArtBytes_ = size_t(data - first);
     }
     if (terrainCloudArt_.p && SUCCEEDED(device_->SetTexture(0, terrainCloudArt_))) {
         source->AddRef();

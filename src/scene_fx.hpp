@@ -95,7 +95,8 @@ class SceneFX {
     Com<IDirect3DPixelShader9> terrainCloudPS_;
     Com<IDirect3DPixelShader9> terrainCloudCoveragePS_;
     Com<IDirect3DTexture9> terrainCloudArt_, terrainCloudOriginal_;
-    int terrainCloudArtIndex_ = -1;
+    int terrainCloudArtKey_ = -1;
+    size_t terrainCloudArtBytes_ = 0;
     Target terrainCloudCoverage_;
     struct TerrainCloudDraw {
         Com<IDirect3DVertexBuffer9> vertices;

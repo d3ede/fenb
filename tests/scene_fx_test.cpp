@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
     nativeGrass->SetPrivateData(EmitterTag,&grassTag,4,0);
     bool nativeFogScene = false, horizonCube = false, hostilePostState = false, swapHudDepth = false;
     bool terrainCloud = false, recognizeTerrainCloud = true;
-    bool nativeSizeCloud = false;
+    IDirect3DTexture9 *nativeSizeCloud = nullptr;
     float terrainCloudPhase = 0;
     struct CloudVertex { float x, y, z, nx, ny, nz; DWORD color; float u, v; };
     constexpr DWORD cloudOpacity = 0xd6ffffff;
@@ -315,18 +315,26 @@ int main(int argc, char **argv) {
         }
     cloudArt->UnlockRect(0);
     Com<IDirect3DTexture9> nativeCloudArt;
-    CHECK(SUCCEEDED(d->CreateTexture(256, 256, 9, 0, D3DFMT_DXT1, D3DPOOL_MANAGED,
-                                     nativeCloudArt.out(), nullptr)));
-    for (UINT level = 0; level < nativeCloudArt->GetLevelCount(); ++level) {
-        CHECK(SUCCEEDED(nativeCloudArt->LockRect(level, &lock, nullptr, 0)));
-        const UINT blocks = std::max(1u, (256u >> level) / 4);
-        for (UINT y = 0; y < blocks; ++y)
-            for (UINT x = 0; x < blocks; ++x) {
-                const uint64_t opaqueWhite = 0x0000ffff;
-                memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch + x * 8, &opaqueWhite, 8);
-            }
-        CHECK(SUCCEEDED(nativeCloudArt->UnlockRect(level)));
-    }
+    Com<IDirect3DTexture9> singleLevelCloudArt;
+    const auto createCloudArt = [&](UINT levels, IDirect3DTexture9 **texture) {
+        if (FAILED(d->CreateTexture(256, 256, levels, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, texture, nullptr)))
+            return false;
+        for (UINT level = 0; level < levels; ++level) {
+            if (FAILED((*texture)->LockRect(level, &lock, nullptr, 0)))
+                return false;
+            const UINT blocks = std::max(1u, (256u >> level) / 4);
+            for (UINT y = 0; y < blocks; ++y)
+                for (UINT x = 0; x < blocks; ++x) {
+                    const uint64_t opaqueWhite = 0x0000ffff;
+                    memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch + x * 8, &opaqueWhite, 8);
+                }
+            if (FAILED((*texture)->UnlockRect(level)))
+                return false;
+        }
+        return true;
+    };
+    CHECK(createCloudArt(9, nativeCloudArt.out()));
+    CHECK(createCloudArt(1, singleLevelCloudArt.out()));
     Com<IDirect3DCubeTexture9> fogSky;
     CHECK(SUCCEEDED(d->CreateCubeTexture(4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
                                        fogSky.out(), nullptr)));
@@ -735,7 +743,7 @@ int main(int argc, char **argv) {
             d->SetTransform(D3DTS_TEXTURE0, &cloudTextureTransform);
             d->SetFVF(0x152);
             d->SetStreamSource(0, cloudVertices, 0, sizeof(CloudVertex));
-            auto *sourceCloud = nativeSizeCloud ? nativeCloudArt.p : cloudArt.p;
+            auto *sourceCloud = nativeSizeCloud ? nativeSizeCloud : cloudArt.p;
             d->SetTexture(0, sourceCloud);
             d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
             d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
@@ -763,7 +771,7 @@ int main(int argc, char **argv) {
                 bound->GetType() == D3DRTYPE_TEXTURE) {
                 auto *replacement = static_cast<IDirect3DTexture9 *>(bound.p);
                 D3DSURFACE_DESC description{};
-                ok &= bound.p != sourceCloud && replacement->GetLevelCount() == 9 &&
+                ok &= bound.p != sourceCloud && replacement->GetLevelCount() == sourceCloud->GetLevelCount() &&
                       SUCCEEDED(replacement->GetLevelDesc(0, &description)) &&
                       description.Format == D3DFMT_DXT1 && description.Width == 256 && description.Height == 256;
                 if (bound.p != sourceCloud) {
@@ -978,7 +986,7 @@ int main(int argc, char **argv) {
     // Exercise texture switching with both SkyFX and fog inactive.
     settings.fog = false;
     nativeFogScene = false;
-    nativeSizeCloud = true;
+    nativeSizeCloud = nativeCloudArt.p;
     CHECK(render()); auto originalCloudArt = Read(d);
     settings.terrainClouds = true;
     for (unsigned style = 0; style < terrain_cloud_art::StyleCount; ++style)
@@ -998,9 +1006,14 @@ int main(int argc, char **argv) {
     settings.terrainClouds = true;
     CHECK(render());
     CHECK(Difference(Read(d), lastCloudArt) < changedPixels / 2);
+    nativeSizeCloud = singleLevelCloudArt.p;
+    CHECK(render());
+    CHECK(Difference(Read(d), originalCloudArt) > 10000);
+    nativeSizeCloud = nativeCloudArt.p;
+    CHECK(render());
     settings.terrainClouds = false;
     settings.resetSceneSection(20);
-    nativeSizeCloud = false;
+    nativeSizeCloud = nullptr;
     terrainCloud = false;
     settings.sky = false;
     settings.fog = true;
