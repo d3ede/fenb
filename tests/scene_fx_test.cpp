@@ -286,6 +286,32 @@ int main(int argc, char **argv) {
     DWORD grassTag=1024;
     nativeGrass->SetPrivateData(EmitterTag,&grassTag,4,0);
     bool nativeFogScene = false, horizonCube = false, hostilePostState = false, swapHudDepth = false;
+    bool terrainCloud = false, recognizeTerrainCloud = true;
+    float terrainCloudPhase = 0;
+    struct CloudVertex { float x, y, z, nx, ny, nz; DWORD color; float u, v; };
+    constexpr DWORD cloudOpacity = 0xd6ffffff;
+    const CloudVertex cloudSheet[] = {
+        {-140, -2, -4, 0, 1, 0, cloudOpacity, 0, 0}, {140, -2, -4, 0, 1, 0, cloudOpacity, 9, 0},
+        {-140, -2, 240, 0, 1, 0, cloudOpacity, 0, 9}, {140, -2, 240, 0, 1, 0, cloudOpacity, 9, 9}
+    };
+    Com<IDirect3DVertexBuffer9> cloudVertices;
+    CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(cloudSheet), D3DUSAGE_WRITEONLY, 0x152,
+                                          D3DPOOL_MANAGED, cloudVertices.out(), nullptr)));
+    void *cloudData = nullptr;
+    CHECK(SUCCEEDED(cloudVertices->Lock(0, 0, &cloudData, 0)));
+    memcpy(cloudData, cloudSheet, sizeof(cloudSheet));
+    cloudVertices->Unlock();
+    Com<IDirect3DTexture9> cloudArt;
+    CHECK(SUCCEEDED(d->CreateTexture(32, 32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, cloudArt.out(), nullptr)));
+    CHECK(SUCCEEDED(cloudArt->LockRect(0, &lock, nullptr, 0)));
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            float cloud = .5f + .25f * std::sin(x * .19635f) * std::cos(y * .3927f)
+                              + .16f * std::cos((x + y) * .58905f);
+            DWORD v = DWORD(cloud * 255);
+            ((DWORD *)((BYTE *)lock.pBits + y * lock.Pitch))[x] = D3DCOLOR_ARGB(221, v, v, v);
+        }
+    cloudArt->UnlockRect(0);
     Com<IDirect3DCubeTexture9> fogSky;
     CHECK(SUCCEEDED(d->CreateCubeTexture(4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
                                        fogSky.out(), nullptr)));
@@ -679,6 +705,62 @@ int main(int argc, char **argv) {
         Com<IDirect3DSurface9> bb;
         d->GetRenderTarget(0, bb.out());
         bool ok = true;
+        if (terrainCloud) {
+            d->SetTransform(D3DTS_WORLD, &id);
+            const Vertex underCloud[] = {
+                {-40,-4,10,0xff839bb7}, {-11,-4,10,0xff839bb7},
+                {-40,-4,27,0xff839bb7}, {-11,-4,27,0xff839bb7}
+            };
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, underCloud, sizeof(Vertex));
+            const auto cloudTextureTransform = [&] {
+                auto transform = id;
+                transform._31 = transform._32 = terrainCloudPhase;
+                return transform;
+            }();
+            d->SetTransform(D3DTS_TEXTURE0, &cloudTextureTransform);
+            d->SetFVF(0x152);
+            d->SetStreamSource(0, cloudVertices, 0, sizeof(CloudVertex));
+            d->SetTexture(0, cloudArt);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+            d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+            d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            const float constant[] = {.25f, .5f, .75f, 1};
+            d->SetPixelShaderConstantF(24, constant, 1);
+            d->SetVertexShaderConstantF(4, constant, 1);
+            if (recognizeTerrainCloud)
+                ok = fx.sceneFX().beginTerrainCloud(settings, {D3DPT_TRIANGLESTRIP, 0, 2}) ==
+                     bool(settings.sky && settings.skyStrength > 0);
+            ok &= SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2));
+            fx.sceneFX().endTerrainCloud();
+            float restored[4]{};
+            DWORD fog = 0, blend = 0, depthWrite = 1;
+            d->GetRenderState(D3DRS_FOGENABLE, &fog);
+            d->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+            d->GetRenderState(D3DRS_ZWRITEENABLE, &depthWrite);
+            ok &= bool(fog) == nativeFogScene && blend && !depthWrite;
+            Com<IDirect3DVertexShader9> vertexShader;
+            Com<IDirect3DPixelShader9> pixelShader;
+            ok &= SUCCEEDED(d->GetVertexShader(vertexShader.out())) && !vertexShader.p &&
+                  SUCCEEDED(d->GetPixelShader(pixelShader.out())) && !pixelShader.p;
+            ok &= SUCCEEDED(d->GetPixelShaderConstantF(24, restored, 1)) &&
+                memcmp(constant, restored, sizeof(constant)) == 0;
+            ok &= SUCCEEDED(d->GetVertexShaderConstantF(4, restored, 1)) &&
+                memcmp(constant, restored, sizeof(constant)) == 0;
+            d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        }
         Com<IDirect3DSurface9> mainDepth,hudDepth;
         if(swapHudDepth) {
             D3DSURFACE_DESC desc{};
@@ -810,6 +892,52 @@ int main(int argc, char **argv) {
     printf("Native fog detail changed pixels: %u\n", doubleFogged);
     CHECK(doubleFogged == 0);
     CHECK(Save(compatibleFog, L"build/scene-fog-native-detail.bmp"));
+    terrainCloud = true;
+    nativeFogScene = horizonCube = false;
+    settings.fog = settings.sky = false;
+    CHECK(render()); auto stockTerrainCloud = Read(d);
+    settings.sky = true;
+    settings.skyStrength = .62f;
+    CHECK(render()); auto enhancedTerrainCloud = Read(d);
+    CHECK(Difference(stockTerrainCloud, enhancedTerrainCloud) > 10000);
+    CHECK(stockTerrainCloud[(H - 25) * W + W / 2] == enhancedTerrainCloud[(H - 25) * W + W / 2]);
+    unsigned stockHorizon = 0, enhancedHorizon = 0;
+    for (UINT x = 12; x <= 140; ++x)
+        for (int shift : {0, 8, 16}) {
+            const int sky = (stockTerrainCloud[91 * W + x] >> shift) & 255;
+            stockHorizon += abs(int((stockTerrainCloud[95 * W + x] >> shift) & 255) - sky);
+            enhancedHorizon += abs(int((enhancedTerrainCloud[95 * W + x] >> shift) & 255) - sky);
+        }
+    CHECK(enhancedHorizon < stockHorizon * .75f);
+    terrainCloudPhase = .25f;
+    CHECK(render()); CHECK(Difference(enhancedTerrainCloud, Read(d)) > 10000);
+    nativeFogScene = true;
+    settings.sky = false;
+    CHECK(render()); auto terrainNativeHaze = Read(d);
+    settings.fog = true; settings.fogDensity = .025f;
+    CHECK(render()); auto terrainAddedHaze = Read(d);
+    recognizeTerrainCloud = false;
+    CHECK(render()); auto terrainWithoutHazeContinuity = Read(d);
+    recognizeTerrainCloud = true;
+    CHECK(Save(stockTerrainCloud, L"build/scene-terrain-cloud-stock.bmp"));
+    CHECK(Save(enhancedTerrainCloud, L"build/scene-terrain-cloud-enhanced.bmp"));
+    CHECK(Save(terrainNativeHaze, L"build/scene-terrain-cloud-native-fog.bmp"));
+    CHECK(Save(terrainAddedHaze, L"build/scene-terrain-cloud-fog.bmp"));
+    CHECK(Save(terrainWithoutHazeContinuity, L"build/scene-terrain-cloud-unmasked-fog.bmp"));
+    // The far receiver retains the fog color shared with the sky behind the translucent layer.
+    const size_t farReceiver = (H * 3 / 10) * W + W * 5 / 8;
+    for (int shift : {0, 8, 16})
+        CHECK(abs(int((terrainNativeHaze[farReceiver] >> shift) & 255) -
+                  int((terrainAddedHaze[farReceiver] >> shift) & 255)) <= 3);
+    const size_t underCloud = 166 * W + 10;
+    const size_t inFrontOfCloud = 178 * W + 10;
+    CHECK(terrainAddedHaze[underCloud] == terrainNativeHaze[underCloud]);
+    CHECK(std::abs(Luma(terrainWithoutHazeContinuity[underCloud]) - Luma(terrainNativeHaze[underCloud])) > 15);
+    CHECK(std::abs(Luma(terrainAddedHaze[inFrontOfCloud]) - Luma(terrainNativeHaze[inFrontOfCloud])) > 15);
+    CHECK(Difference(terrainWithoutHazeContinuity, terrainAddedHaze) > 1000);
+    CHECK(Difference(terrainNativeHaze, terrainAddedHaze) > 1000);
+    terrainCloud = false;
+    settings.sky = false;
     nativeFogScene = horizonCube = false;
     CHECK(SceneFXFixture::hasSkyBackdrop(fx.sceneFX()));
     disableEffect(3);

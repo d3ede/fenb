@@ -13,6 +13,9 @@
 #include "pipeline_probe.hpp"
 #endif
 namespace {
+constexpr D3DSAMPLERSTATETYPE CloudSamplers[] = {
+    D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER
+};
 struct PointSampler {
     IDirect3DDevice9 *device;
     DWORD slot, min = 0, mag = 0;
@@ -76,6 +79,9 @@ bool SceneFX::programs() {
 }
 void SceneFX::beginFrame() {
     endGrassDepth();
+    endTerrainCloud();
+    terrainCloudSeen_ = false;
+    terrainCloudDraws_.clear();
     worldDepth_.out();
     skyEnvironment_.out();
     camera_ = depthReady_ = emitters_ = false;
@@ -128,6 +134,9 @@ void SceneFX::invalidate() {
     reducePS_.out();
     adaptPS_.out();
     skyPS_.out();
+    terrainCloudPS_.out();
+    terrainCloudCoveragePS_.out();
+    terrainCloudCoverage_.clear();
     flarePS_.out();
     skyVS_.out();
     emitterPS_.out();
@@ -138,6 +147,7 @@ void SceneFX::invalidate() {
     beginFrame();
 }
 void SceneFX::releasePost() {
+    terrainCloudCoverage_.clear();
     surfaceCommands_.clear();
     surfaceMask_.clear(); surfaceOutput_.clear(); surfaceCaptured_ = false;
     skyEnvironment_.out();
@@ -169,7 +179,7 @@ void SceneFX::releasePost() {
 size_t SceneFX::bytes() const {
     size_t n =
         depth_.bytes() + output_.bytes() + ao_.bytes() + rays_.bytes() + raySource_.bytes() +
-        smaa_.bytes() + skyBackdrop_.bytes();
+        smaa_.bytes() + skyBackdrop_.bytes() + terrainCloudCoverage_.bytes();
     for (auto &t : luma_)
         n += t.bytes();
     for (auto &t : skyMean_) n += t.bytes();
@@ -285,6 +295,8 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         for (auto &t : skyMean_) t.clear();
         skyBackdropReady_ = false;
     }
+    if (!s.fog || terrainCloudDraws_.empty())
+        terrainCloudCoverage_.clear();
     if (!s.smaa)
         smaa_.invalidate();
     const bool geometry = s.ssao || s.sunRays || s.fog || s.dof || s.localLighting || s.surfaceReflections || s.puddles;
@@ -322,6 +334,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         ao_.clear();
         rays_.clear();
         raySource_.clear();
+        terrainCloudCoverage_.clear();
     }
     if (!depthReady_ && !s.fxaa && !s.smaa) {
         output_.clear();
@@ -391,6 +404,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     PointSampler skySampler(device_, 5);
     if (!depthReady_ || !output_.texture.p)
         return input;
+    const bool terrainCloudCoverageReady = s.fog && drawTerrainCloudCoverage();
     if(s.fog && skyBackdropReady_) {
         device_->SetTexture(7, skyEnvironment_);
         auto *source=skyBackdrop_.texture.p;
@@ -461,7 +475,8 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     }
     memcpy(c[12], &view_, 64);
     memcpy(c[16], illumination_, 16);
-    float fogBackdrop[] = {skyBackdropReady_ ? 1.f : 0.f, nativeFog_[0], nativeFog_[1], nativeFog_[2]};
+    float fogBackdrop[] = {skyBackdropReady_ ? 1.f : 0.f, terrainCloudSeen_ ? 1.f : 0.f,
+                           terrainCloudCoverageReady ? 1.f : 0.f, 0};
     device_->SetPixelShaderConstantF(53, fogBackdrop, 1);
     device_->SetPixelShaderConstantF(54, nativeFog_, 1);
     device_->SetPixelShaderConstantF(55, nativeFogColor_, 1);
@@ -567,6 +582,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     device_->SetTexture(4, c[19][3] > .5f ? localField_.texture.p : nullptr);
     device_->SetTexture(5, skyBackdropReady_ ? skyBackdrop_.texture.p : nullptr);
     device_->SetTexture(6, skyBackdropReady_ ? skyMean_[2].texture.p : nullptr);
+    device_->SetTexture(7, terrainCloudCoverageReady ? terrainCloudCoverage_.texture.p : nullptr);
     struct V {
         float x, y, z, w, u, v;
     };
@@ -1376,4 +1392,205 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
     skyState_ = std::move(state);
     skyApplied_ = true;
     return true;
+}
+
+bool SceneFX::beginTerrainCloud(const Settings &s, const SurfaceDraw &draw) {
+    if (terrainCloudActive_)
+        return false;
+    constexpr D3DRENDERSTATETYPE keys[] = {
+        D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND
+    };
+    DWORD state[std::size(keys)]{};
+    for (size_t i = 0; i < std::size(keys); ++i)
+        if (FAILED(device_->GetRenderState(keys[i], state + i)))
+            return false;
+    Com<IDirect3DPixelShader9> nativePS;
+    if (state[0] != D3DZB_TRUE || state[1] || !state[2] || state[3] != D3DBLEND_SRCALPHA ||
+        state[4] != D3DBLEND_INVSRCALPHA || FAILED(device_->GetPixelShader(nativePS.out())) || nativePS.p)
+        return false;
+    terrainCloudSeen_ = true;
+    const bool enhance = s.sky && s.skyStrength > 0;
+    if (!enhance && (!s.fog || !draw.primitives))
+        return false;
+
+    constexpr D3DTEXTURESTAGESTATETYPE stageKeys[] = {
+        D3DTSS_COLOROP, D3DTSS_COLORARG1, D3DTSS_ALPHAOP, D3DTSS_ALPHAARG1, D3DTSS_ALPHAARG2,
+        D3DTSS_TEXCOORDINDEX, D3DTSS_TEXTURETRANSFORMFLAGS
+    };
+    DWORD stage[std::size(stageKeys)]{}, next = 0;
+    for (size_t i = 0; i < std::size(stageKeys); ++i)
+        if (FAILED(device_->GetTextureStageState(0, stageKeys[i], stage + i)))
+            return false;
+    if (FAILED(device_->GetTextureStageState(1, D3DTSS_COLOROP, &next)) || next != D3DTOP_DISABLE ||
+        stage[0] != D3DTOP_SELECTARG1 || stage[1] != D3DTA_TEXTURE ||
+        stage[2] < D3DTOP_SELECTARG1 || stage[2] > D3DTOP_MODULATE ||
+        stage[3] > D3DTA_TFACTOR || stage[4] > D3DTA_TFACTOR || stage[5] ||
+        (stage[6] != D3DTTFF_DISABLE && stage[6] != D3DTTFF_COUNT2))
+        return false;
+
+    D3DMATRIX m[4]{};
+    constexpr D3DTRANSFORMSTATETYPE matrices[] = {D3DTS_WORLD, D3DTS_VIEW, D3DTS_PROJECTION, D3DTS_TEXTURE0};
+    for (size_t i = 0; i < std::size(matrices); ++i)
+        if (FAILED(device_->GetTransform(matrices[i], m + i)))
+            return false;
+    const auto &view = m[1];
+    const auto &projection = m[2];
+    const float farClip = projection._43 / (1.f - projection._33);
+    if (std::abs(projection._34 - 1) > .001f || std::abs(projection._44) > .001f ||
+        !std::isfinite(farClip) || farClip <= 1)
+        return false;
+    DWORD fogMode = 0, table = 0, packedFog = 0, start = 0, end = 0, range = 0;
+    device_->GetRenderState(D3DRS_FOGENABLE, &terrainCloudNativeFog_);
+    device_->GetRenderState(D3DRS_FOGVERTEXMODE, &fogMode);
+    device_->GetRenderState(D3DRS_FOGTABLEMODE, &table);
+    device_->GetRenderState(D3DRS_FOGCOLOR, &packedFog);
+    device_->GetRenderState(D3DRS_FOGSTART, &start);
+    device_->GetRenderState(D3DRS_FOGEND, &end);
+    device_->GetRenderState(D3DRS_RANGEFOGENABLE, &range);
+    if (terrainCloudNativeFog_ && (table || (fogMode != D3DFOG_NONE && fogMode != D3DFOG_LINEAR)))
+        return false;
+
+    float constants[8][4]{};
+    constants[0][3] = float(stage[2]);
+    constants[1][0] = float(stage[3]);
+    constants[1][1] = float(stage[4]);
+    DWORD factor = 0xffffffff;
+    device_->GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
+    for (int channel = 0; channel < 3; ++channel) {
+        constants[2][channel] = float((factor >> (16 - 8 * channel)) & 255) / 255;
+        constants[4][channel] = -(view._41 * view.m[channel][0] + view._42 * view.m[channel][1] +
+                                  view._43 * view.m[channel][2]);
+        constants[5][channel] = view.m[channel][2];
+        constants[6][channel] = float((packedFog >> (16 - 8 * channel)) & 255) / 255;
+    }
+    constants[2][3] = float(factor >> 24) / 255;
+    DWORD lighting = FALSE, vertexColor = TRUE, diffuseSource = D3DMCS_COLOR1;
+    device_->GetRenderState(D3DRS_LIGHTING, &lighting);
+    device_->GetRenderState(D3DRS_COLORVERTEX, &vertexColor);
+    device_->GetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, &diffuseSource);
+    constants[3][0] = -1;
+    if (lighting && (!vertexColor || diffuseSource != D3DMCS_COLOR1)) {
+        D3DMATERIAL9 material{};
+        if (FAILED(device_->GetMaterial(&material)))
+            return false;
+        constants[3][0] = material.Diffuse.a;
+    }
+    constants[4][3] = s.skyStrength;
+    constants[5][3] = farClip;
+    constants[6][3] = terrainCloudNativeFog_ && fogMode == D3DFOG_LINEAR ? 1.f : 0.f;
+    memcpy(&constants[7][0], &start, sizeof(start));
+    memcpy(&constants[7][1], &end, sizeof(end));
+    constants[7][2] = range ? 1.f : 0.f;
+    constants[7][3] = s.cloudContrast;
+    float layout[] = {stage[6] == D3DTTFF_COUNT2 ? 1.f : 0.f, 0, 0, 0};
+    // Retain only stable native vertex buffers in the main camera. Coverage is
+    // replayed against the final depth so later opaque draws still occlude it.
+    if (s.fog && camera_ && draw.primitives && terrainCloudDraws_.size() < 128 &&
+        !memcmp(&view, &view_, sizeof(view)) && !memcmp(&projection, &projection_, sizeof(projection))) {
+        Com<IDirect3DVertexBuffer9> vertices;
+        D3DVIEWPORT9 viewport{};
+        UINT offset = 0, stride = 0;
+        DWORD zFunc = 0, alphaTest = TRUE, stencil = TRUE, scissor = TRUE, clip = 1;
+        device_->GetRenderState(D3DRS_ZFUNC, &zFunc);
+        device_->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+        device_->GetRenderState(D3DRS_STENCILENABLE, &stencil);
+        device_->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissor);
+        device_->GetRenderState(D3DRS_CLIPPLANEENABLE, &clip);
+        D3DVERTEXBUFFER_DESC desc{};
+        if (zFunc == D3DCMP_LESSEQUAL && !alphaTest && !stencil && !scissor && !clip &&
+            SUCCEEDED(device_->GetViewport(&viewport)) && !memcmp(&viewport, &viewport_, sizeof(viewport)) &&
+            viewport.MinZ == 0 && viewport.MaxZ == 1 &&
+            SUCCEEDED(device_->GetStreamSource(0, vertices.out(), &offset, &stride)) && vertices.p &&
+            SUCCEEDED(vertices->GetDesc(&desc)) && !(desc.Usage & D3DUSAGE_DYNAMIC)) {
+            auto command = std::make_unique<TerrainCloudDraw>();
+            std::swap(command->vertices.p, vertices.p);
+            device_->GetTexture(0, command->texture.out());
+            command->geometry = draw;
+            command->offset = offset;
+            command->stride = stride;
+            command->world = m[0];
+            command->uv = m[3];
+            memcpy(command->layout, layout, sizeof(layout));
+            memcpy(command->material, constants, sizeof(constants));
+            device_->GetRenderState(D3DRS_CULLMODE, &command->cull);
+            for (size_t i = 0; i < std::size(CloudSamplers); ++i)
+                device_->GetSamplerState(0, CloudSamplers[i], command->sampler + i);
+            terrainCloudDraws_.push_back(std::move(command));
+        }
+    }
+    if (!enhance)
+        return false;
+    if ((!skyVS_.p && FAILED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()))) ||
+        (!terrainCloudPS_.p && FAILED(device_->CreatePixelShader(ShaderTerrainCloudPS, terrainCloudPS_.out()))) ||
+        FAILED(device_->GetVertexShaderConstantF(0, terrainCloudVSConstants_[0], 17)) ||
+        FAILED(device_->GetPixelShaderConstantF(20, terrainCloudPSConstants_[0], 8)))
+        return false;
+    terrainCloudActive_ = true;
+    if (FAILED(device_->SetVertexShader(skyVS_)) || FAILED(device_->SetPixelShader(terrainCloudPS_)) ||
+        FAILED(device_->SetVertexShaderConstantF(0, &m[0].m[0][0], 16)) ||
+        FAILED(device_->SetVertexShaderConstantF(16, layout, 1)) ||
+        FAILED(device_->SetPixelShaderConstantF(20, constants[0], 8)) ||
+        FAILED(device_->SetRenderState(D3DRS_FOGENABLE, FALSE))) {
+        endTerrainCloud();
+        return false;
+    }
+    skyApplied_ = true;
+    return true;
+}
+
+bool SceneFX::drawTerrainCloudCoverage() {
+    if (terrainCloudDraws_.empty())
+        return false;
+    if ((!skyVS_.p && FAILED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()))) ||
+        (!terrainCloudCoveragePS_.p &&
+         FAILED(device_->CreatePixelShader(ShaderTerrainCloudCoveragePS, terrainCloudCoveragePS_.out()))) ||
+        !terrainCloudCoverage_.make(device_, output_.width, output_.height))
+        return false;
+    StateGuard state(device_);
+    if (!state.valid())
+        return false;
+    state.isolateTargets();
+    device_->SetTexture(7, nullptr);
+    if (FAILED(device_->SetRenderTarget(0, terrainCloudCoverage_.surface)) ||
+        FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1, 0)) ||
+        FAILED(device_->SetViewport(&viewport_)) || FAILED(device_->SetFVF(0x152)) ||
+        FAILED(device_->SetVertexShader(skyVS_)) || FAILED(device_->SetPixelShader(terrainCloudCoveragePS_)) ||
+        FAILED(device_->SetTexture(1, depth_.texture())))
+        return false;
+    device_->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device_->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device_->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device_->SetVertexShaderConstantF(4, &view_.m[0][0], 4);
+    device_->SetVertexShaderConstantF(8, &projection_.m[0][0], 4);
+    const float depthParameters[] = {projection_._33, projection_._43, 1.f / output_.width, 1.f / output_.height};
+    const float precision[] = {1.5f * depth_.quantum() + .00000015f, 0, 0, 0};
+    device_->SetPixelShaderConstantF(28, depthParameters, 1);
+    device_->SetPixelShaderConstantF(29, precision, 1);
+    PointSampler depthSampler(device_, 1);
+    for (const auto &command : terrainCloudDraws_) {
+        device_->SetVertexShaderConstantF(0, &command->world.m[0][0], 4);
+        device_->SetVertexShaderConstantF(12, &command->uv.m[0][0], 4);
+        device_->SetVertexShaderConstantF(16, command->layout, 1);
+        device_->SetPixelShaderConstantF(20, command->material[0], 8);
+        device_->SetTexture(0, command->texture);
+        device_->SetRenderState(D3DRS_CULLMODE, command->cull);
+        for (size_t i = 0; i < std::size(CloudSamplers); ++i)
+            device_->SetSamplerState(0, CloudSamplers[i], command->sampler[i]);
+        if (FAILED(device_->SetStreamSource(0, command->vertices, command->offset, command->stride)) ||
+            FAILED(device_->DrawPrimitive(command->geometry.type, command->geometry.first, command->geometry.primitives)))
+            return false;
+    }
+    return true;
+}
+
+void SceneFX::endTerrainCloud() {
+    if (!terrainCloudActive_)
+        return;
+    device_->SetVertexShader(nullptr);
+    device_->SetPixelShader(nullptr);
+    device_->SetVertexShaderConstantF(0, terrainCloudVSConstants_[0], 17);
+    device_->SetPixelShaderConstantF(20, terrainCloudPSConstants_[0], 8);
+    device_->SetRenderState(D3DRS_FOGENABLE, terrainCloudNativeFog_);
+    terrainCloudActive_ = false;
 }

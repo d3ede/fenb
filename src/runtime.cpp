@@ -280,6 +280,18 @@ void Runtime::resetFrame() {
     invalidateDrawState();
 }
 bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle) {
+    if (!lost_ && !hudStarted_ && settings.enabled && (settings.sky || settings.fog) && !compare &&
+        !vertexShaderActive_ && fvfKnown_ && drawFVF_ == 0x152 && !particle.data &&
+        !particle.buffered.indexed && particle.type == D3DPT_TRIANGLELIST &&
+        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
+        Com<IDirect3DBaseTexture9> texture;
+        if (SUCCEEDED(device_->GetTexture(0, texture.out())) && texture.p &&
+            texture->GetType() == D3DRTYPE_TEXTURE &&
+            grass_->isTerrainCloud(static_cast<IDirect3DTexture9 *>(texture.p))) {
+            effects_->sceneFX().beginTerrainCloud(settings, particle.buffered);
+            return false;
+        }
+    }
     const bool skateDraw=(native_skate::current||native_skate_particles::active)&&
         !lost_&&!hudStarted_&&settings.enabled&&settings.sfx&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&sceneBackbuffer_&&drawTarget_==sceneBackbuffer_;
@@ -398,6 +410,7 @@ void Runtime::afterWaterDraw(bool up, bool indexed) {
     trees_->end();
     sfx_->end(up,indexed);
     effects_->sceneFX().endSky();
+    effects_->sceneFX().endTerrainCloud();
     effects_->sceneFX().endFoliage();
     water_->end(up, indexed);
     effects_->sceneFX().endGrassDepth();

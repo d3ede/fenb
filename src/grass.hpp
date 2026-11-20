@@ -94,6 +94,7 @@ public:
     explicit GrassFX(IDirect3DDevice9 *d, std::wstring directory={}):device_(d),plantDirectory_(std::move(directory)){}
     ~GrassFX();
     bool supported();
+    bool isTerrainCloud(IDirect3DTexture9 *texture) { return classify(texture) == 8; }
     bool understoryUnavailable(const Settings &) const;
     void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false);
     void invalidate();

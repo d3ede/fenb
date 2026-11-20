@@ -5,6 +5,7 @@ sampler2D Rays : register(s3);
 sampler2D LocalField : register(s4);
 sampler2D SkyBackdrop : register(s5);
 sampler2D MeanSky : register(s6);
+sampler2D TerrainCloudCoverage : register(s7);
 samplerCUBE Atmosphere : register(s7);
 float4 SurfaceControls : register(c56); // strength, roughness, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
@@ -221,6 +222,9 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
     rgb=pow(saturate(rgb),1/2.2);
     float3 air=FogBackdrop.x>.5?tex2Dlod(MeanSky,float4(.5,.5,0,0)).rgb:FogTint.rgb*sqrt(Illumination.rgb);
     if(Enabled.y>.5 && FogParameters.x>0 && raw<1){
+        float worldVisibility=1;
+        if(FogBackdrop.z>.5)
+            worldVisibility=1-smoothstep(.04,.76,tex2Dlod(TerrainCloudCoverage,float4(DepthUV(uv),0,0)).r);
         float3 worldDelta=mul((float3x3)View,p);
         float density=FogParameters.x*exp(clamp(-(Eye.y+worldDelta.y*.5-FogParameters.z)*FogParameters.w,-8,8));
         float fog=1-exp(-max(0,length(p)-FogParameters.y)*density);
@@ -230,13 +234,16 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
             // Retint the native fog already in the image instead of fogging its attenuated
             // detail a second time. Additional extinction only fills the difference in opacity.
             float native=NativeFog.x*saturate(((NativeFog.w>.5?length(p):p.z)-NativeFog.y)/max(.001,NativeFog.z-NativeFog.y));
+            // The lower cloud layers blend native fog over both terrain and clear-depth sky.
+            // Their far silhouettes need the same air color on both sides of that depth boundary.
+            inscatter=lerp(inscatter,NativeFogColor.rgb,FogBackdrop.y*smoothstep(.55,1,native));
             float3 backdrop=tex2Dlod(SkyBackdrop,float4(DepthUV(uv),0,0)).rgb;
             float coverage=SkylineCoverage(uv,source.rgb,backdrop);
-            rgb=max(0,rgb+(air-NativeFogColor.rgb)*native*saturate(FogParameters.x*500)*coverage);
+            rgb=max(0,rgb+(inscatter-NativeFogColor.rgb)*native*saturate(FogParameters.x*500)*coverage*worldVisibility);
             fog=saturate((fog-native)/max(.001,1-native));
             inscatter=lerp(backdrop,inscatter*lerp(FogTint.rgb/float3(.56,.66,.76),1,fog),coverage);
         }
-        rgb=lerp(rgb,inscatter,fog);
+        rgb=lerp(rgb,inscatter,fog*worldVisibility);
     }
     return float4(saturate(rgb),source.a);
 }
@@ -398,6 +405,51 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     rgb+=lerp(float3(1,.87,.66),saturate(SunColor.rgb*2),.35)*halo;
     return float4(saturate(rgb),source.a);
 }
+float4 CloudEye : register(c24); // world camera, SkyFX strength
+float4 CloudForward : register(c25); // camera forward, far plane
+float4 CloudAir : register(c26); // native fog color, linear fog enabled
+float4 CloudFog : register(c27); // start, end, range-based, cloud contrast
+float4 CloudProjection : register(c28); // perspective depth coefficients and inverse target size
+float4 CloudDepthTolerance : register(c29);
+
+float TerrainCloudOpacity(float4 original, float4 diffuse) {
+    if(SkyConstant.x>=0)diffuse.a=SkyConstant.x;
+    float4 a=SkyArgument(SkyAlphaStage.x,original,diffuse);
+    float4 b=SkyArgument(SkyAlphaStage.y,original,diffuse);
+    return saturate(SkyOperation(SkyColorStage.w,a,b).a);
+}
+
+float4 TerrainCloudPS(float2 uv:TEXCOORD0, float3 world:TEXCOORD1, float4 diffuse:COLOR0):COLOR0 {
+    const float3 luma=float3(.2126,.7152,.0722);
+    float4 original=tex2D(Image,uv);
+    float2 broadUV=float2(.43*uv.x+.24*uv.y,-.24*uv.x+.43*uv.y)+float2(.31,.63);
+    float3 broad=tex2D(Image,broadUV).rgb;
+    float3 detail=tex2D(Image,uv*1.71+float2(.13,.37)).rgb;
+    float density=smoothstep(.30,.81,dot(broad*.60+original.rgb*.30+detail*.10,luma));
+    float relief=density-smoothstep(.30,.81,dot(tex2D(Image,broadUV+float2(.025,.038)).rgb,luma));
+    float3 cloud=lerp(broad,original.rgb,.37)+((density-.52)*.18+relief*.075)*CloudFog.w;
+    cloud=saturate(lerp(original.rgb,cloud,CloudEye.w));
+
+    float3 delta=world-CloudEye.xyz;
+    float z=dot(delta,CloudForward.xyz);
+    float distance=CloudFog.z>.5?length(delta):z;
+    float haze=CloudAir.w*saturate((distance-CloudFog.x)/max(.001,CloudFog.y-CloudFog.x));
+    float fade=1-smoothstep(CloudForward.w*.78,CloudForward.w*.998,z);
+    float opacity=TerrainCloudOpacity(original,diffuse);
+    opacity*=lerp(1,lerp(.91,1.06,density),CloudEye.w*(1-haze));
+    return float4(lerp(cloud,CloudAir.rgb,haze),saturate(opacity)*fade);
+}
+
+float4 TerrainCloudCoveragePS(float2 uv:TEXCOORD0, float3 world:TEXCOORD1, float4 diffuse:COLOR0,
+                              float2 pixel:VPOS):COLOR0 {
+    float z=dot(world-CloudEye.xyz,CloudForward.xyz);
+    float cloudDepth=CloudProjection.x+CloudProjection.y/max(.001,z);
+    float2 screen=(pixel+.5)*CloudProjection.zw;
+    float sceneDepth=tex2Dlod(Depth,float4(screen,0,0)).r;
+    clip(sceneDepth-cloudDepth+CloudDepthTolerance.x);
+    return float4(1,1,1,TerrainCloudOpacity(tex2D(Image,uv),diffuse));
+}
+
 float4 FlarePS(float2 uv:TEXCOORD0,float4 color:COLOR0):COLOR0 {
     float2 p=(uv-.5)*2;
     float radius=dot(p,p);

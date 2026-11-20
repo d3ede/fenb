@@ -92,6 +92,23 @@ class SceneFX {
     float sourceOrigin_[4]{};
     bool sourceOriginValid_ = false;
     std::unique_ptr<StateGuard> skyState_;
+    Com<IDirect3DPixelShader9> terrainCloudPS_;
+    Com<IDirect3DPixelShader9> terrainCloudCoveragePS_;
+    Target terrainCloudCoverage_;
+    struct TerrainCloudDraw {
+        Com<IDirect3DVertexBuffer9> vertices;
+        Com<IDirect3DBaseTexture9> texture;
+        SurfaceDraw geometry;
+        D3DMATRIX world, uv;
+        float layout[4], material[8][4];
+        DWORD cull, sampler[5];
+        UINT offset, stride;
+    };
+    std::vector<std::unique_ptr<TerrainCloudDraw>> terrainCloudDraws_;
+    bool terrainCloudSeen_ = false, terrainCloudActive_ = false;
+    DWORD terrainCloudNativeFog_ = FALSE;
+    float terrainCloudVSConstants_[17][4]{}, terrainCloudPSConstants_[8][4]{};
+    bool drawTerrainCloudCoverage();
     bool foliageActive_ = false;
     bool grassDepthActive_ = false;
     DWORD grassAlphaTest_ = FALSE, grassAlphaFunc_ = D3DCMP_ALWAYS, grassAlphaRef_ = 0;
@@ -145,6 +162,8 @@ class SceneFX {
         return balance_[balanceIndex_].texture;
     }
     bool beginSky(const Settings &, DWORD materialTag);
+    bool beginTerrainCloud(const Settings &, const SurfaceDraw &);
+    void endTerrainCloud();
     void skyEnvironment(IDirect3DCubeTexture9 *texture) {
         if (skyEnvironment_.p == texture) return;
         skyEnvironment_.out();
