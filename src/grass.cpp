@@ -329,7 +329,8 @@ bool GrassFX::initialize(const Settings &s){
     VertexProcessing hardware(device_);
     frame_=s;
     frame_.grassGroundTint=s.grassGroundTint&&s.grassStyle<.5f;
-    understoryFrame_=!(flaris_&&s.winterGround)&&prepareUnderstory(s);
+    understoryFrame_=uint32_t(worldKey_)!=understory::AzriaWorldId&&
+                    !(flaris_&&s.winterGround)&&prepareUnderstory(s);
     if(!s.grass&&!understoryFrame_)return false;
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view_))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection_))||
         std::abs(projection_._34-1)>.001f||std::abs(projection_._44)>.001f||
@@ -379,6 +380,7 @@ bool GrassFX::initialize(const Settings &s){
 }
 void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool water){
     if(!enabled_||rendered_||failed_||!s.enabled||!s.hasGroundVegetation())return;
+    if(!s.grass&&uint32_t(worldKey_)==understory::AzriaWorldId)return;
     DWORD fvf=0,z=0,write=0,blend=0,src=0,dst=0;
     if(FAILED(device_->GetFVF(&fvf))||(water?fvf!=0x152:(fvf!=0x212&&fvf!=0x112)))return;
     D3DMATRIX world{};device_->GetTransform(D3DTS_WORLD,&world);

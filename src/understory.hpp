@@ -28,6 +28,8 @@ inline constexpr Species SpeciesList[] = {
 // One candidate per jittered grid cell, with the observed average count per
 // square unit encoded in the acceptance probabilities above.
 inline constexpr float Spacing = 2.5f, Distance = 40.f;
+// WI_WORLD_KEBARAS (WdKebaras), shown as Azria in the client.
+inline constexpr uint32_t AzriaWorldId = 2;
 inline constexpr unsigned BushTextureCount = 4; // Narrow leaves, round leaves, blossoms and blue berries.
 
 struct Vertex {

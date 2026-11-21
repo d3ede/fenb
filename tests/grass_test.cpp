@@ -466,7 +466,14 @@ int main(int argc,char **argv){
         CHECK(Save(varieties,L"artifacts/understory/bush-varieties.png"));
 
         settings.understoryGrass=settings.understoryFlowers=settings.understoryBushVarieties=true;
+        // Azria also uses exposed, plantable soil textures on its paths.
+        worldKey=(uint64_t{0x1234}<<32)|2;
+        CHECK(Delta(render(true),bare)<=(msaa?2u:0u)&&!GrassFXFixture::understory(grass));
         settings.grass=true;
+        const auto azriaWithGrass=render(true);
+        CHECK(azriaWithGrass.size()==bare.size()&&difference(azriaWithGrass)>100&&
+              GrassFXFixture::started(grass)&&!GrassFXFixture::understory(grass));
+        worldKey=0;
         directionalAmbient=.20f;
         CHECK(render(true).size()==bare.size()&&GrassFXFixture::understory(grass)&&
               GrassFXFixture::count(grass)>0&&!stateErrors&&
@@ -481,7 +488,7 @@ int main(int argc,char **argv){
         CHECK(!grass.bytes()&&!GrassFXFixture::bushVarieties(grass));
         CHECK(render(true).size()==bare.size()&&GrassFXFixture::understory(grass)&&
               GrassFXFixture::bushVarieties(grass)==understory::BushTextureCount);
-        puts("PASS: tall grass coexists with dense grass, native ambient, round red berries, density, state restoration and resource recreation.");
+        puts("PASS: Azria exclusion, tall and dense grass coexistence, native ambient, round red berries, density, state restoration and resource recreation.");
         return 0;
     }
     if(proxy){
