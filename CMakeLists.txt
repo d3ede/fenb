@@ -171,7 +171,7 @@ add_custom_command(OUTPUT "${FENB_BUSH_ART}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-bush-varieties.mjs" "${FENB_BUSH_ART}"
   DEPENDS tools/embed-bush-varieties.mjs assets/undergrowth/narrow.dds assets/undergrowth/round.dds
-          assets/undergrowth/blossom.dds)
+          assets/undergrowth/blossom.dds assets/undergrowth/blue.dds)
 list(APPEND FENB_GRASS_SHADERS "${FENB_BUSH_ART}")
 target_sources(d3d9 PRIVATE src/grass.cpp "${FENB_GRASS_CATALOG}" ${FENB_GRASS_SHADERS})
 

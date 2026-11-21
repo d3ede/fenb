@@ -198,7 +198,7 @@ bool GrassFX::prepareUnderstory(const Settings &s) {
             vertices.reserve(mesh.vertices.size());
             for(const auto &vertex:mesh.vertices)vertices.push_back({vertex,0});
             auto indices=mesh.indices;
-            if(species.enabled==&Settings::understoryBush)understory::AppendBushBerries(mesh,vertices,indices);
+            if(species.enabled==&Settings::understoryBush)understory::AppendRedBerries(mesh,vertices,indices);
             Com<IDirect3DVertexBuffer9> vertexBuffer;
             Com<IDirect3DIndexBuffer9> indexBuffer;
             const UINT vertexBytes=UINT(vertices.size()*sizeof(understory::PlantVertex));

@@ -5,6 +5,7 @@ sampler2D Summer:register(s2);
 sampler2D Winter:register(s3);
 sampler2D BushRound:register(s4);
 sampler2D BushBlossom:register(s5);
+sampler2D BushBlue:register(s6);
 row_major float4x4 ViewProjection:register(c0);
 float4 Eye:register(c4);
 float4 Map:register(c5);
@@ -123,7 +124,7 @@ PlantOutput UnderstoryVS(PlantInput i) {
     if(Hash(seed+18.7)>=probability)return o;
     // The material choice is independent of acceptance, placement, rotation and scale.
     float variety=PlantGrid.w>0?BushVariety(Hash(seed+107.5)):0;
-    if(i.berry>0&&i.berry!=variety)return o;
+    if(i.berry>0&&variety!=4)return o;
     float2 origin=(cell+(float2(Hash(seed+3.2),Hash(seed+11.6))-.5)*.80)*PlantGrid.x;
     float distance=length(origin-Center.xz);
     if(distance>=PlantGrid.y)return o;
@@ -151,7 +152,7 @@ PlantOutput UnderstoryVS(PlantInput i) {
     float light=.45+.55*abs(facing);
     float3 lighting=saturate(PlantAmbient.rgb+SunColor.rgb*light);
     if(i.berry>0){
-        float3 ripe=i.berry<4.5?float3(.62,.115,.085):float3(.27,.35,.52);
+        const float3 ripe=float3(.62,.115,.085);
         float3 halfVector=normalize(SunDirection.xyz+normalize(Eye.xyz-p));
         float gloss=pow(saturate(dot(n,halfVector)),10)*saturate(facing*4);
         lighting=ripe*saturate(PlantAmbient.rgb+SunColor.rgb*(.22+.78*saturate(facing)))+
@@ -174,16 +175,18 @@ float4 UnderstoryPS(PlantOutput i):COLOR0 {
         // Slot 3 holds narrow leaves in this pass. The dense grass pass uses it for snow.
         [branch] if(i.uv.z<1.5)art=tex2Dgrad(Winter,uv,dx,dy);
         else if(i.uv.z<2.5)art=tex2Dgrad(BushRound,uv,dx,dy);
-        else if(i.uv.z<3.5){
-            float4 decal=tex2Dgrad(BushBlossom,uv,dx,dy);
-            // Blossom artwork has premultiplied RGB and uses the client foliage as its base.
+        else if(i.uv.z<3.5||i.uv.z>4.5){
+            float4 decal;
+            [branch] if(i.uv.z>4.5){
+                decal=tex2Dgrad(BushBlue,uv,dx,dy);
+                const float luma=dot(art.rgb,float3(.2126,.7152,.0722));
+                art.rgb=1.12*(float3(.64,.70,.77)*lerp(art.rgb,luma,float3(.38,.35,.38))+
+                              float3(0,0,.05)*luma);
+            }else decal=tex2Dgrad(BushBlossom,uv,dx,dy);
+            // The premultiplied artwork uses the client foliage as its base.
             float baseAlpha=art.a*(1-decal.a);
             art.a=decal.a+baseAlpha;
             art.rgb=(decal.rgb+art.rgb*baseAlpha)/max(art.a,.001);
-        }else if(i.uv.z>4.5){
-            const float luma=dot(art.rgb,float3(.2126,.7152,.0722));
-            art.rgb=1.12*(float3(.64,.70,.77)*lerp(art.rgb,luma,float3(.38,.35,.38))+
-                          float3(0,0,.05)*luma);
         }
     }
     clip(art.a-176.0/255.0);

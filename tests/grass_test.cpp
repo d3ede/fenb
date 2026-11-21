@@ -356,7 +356,7 @@ int main(int argc,char **argv){
             if(!mixed)d->SetTexture(D3DVERTEXTEXTURESAMPLER1,art);
             if(settings.grassStyle==1){d->SetTexture(2,art);d->SetTexture(3,dirt);}
             if(understoryOnly){
-                d->SetTexture(5,dirt);d->SetSamplerState(5,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+                d->SetTexture(6,dirt);d->SetSamplerState(6,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
                 if(settings.grass){
                     Com<IDirect3DBaseTexture9> previous;
                     d->GetTexture(0,previous.out());d->SetTexture(0,nativeTallGrass);
@@ -371,7 +371,7 @@ int main(int argc,char **argv){
             if(settings.grassStyle==1){d->GetTexture(2,restored.out());stateErrors+=restored.p!=art.p;d->GetTexture(3,restored.out());stateErrors+=restored.p!=dirt.p;}
             if(understoryOnly){
                 DWORD address=0;
-                d->GetTexture(5,restored.out());d->GetSamplerState(5,D3DSAMP_ADDRESSU,&address);
+                d->GetTexture(6,restored.out());d->GetSamplerState(6,D3DSAMP_ADDRESSU,&address);
                 stateErrors+=restored.p!=dirt.p||address!=D3DTADDRESS_CLAMP;
             }
             stateErrors+=d->GetSoftwareVertexProcessing()!=BOOL(mixed);
@@ -459,7 +459,7 @@ int main(int argc,char **argv){
         const auto varieties=render(true);
         CHECK(GrassFXFixture::understory(grass)&&!grass.understoryUnavailable(settings)&&
               GrassFXFixture::bushVarieties(grass)==understory::BushTextureCount&&
-              GrassFXFixture::berryTriangles(grass)==260);
+              GrassFXFixture::berryTriangles(grass)==14*20);
         settings.understoryBushVarieties=false;
         const auto originals=render(true);
         CHECK(difference(varieties)>100&&difference(originals)>100&&Delta(varieties,originals)>16);
@@ -481,7 +481,7 @@ int main(int argc,char **argv){
         CHECK(!grass.bytes()&&!GrassFXFixture::bushVarieties(grass));
         CHECK(render(true).size()==bare.size()&&GrassFXFixture::understory(grass)&&
               GrassFXFixture::bushVarieties(grass)==understory::BushTextureCount);
-        puts("PASS: tall grass coexists with dense grass, native ambient, 3D berries, density, state restoration and resource recreation.");
+        puts("PASS: tall grass coexists with dense grass, native ambient, round red berries, density, state restoration and resource recreation.");
         return 0;
     }
     if(proxy){
