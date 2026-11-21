@@ -395,6 +395,8 @@ int main() {
         CHECK(r.settings.understoryGrass&&!r.settings.understoryBush&&!r.settings.understoryFlowers);
         control("understory","bush");
         CHECK(r.settings.understoryGrass&&r.settings.understoryBush&&!r.settings.understoryFlowers);
+        control("understory","bush-varieties");
+        CHECK(r.settings.understoryBushVarieties);
         ImGui::ActivateItemByID(numeric("understory",r.settings.understoryBushFrequency));frame();input("155");
         CHECK(r.settings.understoryBushFrequency==155&&r.settings.understoryGrassFrequency==100);
         ImGui::SetScrollY(inspector(),inspector()->ScrollMax.y);frame();frame();
@@ -403,9 +405,12 @@ int main() {
         CHECK(r.settings.understoryFlowersFrequency==45&&r.settings.understoryBushFrequency==155);
         control("understory","reset-section");
         CHECK(r.settings.understoryGrass&&r.settings.understoryBush&&r.settings.understoryFlowers&&
+              r.settings.understoryBushVarieties&&
               r.settings.understoryBushFrequency==100&&r.settings.understoryFlowersFrequency==100);
         ImGui::SetScrollY(inspector(),0);frame();frame();
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-understory.png").c_str()));
+        control("understory","bush-varieties");
+        CHECK(!r.settings.understoryBushVarieties);
         r.editorPage=2;r.editorSelection[2]=10;r.sceneSelection=10;r.settings.sfx=true;frame();frame();
         r.settings.sceneQuality=false;r.settings.sfxSmoothAura=true;
         control("particles","smooth-aura");CHECK(!r.settings.sfxSmoothAura&&!r.settings.sceneQuality);

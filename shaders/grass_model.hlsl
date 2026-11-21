@@ -3,6 +3,10 @@ sampler2D Ground:register(s0);
 sampler2D Contacts:register(s1);
 sampler2D Summer:register(s2);
 sampler2D Winter:register(s3);
+sampler2D BushRound:register(s4);
+sampler2D BushBlossom:register(s5);
+sampler2D BushRed:register(s6);
+sampler2D BushBlue:register(s7);
 row_major float4x4 ViewProjection:register(c0);
 float4 Eye:register(c4);
 float4 Map:register(c5);
@@ -95,8 +99,19 @@ float4 GrassModelPS(Output i):COLOR0 {
 
 row_major float4x4 PlantMotion:register(c20);
 float4 Plant:register(c24); // acceptance probability, scale range, species salt
-float4 PlantGrid:register(c25); // cell spacing, radius, world salt
+float4 PlantGrid:register(c25); // cell spacing, radius, world salt, enable bush varieties
 struct PlantInput {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 cell:TEXCOORD2;};
+
+float BushVariety(float roll) {
+    // Relative weights: original 10, narrow 4, round 4, red 3, blossoms 2, blue 1.
+    float bucket=roll*24;
+    if(bucket<10)return 0;
+    if(bucket<14)return 1;
+    if(bucket<18)return 2;
+    if(bucket<21)return 4;
+    if(bucket<23)return 3;
+    return 5;
+}
 
 Output UnderstoryVS(PlantInput i) {
     Output o=(Output)0;
@@ -133,13 +148,35 @@ Output UnderstoryVS(PlantInput i) {
     lighting/=max(1,max(lighting.r,max(lighting.g,lighting.b)));
     o.position=mul(float4(p,1),ViewProjection);
     o.color=float4(lighting,FogFactor(p));
-    o.uv=float3(i.uv,0);
+    // The material choice is independent of acceptance, placement, rotation and scale.
+    o.uv=float3(i.uv,PlantGrid.w>0?BushVariety(Hash(seed+107.5)):0);
     o.groundUV=.5+(p.xz-Map.xy)*float2(1,-1)/(2*Map.z);
     return o;
 }
 
 float4 UnderstoryPS(Output i):COLOR0 {
-    float4 art=tex2D(Summer,i.uv.xy);
+    float2 uv=i.uv.xy, dx=ddx(uv), dy=ddy(uv);
+    float4 art=tex2D(Summer,uv);
+    [branch] if(i.uv.z>.5){
+        // Slot 3 holds narrow leaves in this pass. The dense grass pass uses it for snow.
+        [branch] if(i.uv.z<1.5)art=tex2Dgrad(Winter,uv,dx,dy);
+        else if(i.uv.z<2.5)art=tex2Dgrad(BushRound,uv,dx,dy);
+        else{
+            float4 decal;
+            [branch] if(i.uv.z<3.5)decal=tex2Dgrad(BushBlossom,uv,dx,dy);
+            else if(i.uv.z<4.5)decal=tex2Dgrad(BushRed,uv,dx,dy);
+            else{
+                decal=tex2Dgrad(BushBlue,uv,dx,dy);
+                const float luma=dot(art.rgb,float3(.2126,.7152,.0722));
+                art.rgb=1.12*(float3(.64,.70,.77)*lerp(art.rgb,luma,float3(.38,.35,.38))+
+                              float3(0,0,.05)*luma);
+            }
+            // The decal textures contain premultiplied RGB, independent of the client foliage.
+            float baseAlpha=art.a*(1-decal.a);
+            art.a=decal.a+baseAlpha;
+            art.rgb=(decal.rgb+art.rgb*baseAlpha)/max(art.a,.001);
+        }
+    }
     clip(art.a-176.0/255.0);
     clip(tex2D(Ground,i.groundUV).g-.02);
     return float4(lerp(FogColor.rgb,art.rgb*i.color.rgb,i.color.a),1);

@@ -43,6 +43,10 @@ struct GrassFXFixture {
     static bool hasLeafArt(const GrassFX &g){return g.leafArt_.p&&g.winterArt_.p;}
     static bool hasOriginalModel(const GrassFX &g){for(const auto &b:g.bands_)if(b.vertices!=720||b.triangles!=720)return false;return true;}
     static bool understory(const GrassFX &g){return g.understoryFrame_&&!g.plantProgramsFailed_&&g.rendered_;}
+    static unsigned bushVarieties(const GrassFX &g){
+        return unsigned(std::count_if(g.bushVarietyTextures_.begin(),g.bushVarietyTextures_.end(),
+                                      [](const auto &art){return art.p!=nullptr;}));
+    }
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
     static size_t queued(const GrassFX &g){return g.pending_.size();}
     static float contact(GrassFX &g,float x,float z){
@@ -339,11 +343,17 @@ int main(int argc,char **argv){
             // Probe binding restoration only in the hardware host mode.
             if(!mixed)d->SetTexture(D3DVERTEXTEXTURESAMPLER1,art);
             if(settings.grassStyle==1){d->SetTexture(2,art);d->SetTexture(3,dirt);}
+            if(understoryOnly){d->SetTexture(7,dirt);d->SetSamplerState(7,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);}
             if(!mixed){d->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|3);d->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);}
             grass.draw(settings);
             Com<IDirect3DBaseTexture9> restored;d->GetTexture(D3DVERTEXTEXTURESAMPLER1,restored.out());
             stateErrors+=restored.p!=(mixed?nullptr:art.p);
             if(settings.grassStyle==1){d->GetTexture(2,restored.out());stateErrors+=restored.p!=art.p;d->GetTexture(3,restored.out());stateErrors+=restored.p!=dirt.p;}
+            if(understoryOnly){
+                DWORD address=0;
+                d->GetTexture(7,restored.out());d->GetSamplerState(7,D3DSAMP_ADDRESSU,&address);
+                stateErrors+=restored.p!=dirt.p||address!=D3DTADDRESS_CLAMP;
+            }
             stateErrors+=d->GetSoftwareVertexProcessing()!=BOOL(mixed);
             UINT a=0,b=0;d->GetStreamSourceFreq(0,&a);d->GetStreamSourceFreq(1,&b);
             stateErrors+=a!=(mixed?1u:D3DSTREAMSOURCE_INDEXEDDATA|3)||b!=(mixed?1u:D3DSTREAMSOURCE_INSTANCEDATA|1);
@@ -423,15 +433,28 @@ int main(int argc,char **argv){
             settings.*species.enabled=false;
             settings.*species.frequency=100;
         }
-        settings.understoryGrass=settings.understoryBush=settings.understoryFlowers=true;
+        settings.understoryBushVarieties=true;
+        CHECK(Delta(render(true),bare)<=(msaa?2u:0u)&&!GrassFXFixture::bushVarieties(grass));
+        settings.understoryBush=true;
+        const auto varieties=render(true);
+        CHECK(GrassFXFixture::understory(grass)&&!grass.understoryUnavailable(settings)&&
+              GrassFXFixture::bushVarieties(grass)==understory::BushVarietyCount);
+        settings.understoryBushVarieties=false;
+        const auto originals=render(true);
+        CHECK(difference(varieties)>100&&difference(originals)>100&&Delta(varieties,originals)>16);
+        CHECK(Save(varieties,L"artifacts/understory/bush-varieties.png"));
+
+        settings.understoryGrass=settings.understoryFlowers=settings.understoryBushVarieties=true;
         const auto full=render(true);
         CHECK(GrassFXFixture::understory(grass)&&!stateErrors);
         CHECK(Save(bare,L"artifacts/understory/terrain.png")&&Save(full,L"artifacts/understory/100-percent.png"));
         camera(.38f,.38f);
         CHECK(Save(render(true),L"artifacts/understory/alternate-angle.png")&&GrassFXFixture::understory(grass));
         grass.invalidate();
-        CHECK(!grass.bytes()&&render(true).size()==bare.size()&&GrassFXFixture::understory(grass));
-        puts("PASS: independent native undergrowth, density, state restoration and resource recreation.");
+        CHECK(!grass.bytes()&&!GrassFXFixture::bushVarieties(grass));
+        CHECK(render(true).size()==bare.size()&&GrassFXFixture::understory(grass)&&
+              GrassFXFixture::bushVarieties(grass)==understory::BushVarietyCount);
+        puts("PASS: native undergrowth, bush varieties, density, state restoration and resource recreation.");
         return 0;
     }
     if(proxy){

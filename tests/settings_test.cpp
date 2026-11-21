@@ -88,7 +88,10 @@ int main() {
     {
         Settings plants;
         CHECK(!plants.hasGroundVegetation()&&plants.understoryGrassFrequency==100&&
-              plants.understoryBushFrequency==100&&plants.understoryFlowersFrequency==100);
+              plants.understoryBushFrequency==100&&plants.understoryFlowersFrequency==100&&
+              !plants.understoryBushVarieties);
+        plants.understoryBushVarieties=true;
+        CHECK(!plants.hasUnderstory());
         plants.understoryGrass=true;
         plants.understoryBush=true;
         plants.understoryFlowers=true;
@@ -104,6 +107,7 @@ int main() {
         CHECK(restored.load(path)&&restored==plants);
         restored.resetSceneSection(19);
         CHECK(restored.understoryGrass&&restored.understoryBush&&restored.understoryFlowers&&
+              restored.understoryBushVarieties&&
               restored.understoryGrassFrequency==100&&restored.understoryBushFrequency==100&&
               restored.understoryFlowersFrequency==100&&restored.language==Language::Russian);
         DeleteFileW(path);

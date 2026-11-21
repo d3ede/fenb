@@ -18,6 +18,7 @@
 #include <generated/grass_model_ps.hpp>
 #include <generated/understory_vs.hpp>
 #include <generated/understory_ps.hpp>
+#include <generated/bush_varieties.hpp>
 #include <cstring>
 
 namespace {
@@ -48,6 +49,7 @@ GrassFX::~GrassFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);
 size_t GrassFX::bytes() const {
     size_t plants=plantCellCount_*sizeof(Cell);
     for (const auto &plant:plants_) plants+=plant.bytes;
+    if(bushVarietyTextures_.back().p)plants+=sizeof(bush_art::Textures);
     return (ground_.p?size_t(resolution_)*resolution_*20:0)+bufferBytes_+plants+
         ((leafArt_.p?1:0)+(winterArt_.p?1:0))*grass_card::TextureBytes;
 }
@@ -76,6 +78,8 @@ void GrassFX::invalidate(){
         plant.art.out();plant.vertices.out();plant.indices.out();plant.motion.clear();
         plant.bytes=0;plant.attempted=false;
     }
+    for(auto &art:bushVarietyTextures_)art.out();
+    bushVarietiesAttempted_=false;
     plantCells_.out();plantVS_.out();plantPS_.out();plantDeclaration_.out();
     plantCellCount_=0;understoryFrame_=plantProgramsFailed_=false;
     resolution_=0;bufferBytes_=0;builtQuality_=-1;initialized_=started_=rendered_=false;clear_=true;failed_=false;checked_=false;
@@ -155,7 +159,24 @@ bool GrassFX::understoryUnavailable(const Settings &s) const {
         const auto &species=understory::SpeciesList[i];
         if(s.*species.enabled&&s.*species.frequency>0&&plants_[i].attempted&&!plants_[i].art.p)return true;
     }
-    return false;
+    return s.understoryBush && s.understoryBushFrequency>0 && s.understoryBushVarieties &&
+           bushVarietiesAttempted_ && !bushVarietyTextures_.back().p;
+}
+
+void GrassFX::prepareBushVarieties(IDirect3DTexture9 *baseArt) {
+    if(bushVarietiesAttempted_)return;
+    bushVarietiesAttempted_=true;
+    D3DSURFACE_DESC desc{};
+    if(FAILED(baseArt->GetLevelDesc(0,&desc))||desc.Width!=128||desc.Height!=128)return;
+
+    static_assert(std::size(bush_art::Textures)==understory::BushVarietyCount);
+    decltype(bushVarietyTextures_) staged;
+    for(size_t i=0;i<staged.size();++i){
+        const auto &dds=bush_art::Textures[i];
+        const std::span<const BYTE> bytes(reinterpret_cast<const BYTE *>(dds),sizeof(dds));
+        if(!understory::UploadTexture(device_,bytes,staged[i]))return;
+    }
+    for(size_t i=0;i<staged.size();++i)std::swap(staged[i].p,bushVarietyTextures_[i].p);
 }
 
 bool GrassFX::prepareUnderstory(const Settings &s) {
@@ -190,6 +211,8 @@ bool GrassFX::prepareUnderstory(const Settings &s) {
             plant.motion=std::move(mesh.motion);
             plant.bytes=dds.size()+vertexBytes+indexBytes+plant.motion.size()*sizeof(D3DMATRIX);
         }
+        if(plant.art.p&&species.enabled==&Settings::understoryBush&&s.understoryBushVarieties)
+            prepareBushVarieties(plant.art);
         ready|=plant.art.p!=nullptr;
     }
     if(!ready)return false;
@@ -540,20 +563,28 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
     device_->SetVertexShader(plantVS_);
     device_->SetPixelShader(plantPS_);
     device_->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_MIPFILTER})
-        device_->SetSamplerState(2,key,D3DTEXF_LINEAR);
-    device_->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
-    device_->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
-    device_->SetSamplerState(2,D3DSAMP_MAXMIPLEVEL,0);
-    device_->SetSamplerState(2,D3DSAMP_MIPMAPLODBIAS,0);
-    device_->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
+    auto plantSampler=[&](DWORD slot){
+        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_MIPFILTER})
+            device_->SetSamplerState(slot,key,D3DTEXF_LINEAR);
+        device_->SetSamplerState(slot,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+        device_->SetSamplerState(slot,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+        device_->SetSamplerState(slot,D3DSAMP_MAXMIPLEVEL,0);
+        device_->SetSamplerState(slot,D3DSAMP_MIPMAPLODBIAS,0);
+        device_->SetSamplerState(slot,D3DSAMP_SRGBTEXTURE,FALSE);
+    };
+    plantSampler(2);
+    const bool useVarieties=frame_.understoryBush&&frame_.understoryBushFrequency>0&&
+                            frame_.understoryBushVarieties&&bushVarietyTextures_.back().p;
+    if(useVarieties)for(DWORD i=0;i<bushVarietyTextures_.size();++i){
+        plantSampler(3+i);
+        device_->SetTexture(3+i,bushVarietyTextures_[i]);
+    }
     using namespace understory;
     p[15][1]=std::floor(center_[0]/Spacing);
     p[15][2]=std::floor(center_[2]/Spacing);
     device_->SetVertexShaderConstantF(0,p[0],17);
     device_->SetVertexShaderConstantF(17,center_,1);
-    const float grid[]={Spacing,Distance,float(uint32_t(worldKey_)%997)*.263f,0};
-    device_->SetVertexShaderConstantF(25,grid,1);
+    float grid[]={Spacing,Distance,float(uint32_t(worldKey_)%997)*.263f,0};
     device_->SetStreamSource(1,plantCells_,0,sizeof(Cell));
     device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|plantCellCount_);
     device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
@@ -567,6 +598,8 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
         const float params[]={species.probability*(frequency*.01f),species.minScale,species.maxScale,
                              79.1f*float(i+1)};
         device_->SetVertexShaderConstantF(24,params,1);
+        grid[3]=useVarieties&&species.enabled==&Settings::understoryBush?1.f:0.f;
+        device_->SetVertexShaderConstantF(25,grid,1);
         auto motion=identity;
         if(plant.motion.size()>1){
             const float frame=float(tick%((plant.motion.size()-1)*1000))*0.03f;

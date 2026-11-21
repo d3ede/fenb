@@ -44,6 +44,8 @@ class GrassFX {
         bool attempted=false;
     };
     std::array<Plant,std::size(understory::SpeciesList)> plants_;
+    std::array<Com<IDirect3DTexture9>,understory::BushVarietyCount> bushVarietyTextures_;
+    bool bushVarietiesAttempted_=false;
     std::wstring plantDirectory_;
     Com<IDirect3DVertexBuffer9> plantCells_;
     Com<IDirect3DVertexShader9> plantVS_;
@@ -85,6 +87,7 @@ class GrassFX {
     bool createLeafArt();
     bool initialize(const Settings &);
     bool geometry();
+    void prepareBushVarieties(IDirect3DTexture9 *baseArt);
     bool prepareUnderstory(const Settings &);
     bool drawUnderstory(float (&parameters)[17][4]);
     bool target(bool contacts=false);

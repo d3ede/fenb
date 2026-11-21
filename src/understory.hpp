@@ -28,6 +28,7 @@ inline constexpr Species SpeciesList[] = {
 // One candidate per jittered grid cell, with the observed average count per
 // square unit encoded in the acceptance probabilities above.
 inline constexpr float Spacing = 2.5f, Distance = 40.f;
+inline constexpr unsigned BushVarietyCount = 5; // Additional textures, excluding the client default.
 
 struct Vertex {
     std::array<float, 3> position, normal;

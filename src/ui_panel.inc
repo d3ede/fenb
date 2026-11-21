@@ -829,6 +829,10 @@ void PanelParameters(Runtime &r, int item) {
         };
         plant("tall-grass", UiText::UnderstoryGrass, s.understoryGrass, s.understoryGrassFrequency);
         plant("bush", UiText::UnderstoryBush, s.understoryBush, s.understoryBushFrequency);
+        ImGui::BeginDisabled(!s.understoryBush);
+        PanelToggle("bush-varieties", Tr(UiText::UnderstoryBushVarieties), s.understoryBushVarieties,
+                    Tr(UiText::UnderstoryBushVarietiesHelp));
+        ImGui::EndDisabled();
         plant("flowering-grass", UiText::UnderstoryFlowers, s.understoryFlowers, s.understoryFlowersFrequency);
         uiParameterDisabled = false;
         ImGui::EndDisabled();
