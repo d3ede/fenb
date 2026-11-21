@@ -47,6 +47,10 @@ struct GrassFXFixture {
         return unsigned(std::count_if(g.bushVarietyTextures_.begin(),g.bushVarietyTextures_.end(),
                                       [](const auto &art){return art.p!=nullptr;}));
     }
+    static unsigned berryTriangles(const GrassFX &g){
+        return g.plants_[1].berryTriangles;
+    }
+    static float plantAmbient(const GrassFX &g){return g.plantAmbient_[0];}
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
     static size_t queued(const GrassFX &g){return g.pending_.size();}
     static float contact(GrassFX &g,float x,float z){
@@ -188,6 +192,7 @@ int main(int argc,char **argv){
     Settings settings;settings.grass=true;settings.grassQuality=2;settings.grassWind=0;
     bool road=false,roadGradient=false,roadProp=false;DWORD roadAlpha=255,terrainFVF=0x212;unsigned stateErrors=0,extraDraws=0;
     bool groundTest=false,roadTest=false,sourceSRGB=false,roadWrite=true,leafProp=false,propBlend=false,doubleProp=false,nativeLeaf=false;float propHeight=0;int lightingCase=0;
+    float directionalAmbient=0;
     bool distantTiles=false;size_t pendingAfterTiles=0;
     bool translucentLeaf=false,earlyGrass=true,refinementBoundary=false,grassBeforeMist=false;
     bool paving=false,pavingUnderlay=false,maskOnly=false;
@@ -228,7 +233,9 @@ int main(int argc,char **argv){
         d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);d->SetRenderState(D3DRS_ALPHATESTENABLE,groundTest);d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
         d->SetRenderState(D3DRS_LIGHTING,TRUE);d->SetRenderState(D3DRS_AMBIENT,lightingCase==1?0xff503458:lightingCase==2?0xff080810:0xff60605a);
         D3DMATERIAL9 material{};material.Diffuse={1,1,1,1};material.Ambient={1,1,1,1};d->SetMaterial(&material);
-        D3DLIGHT9 light{};light.Type=D3DLIGHT_DIRECTIONAL;light.Direction={.3f,-.86f,.4f};light.Diffuse={.65f,.65f,.55f,1};d->SetLight(0,&light);d->LightEnable(0,TRUE);
+        D3DLIGHT9 light{};light.Type=D3DLIGHT_DIRECTIONAL;light.Direction={.3f,-.86f,.4f};light.Diffuse={.65f,.65f,.55f,1};
+        light.Ambient={directionalAmbient,directionalAmbient,directionalAmbient,1};
+        d->SetLight(0,&light);d->LightEnable(0,TRUE);
         if(lightingCase){light.Diffuse=lightingCase==1?D3DCOLORVALUE{.7f,.4f,.8f,1}:D3DCOLORVALUE{.02f,.025f,.05f,1};d->SetLight(0,&light);}
         d->SetRenderState(D3DRS_FOGENABLE,FALSE);
         d->SetTexture(0,art);d->SetTexture(1,nullptr);
@@ -348,7 +355,15 @@ int main(int argc,char **argv){
             // Probe binding restoration only in the hardware host mode.
             if(!mixed)d->SetTexture(D3DVERTEXTEXTURESAMPLER1,art);
             if(settings.grassStyle==1){d->SetTexture(2,art);d->SetTexture(3,dirt);}
-            if(understoryOnly){d->SetTexture(7,dirt);d->SetSamplerState(7,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);}
+            if(understoryOnly){
+                d->SetTexture(5,dirt);d->SetSamplerState(5,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+                if(settings.grass){
+                    Com<IDirect3DBaseTexture9> previous;
+                    d->GetTexture(0,previous.out());d->SetTexture(0,nativeTallGrass);
+                    stateErrors+=grass.replacesNativeCard(settings);
+                    d->SetTexture(0,previous);
+                }
+            }
             if(!mixed){d->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|3);d->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);}
             grass.draw(settings);
             Com<IDirect3DBaseTexture9> restored;d->GetTexture(D3DVERTEXTEXTURESAMPLER1,restored.out());
@@ -356,7 +371,7 @@ int main(int argc,char **argv){
             if(settings.grassStyle==1){d->GetTexture(2,restored.out());stateErrors+=restored.p!=art.p;d->GetTexture(3,restored.out());stateErrors+=restored.p!=dirt.p;}
             if(understoryOnly){
                 DWORD address=0;
-                d->GetTexture(7,restored.out());d->GetSamplerState(7,D3DSAMP_ADDRESSU,&address);
+                d->GetTexture(5,restored.out());d->GetSamplerState(5,D3DSAMP_ADDRESSU,&address);
                 stateErrors+=restored.p!=dirt.p||address!=D3DTADDRESS_CLAMP;
             }
             stateErrors+=d->GetSoftwareVertexProcessing()!=BOOL(mixed);
@@ -443,13 +458,20 @@ int main(int argc,char **argv){
         settings.understoryBush=true;
         const auto varieties=render(true);
         CHECK(GrassFXFixture::understory(grass)&&!grass.understoryUnavailable(settings)&&
-              GrassFXFixture::bushVarieties(grass)==understory::BushVarietyCount);
+              GrassFXFixture::bushVarieties(grass)==understory::BushTextureCount&&
+              GrassFXFixture::berryTriangles(grass)==260);
         settings.understoryBushVarieties=false;
         const auto originals=render(true);
         CHECK(difference(varieties)>100&&difference(originals)>100&&Delta(varieties,originals)>16);
         CHECK(Save(varieties,L"artifacts/understory/bush-varieties.png"));
 
         settings.understoryGrass=settings.understoryFlowers=settings.understoryBushVarieties=true;
+        settings.grass=true;
+        directionalAmbient=.20f;
+        CHECK(render(true).size()==bare.size()&&GrassFXFixture::understory(grass)&&
+              GrassFXFixture::count(grass)>0&&!stateErrors&&
+              std::abs(GrassFXFixture::plantAmbient(grass)-(96.f/255.f+.20f))<.001f);
+        settings.grass=false;
         const auto full=render(true);
         CHECK(GrassFXFixture::understory(grass)&&!stateErrors);
         CHECK(Save(bare,L"artifacts/understory/terrain.png")&&Save(full,L"artifacts/understory/100-percent.png"));
@@ -458,8 +480,8 @@ int main(int argc,char **argv){
         grass.invalidate();
         CHECK(!grass.bytes()&&!GrassFXFixture::bushVarieties(grass));
         CHECK(render(true).size()==bare.size()&&GrassFXFixture::understory(grass)&&
-              GrassFXFixture::bushVarieties(grass)==understory::BushVarietyCount);
-        puts("PASS: native undergrowth, bush varieties, density, state restoration and resource recreation.");
+              GrassFXFixture::bushVarieties(grass)==understory::BushTextureCount);
+        puts("PASS: tall grass coexists with dense grass, native ambient, 3D berries, density, state restoration and resource recreation.");
         return 0;
     }
     if(proxy){

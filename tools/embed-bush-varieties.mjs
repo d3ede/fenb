@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-const varieties = ['narrow', 'round', 'blossom', 'red', 'blue'];
+const varieties = ['narrow', 'round', 'blossom'];
 const size = 128, levels = 8;
 const mipSize = level => Math.max(1, size >> (level + 2)) ** 2 * 16;
 const ddsSize = 128 + Array.from({length: levels}, (_, level) => mipSize(level)).reduce((sum, size) => sum + size, 0);

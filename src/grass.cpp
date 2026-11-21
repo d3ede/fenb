@@ -4,6 +4,7 @@
 #endif
 #include "grass_bounds.hpp"
 #include "grass_card.hpp"
+#include "understory_berries.hpp"
 #include <generated/grass_model.hpp>
 #include "generated/grass_catalog.hpp"
 #include "generated/foliage_catalog.hpp"
@@ -169,7 +170,7 @@ void GrassFX::prepareBushVarieties(IDirect3DTexture9 *baseArt) {
     D3DSURFACE_DESC desc{};
     if(FAILED(baseArt->GetLevelDesc(0,&desc))||desc.Width!=128||desc.Height!=128)return;
 
-    static_assert(std::size(bush_art::Textures)==understory::BushVarietyCount);
+    static_assert(std::size(bush_art::Textures)==understory::BushTextureCount);
     decltype(bushVarietyTextures_) staged;
     for(size_t i=0;i<staged.size();++i){
         const auto &dds=bush_art::Textures[i];
@@ -193,21 +194,27 @@ bool GrassFX::prepareUnderstory(const Settings &s) {
             understory::Mesh mesh;
             if(!understory::ParseMesh(model,species,mesh))continue;
             const auto dds=understory::ReadFile(modelDirectory+L"Texture\\"+species.texture,512*1024);
+            std::vector<understory::PlantVertex> vertices;
+            vertices.reserve(mesh.vertices.size());
+            for(const auto &vertex:mesh.vertices)vertices.push_back({vertex,0});
+            auto indices=mesh.indices;
+            if(species.enabled==&Settings::understoryBush)understory::AppendBushBerries(mesh,vertices,indices);
             Com<IDirect3DVertexBuffer9> vertexBuffer;
             Com<IDirect3DIndexBuffer9> indexBuffer;
-            const UINT vertexBytes=UINT(mesh.vertices.size()*sizeof(understory::Vertex));
-            const UINT indexBytes=UINT(mesh.indices.size()*sizeof(WORD));
+            const UINT vertexBytes=UINT(vertices.size()*sizeof(understory::PlantVertex));
+            const UINT indexBytes=UINT(indices.size()*sizeof(WORD));
             if(FAILED(device_->CreateVertexBuffer(vertexBytes,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,vertexBuffer.out(),nullptr))||
                FAILED(device_->CreateIndexBuffer(indexBytes,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,indexBuffer.out(),nullptr)))continue;
             void *out=nullptr;
             if(FAILED(vertexBuffer->Lock(0,0,&out,0)))continue;
-            memcpy(out,mesh.vertices.data(),vertexBytes);
+            memcpy(out,vertices.data(),vertexBytes);
             if(FAILED(vertexBuffer->Unlock())||FAILED(indexBuffer->Lock(0,0,&out,0)))continue;
-            memcpy(out,mesh.indices.data(),indexBytes);
+            memcpy(out,indices.data(),indexBytes);
             if(FAILED(indexBuffer->Unlock())||!understory::UploadTexture(device_,dds,plant.art))continue;
             std::swap(vertexBuffer.p,plant.vertices.p);
             std::swap(indexBuffer.p,plant.indices.p);
-            plant.vertexCount=UINT(mesh.vertices.size());plant.triangles=UINT(mesh.indices.size()/3);
+            plant.vertexCount=UINT(vertices.size());plant.triangles=UINT(mesh.indices.size()/3);
+            plant.berryTriangles=UINT((indices.size()-mesh.indices.size())/3);
             plant.motion=std::move(mesh.motion);
             plant.bytes=dds.size()+vertexBytes+indexBytes+plant.motion.size()*sizeof(D3DMATRIX);
         }
@@ -221,6 +228,7 @@ bool GrassFX::prepareUnderstory(const Settings &s) {
         {0,0,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},
         {0,12,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_NORMAL,0},
         {0,24,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,0},
+        {0,32,D3DDECLTYPE_FLOAT1,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,1},
         {1,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,2},D3DDECL_END()};
     if(FAILED(device_->CreateVertexShader(ShaderUnderstoryVS,plantVS_.out()))||
        FAILED(device_->CreatePixelShader(ShaderUnderstoryPS,plantPS_.out()))||
@@ -346,13 +354,20 @@ bool GrassFX::initialize(const Settings &s){
     const float texel=2*map_[2]/resolution_;
     map_[0]=std::floor(center_[0]/texel)*texel;map_[1]=std::floor(center_[2]/texel)*texel;
     DWORD value=0;device_->GetRenderState(D3DRS_AMBIENT,&value);Color(value,ambient_);
+    memcpy(plantAmbient_,ambient_,sizeof(plantAmbient_));
     for(int axis=0;axis<3;++axis)ambient_[axis]=std::max(.12f,ambient_[axis]);
     memset(sunColor_,0,sizeof(sunColor_));sunDirection_[0]=0;sunDirection_[1]=1;sunDirection_[2]=0;
     for(DWORD light=0;light<8;++light){BOOL enabled=FALSE;D3DLIGHT9 data{};
         if(SUCCEEDED(device_->GetLightEnable(light,&enabled))&&enabled&&SUCCEEDED(device_->GetLight(light,&data))&&data.Type==D3DLIGHT_DIRECTIONAL){
             sunDirection_[0]=-data.Direction.x;sunDirection_[1]=-data.Direction.y;sunDirection_[2]=-data.Direction.z;
-            memcpy(sunColor_,&data.Diffuse,sizeof(sunColor_));break;}
+            memcpy(sunColor_,&data.Diffuse,sizeof(sunColor_));
+            plantAmbient_[0]+=data.Ambient.r;
+            plantAmbient_[1]+=data.Ambient.g;
+            plantAmbient_[2]+=data.Ambient.b;
+            break;
+        }
     }
+    for(int axis=0;axis<3;++axis)plantAmbient_[axis]=std::max(.12f,plantAmbient_[axis]);
     DWORD fog=0,mode=0,table=0,range=0;
     device_->GetRenderState(D3DRS_FOGENABLE,&fog);device_->GetRenderState(D3DRS_FOGVERTEXMODE,&mode);
     device_->GetRenderState(D3DRS_FOGTABLEMODE,&table);device_->GetRenderState(D3DRS_RANGEFOGENABLE,&range);
@@ -584,6 +599,7 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
     p[15][2]=std::floor(center_[2]/Spacing);
     device_->SetVertexShaderConstantF(0,p[0],17);
     device_->SetVertexShaderConstantF(17,center_,1);
+    device_->SetVertexShaderConstantF(26,plantAmbient_,1);
     float grid[]={Spacing,Distance,float(uint32_t(worldKey_)%997)*.263f,0};
     device_->SetStreamSource(1,plantCells_,0,sizeof(Cell));
     device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|plantCellCount_);
@@ -610,9 +626,10 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
         }
         device_->SetVertexShaderConstantF(20,motion.m[0],4);
         device_->SetTexture(2,plant.art);
-        device_->SetStreamSource(0,plant.vertices,0,sizeof(understory::Vertex));
+        device_->SetStreamSource(0,plant.vertices,0,sizeof(understory::PlantVertex));
         device_->SetIndices(plant.indices);
-        if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,plant.vertexCount,0,plant.triangles)))return false;
+        const UINT triangles=plant.triangles+(grid[3]>0?plant.berryTriangles:0);
+        if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,plant.vertexCount,0,triangles)))return false;
     }
     return true;
 }

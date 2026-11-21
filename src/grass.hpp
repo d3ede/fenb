@@ -39,12 +39,12 @@ class GrassFX {
         Com<IDirect3DVertexBuffer9> vertices;
         Com<IDirect3DIndexBuffer9> indices;
         std::vector<D3DMATRIX> motion;
-        UINT vertexCount=0, triangles=0;
+        UINT vertexCount=0, triangles=0, berryTriangles=0;
         size_t bytes=0;
         bool attempted=false;
     };
     std::array<Plant,std::size(understory::SpeciesList)> plants_;
-    std::array<Com<IDirect3DTexture9>,understory::BushVarietyCount> bushVarietyTextures_;
+    std::array<Com<IDirect3DTexture9>,understory::BushTextureCount> bushVarietyTextures_;
     bool bushVarietiesAttempted_=false;
     std::wstring plantDirectory_;
     Com<IDirect3DVertexBuffer9> plantCells_;
@@ -72,6 +72,7 @@ class GrassFX {
     D3DMATRIX view_{},projection_{};
     D3DVIEWPORT9 viewport_{};
     float eye_[4]{},center_[4]{},map_[4]{},sunDirection_[4]{},sunColor_[4]{},ambient_[4]{},fog_[4]{},fogColor_[4]{};
+    float plantAmbient_[4]{};
     bool centered_=false;
     uint64_t worldKey_=0;
     bool winter_=false,contactClear_=true,contactTarget_=false;

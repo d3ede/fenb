@@ -5,8 +5,6 @@ sampler2D Summer:register(s2);
 sampler2D Winter:register(s3);
 sampler2D BushRound:register(s4);
 sampler2D BushBlossom:register(s5);
-sampler2D BushRed:register(s6);
-sampler2D BushBlue:register(s7);
 row_major float4x4 ViewProjection:register(c0);
 float4 Eye:register(c4);
 float4 Map:register(c5);
@@ -100,7 +98,9 @@ float4 GrassModelPS(Output i):COLOR0 {
 row_major float4x4 PlantMotion:register(c20);
 float4 Plant:register(c24); // acceptance probability, scale range, species salt
 float4 PlantGrid:register(c25); // cell spacing, radius, world salt, enable bush varieties
-struct PlantInput {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 cell:TEXCOORD2;};
+float4 PlantAmbient:register(c26); // Global and directional ambient light for the native plant meshes.
+struct PlantInput {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float berry:TEXCOORD1;float2 cell:TEXCOORD2;};
+struct PlantOutput {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;float berry:TEXCOORD2;};
 
 float BushVariety(float roll) {
     // Relative weights: original 10, narrow 4, round 4, red 3, blossoms 2, blue 1.
@@ -113,14 +113,17 @@ float BushVariety(float roll) {
     return 5;
 }
 
-Output UnderstoryVS(PlantInput i) {
-    Output o=(Output)0;
+PlantOutput UnderstoryVS(PlantInput i) {
+    PlantOutput o=(PlantOutput)0;
     o.position=float4(2,2,2,1);
     float2 cell=i.cell+Extra.yz;
     float2 seed=cell+Plant.w+PlantGrid.z;
     float2 patch=floor(cell/4)+PlantGrid.z;
     float probability=Plant.x*lerp(.12,1.88,Hash(patch+21.2));
     if(Hash(seed+18.7)>=probability)return o;
+    // The material choice is independent of acceptance, placement, rotation and scale.
+    float variety=PlantGrid.w>0?BushVariety(Hash(seed+107.5)):0;
+    if(i.berry>0&&i.berry!=variety)return o;
     float2 origin=(cell+(float2(Hash(seed+3.2),Hash(seed+11.6))-.5)*.80)*PlantGrid.x;
     float distance=length(origin-Center.xz);
     if(distance>=PlantGrid.y)return o;
@@ -143,41 +146,46 @@ Output UnderstoryVS(PlantInput i) {
     float3 p=float3(origin.x+local.x*cs-local.z*sn,surface.r+local.y,origin.y+local.x*sn+local.z*cs);
     float3 n=mul(float4(i.normal,0),PlantMotion).xyz;
     n=float3(n.x*cs-n.z*sn,n.y,n.x*sn+n.z*cs);
-    float light=.45+.55*abs(dot(normalize(n),SunDirection.xyz));
-    float3 lighting=Ambient.rgb+SunColor.rgb*light;
-    lighting/=max(1,max(lighting.r,max(lighting.g,lighting.b)));
+    n=normalize(n);
+    float facing=dot(n,SunDirection.xyz);
+    float light=.45+.55*abs(facing);
+    float3 lighting=saturate(PlantAmbient.rgb+SunColor.rgb*light);
+    if(i.berry>0){
+        float3 ripe=i.berry<4.5?float3(.62,.115,.085):float3(.27,.35,.52);
+        float3 halfVector=normalize(SunDirection.xyz+normalize(Eye.xyz-p));
+        float gloss=pow(saturate(dot(n,halfVector)),10)*saturate(facing*4);
+        lighting=ripe*saturate(PlantAmbient.rgb+SunColor.rgb*(.22+.78*saturate(facing)))+
+                 SunColor.rgb*gloss*.22;
+    }
     o.position=mul(float4(p,1),ViewProjection);
     o.color=float4(lighting,FogFactor(p));
-    // The material choice is independent of acceptance, placement, rotation and scale.
-    o.uv=float3(i.uv,PlantGrid.w>0?BushVariety(Hash(seed+107.5)):0);
+    o.uv=float3(i.uv,variety);
+    o.berry=i.berry;
     o.groundUV=.5+(p.xz-Map.xy)*float2(1,-1)/(2*Map.z);
     return o;
 }
 
-float4 UnderstoryPS(Output i):COLOR0 {
+float4 UnderstoryPS(PlantOutput i):COLOR0 {
     float2 uv=i.uv.xy, dx=ddx(uv), dy=ddy(uv);
+    clip(tex2D(Ground,i.groundUV).g-.02);
+    [branch] if(i.berry>0)return float4(lerp(FogColor.rgb,i.color.rgb,i.color.a),1);
     float4 art=tex2D(Summer,uv);
     [branch] if(i.uv.z>.5){
         // Slot 3 holds narrow leaves in this pass. The dense grass pass uses it for snow.
         [branch] if(i.uv.z<1.5)art=tex2Dgrad(Winter,uv,dx,dy);
         else if(i.uv.z<2.5)art=tex2Dgrad(BushRound,uv,dx,dy);
-        else{
-            float4 decal;
-            [branch] if(i.uv.z<3.5)decal=tex2Dgrad(BushBlossom,uv,dx,dy);
-            else if(i.uv.z<4.5)decal=tex2Dgrad(BushRed,uv,dx,dy);
-            else{
-                decal=tex2Dgrad(BushBlue,uv,dx,dy);
-                const float luma=dot(art.rgb,float3(.2126,.7152,.0722));
-                art.rgb=1.12*(float3(.64,.70,.77)*lerp(art.rgb,luma,float3(.38,.35,.38))+
-                              float3(0,0,.05)*luma);
-            }
-            // The decal textures contain premultiplied RGB, independent of the client foliage.
+        else if(i.uv.z<3.5){
+            float4 decal=tex2Dgrad(BushBlossom,uv,dx,dy);
+            // Blossom artwork has premultiplied RGB and uses the client foliage as its base.
             float baseAlpha=art.a*(1-decal.a);
             art.a=decal.a+baseAlpha;
             art.rgb=(decal.rgb+art.rgb*baseAlpha)/max(art.a,.001);
+        }else if(i.uv.z>4.5){
+            const float luma=dot(art.rgb,float3(.2126,.7152,.0722));
+            art.rgb=1.12*(float3(.64,.70,.77)*lerp(art.rgb,luma,float3(.38,.35,.38))+
+                          float3(0,0,.05)*luma);
         }
     }
     clip(art.a-176.0/255.0);
-    clip(tex2D(Ground,i.groundUV).g-.02);
     return float4(lerp(FogColor.rgb,art.rgb*i.color.rgb,i.color.a),1);
 }
