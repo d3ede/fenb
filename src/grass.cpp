@@ -590,9 +590,13 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
     plantSampler(2);
     const bool useVarieties=frame_.understoryBush&&frame_.understoryBushFrequency>0&&
                             frame_.understoryBushVarieties&&bushVarietyTextures_.back().p;
-    if(useVarieties)for(DWORD i=0;i<bushVarietyTextures_.size();++i){
-        plantSampler(3+i);
-        device_->SetTexture(3+i,bushVarietyTextures_[i]);
+    if(useVarieties){
+        for(DWORD i=0;i<bushVarietyTextures_.size();++i){
+            plantSampler(3+i);
+            device_->SetTexture(3+i,bushVarietyTextures_[i]);
+        }
+        device_->SetPixelShaderConstantF(9,p[9],2);
+        device_->SetPixelShaderConstantF(26,plantAmbient_,1);
     }
     using namespace understory;
     p[15][1]=std::floor(center_[0]/Spacing);

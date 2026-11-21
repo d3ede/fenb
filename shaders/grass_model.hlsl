@@ -101,7 +101,15 @@ float4 Plant:register(c24); // acceptance probability, scale range, species salt
 float4 PlantGrid:register(c25); // cell spacing, radius, world salt, enable bush varieties
 float4 PlantAmbient:register(c26); // Global and directional ambient light for the native plant meshes.
 struct PlantInput {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float berry:TEXCOORD1;float2 cell:TEXCOORD2;};
-struct PlantOutput {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;float berry:TEXCOORD2;};
+struct PlantOutput {
+    float4 position:POSITION;
+    float4 color:COLOR0;
+    float3 uv:TEXCOORD0;
+    float2 groundUV:TEXCOORD1;
+    float berry:TEXCOORD2;
+    float3 berryNormal:TEXCOORD3;
+    float3 berryHalfVector:TEXCOORD4;
+};
 
 float BushVariety(float roll) {
     // Relative weights: original 10, narrow 4, round 4, red 3, blossoms 2, blue 1.
@@ -152,11 +160,9 @@ PlantOutput UnderstoryVS(PlantInput i) {
     float light=.45+.55*abs(facing);
     float3 lighting=saturate(PlantAmbient.rgb+SunColor.rgb*light);
     if(i.berry>0){
-        const float3 ripe=float3(.62,.115,.085);
-        float3 halfVector=normalize(SunDirection.xyz+normalize(Eye.xyz-p));
-        float gloss=pow(saturate(dot(n,halfVector)),10)*saturate(facing*4);
-        lighting=ripe*saturate(PlantAmbient.rgb+SunColor.rgb*(.22+.78*saturate(facing)))+
-                 SunColor.rgb*gloss*.22;
+        float3 toEye=Eye.xyz-p;
+        o.berryNormal=n;
+        o.berryHalfVector=SunDirection.xyz+toEye*rsqrt(max(dot(toEye,toEye),.0001));
     }
     o.position=mul(float4(p,1),ViewProjection);
     o.color=float4(lighting,FogFactor(p));
@@ -169,7 +175,17 @@ PlantOutput UnderstoryVS(PlantInput i) {
 float4 UnderstoryPS(PlantOutput i):COLOR0 {
     float2 uv=i.uv.xy, dx=ddx(uv), dy=ddy(uv);
     clip(tex2D(Ground,i.groundUV).g-.02);
-    [branch] if(i.berry>0)return float4(lerp(FogColor.rgb,i.color.rgb,i.color.a),1);
+    [branch] if(i.berry>0){
+        // The interpolated normals keep the gradient smooth across the small fruit mesh.
+        float3 n=normalize(i.berryNormal);
+        float3 halfVector=i.berryHalfVector*rsqrt(max(dot(i.berryHalfVector,i.berryHalfVector),.0001));
+        float facing=saturate(dot(n,SunDirection.xyz));
+        float3 skin=lerp(float3(.53,.093,.081),float3(.64,.138,.110),smoothstep(.10,.90,facing));
+        float3 diffuse=saturate(PlantAmbient.rgb+SunColor.rgb*(.25+.75*facing));
+        float gloss=pow(saturate(dot(n,halfVector)),12)*smoothstep(0,.5,facing);
+        float3 color=skin*diffuse+SunColor.rgb*float3(1,.8,.7)*gloss*.18;
+        return float4(lerp(FogColor.rgb,color,i.color.a),1);
+    }
     float4 art=tex2D(Summer,uv);
     [branch] if(i.uv.z>.5){
         // Slot 3 holds narrow leaves in this pass. The dense grass pass uses it for snow.

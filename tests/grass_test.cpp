@@ -459,7 +459,7 @@ int main(int argc,char **argv){
         const auto varieties=render(true);
         CHECK(GrassFXFixture::understory(grass)&&!grass.understoryUnavailable(settings)&&
               GrassFXFixture::bushVarieties(grass)==understory::BushTextureCount&&
-              GrassFXFixture::berryTriangles(grass)==14*20);
+              GrassFXFixture::berryTriangles(grass)==16*20);
         settings.understoryBushVarieties=false;
         const auto originals=render(true);
         CHECK(difference(varieties)>100&&difference(originals)>100&&Delta(varieties,originals)>16);
