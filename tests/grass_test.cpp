@@ -117,11 +117,16 @@ int main(int argc,char **argv){
         CHECK(grass_bounds::outside(source,0,40,162,81,world,map));
         CHECK(SUCCEEDED(source->Lock(0,0,&upload,0)));write.begin(source,0,0,upload,0,false);write.finish(source);source->Unlock();
         CHECK(!grass_bounds::outside(source,0,40,162,81,world,map));}
-    Com<IDirect3DTexture9> art,terrainCloud;
+    Com<IDirect3DTexture9> art,terrainCloud,nativeTallGrass;
     if(assets){
         auto module=LoadLibraryExW(L"d3dx9_43.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         using Load=HRESULT(WINAPI *)(IDirect3DDevice9 *,LPCWSTR,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,DWORD,DWORD,D3DCOLOR,void *,PALETTEENTRY *,IDirect3DTexture9 **);
         auto load=reinterpret_cast<Load>(GetProcAddress(module,"D3DXCreateTextureFromFileExW"));CHECK(load);
+        const auto tall=std::filesystem::path(assets)/"Model/Texture/Obj_UpresiaGrass01.dds";
+        for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
+            CHECK(SUCCEEDED(load(d,tall.c_str(),UINT(-1),UINT(-1),0,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,nativeTallGrass.out())));
+            CHECK(GrassFXFixture::kind(grass,nativeTallGrass)==5);
+        }
         for(const char *name:{"ground_clay001.dds","ground_clay003.dds","ground_clay006.dds","ground_clay007.dds",
                               "ground_n_clay_lawn001.dds","Upresia_Ground01.dds","Upresia_Ground01_01.dds",
                               "rustia_lawn01.dds","ground_n_ice02.dds","ground_n_ice03.dds"}){
