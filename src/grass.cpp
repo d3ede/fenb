@@ -620,7 +620,9 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
         const float params[]={species.probability*(frequency*.01f),species.minScale,species.maxScale,
                              79.1f*float(i+1)};
         device_->SetVertexShaderConstantF(24,params,1);
-        grid[3]=useVarieties&&species.enabled==&Settings::understoryBush?1.f:0.f;
+        const bool bush=species.enabled==&Settings::understoryBush;
+        const bool varyBush=bush&&useVarieties;
+        grid[3]=float(bush)+float(varyBush);
         device_->SetVertexShaderConstantF(25,grid,1);
         auto motion=identity;
         if(plant.motion.size()>1){
@@ -634,7 +636,7 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
         device_->SetTexture(2,plant.art);
         device_->SetStreamSource(0,plant.vertices,0,sizeof(understory::PlantVertex));
         device_->SetIndices(plant.indices);
-        const UINT triangles=plant.triangles+(grid[3]>0?plant.berryTriangles:0);
+        const UINT triangles=plant.triangles+(varyBush?plant.berryTriangles:0);
         if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,plant.vertexCount,0,triangles)))return false;
     }
     return true;
