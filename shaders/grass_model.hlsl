@@ -180,10 +180,10 @@ float4 UnderstoryPS(PlantOutput i):COLOR0 {
         float3 n=normalize(i.berryNormal);
         float3 halfVector=i.berryHalfVector*rsqrt(max(dot(i.berryHalfVector,i.berryHalfVector),.0001));
         float facing=saturate(dot(n,SunDirection.xyz));
-        float3 skin=lerp(float3(.53,.093,.081),float3(.64,.138,.110),smoothstep(.10,.90,facing));
+        float3 skin=lerp(float3(.57,.103,.083),float3(.63,.127,.098),smoothstep(.10,.90,facing));
         float3 diffuse=saturate(PlantAmbient.rgb+SunColor.rgb*(.25+.75*facing));
-        float gloss=pow(saturate(dot(n,halfVector)),12)*smoothstep(0,.5,facing);
-        float3 color=skin*diffuse+SunColor.rgb*float3(1,.8,.7)*gloss*.18;
+        float gloss=pow(saturate(dot(n,halfVector)),11)*smoothstep(0,.45,facing);
+        float3 color=skin*diffuse+SunColor.rgb*float3(1,.9,.84)*gloss*.20;
         return float4(lerp(FogColor.rgb,color,i.color.a),1);
     }
     float4 art=tex2D(Summer,uv);

@@ -17,11 +17,12 @@ inline void AppendRedBerries(const Mesh &bush, std::vector<PlantVertex> &vertice
     struct Cluster {
         unsigned face;
         float u, v, radius;
+        bool pair = true;
     };
     constexpr Cluster red[] = {
         {1, .469f, .234f, .030f}, {6, .141f, .422f, .026f},
         {12, .281f, .656f, .027f}, {16, .094f, .359f, .028f},
-        {17, .469f, .234f, .030f}, {21, .438f, .359f, .026f},
+        {17, .469f, .234f, .030f}, {21, .438f, .359f, .026f, false},
         {36, .281f, .656f, .026f}, {48, .094f, .359f, .028f}
     };
     constexpr float a = .525731f, b = .850651f;
@@ -59,6 +60,7 @@ inline void AppendRedBerries(const Mesh &bush, std::vector<PlantVertex> &vertice
             center[axis] = cluster.u*p[axis] + cluster.v*q[axis] + (1-cluster.u-cluster.v)*r[axis];
         center[1] -= cluster.radius*.55f;
         berry(center,cluster.radius);
+        if (!cluster.pair) continue;
         const float length = std::hypot(q[0]-p[0],q[2]-p[2]);
         if (length > .001f) {
             center[0] += (q[0]-p[0])/length*cluster.radius*1.25f;
