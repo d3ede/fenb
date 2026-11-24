@@ -93,6 +93,10 @@ if($LASTEXITCODE){throw 'GrassModelPS compilation failed'}
 if($LASTEXITCODE){throw 'UnderstoryVS compilation failed'}
 & './build/shaderc.exe' 'shaders/grass_model.hlsl' 'src/generated/understory_ps.hpp' 'UnderstoryPS' 'ps_3_0'
 if($LASTEXITCODE){throw 'UnderstoryPS compilation failed'}
+& './build/shaderc.exe' 'shaders/grass_model.hlsl' 'src/generated/snow_drift_vs.hpp' 'SnowDriftVS' 'vs_3_0'
+if($LASTEXITCODE){throw 'SnowDriftVS compilation failed'}
+& './build/shaderc.exe' 'shaders/grass_model.hlsl' 'src/generated/snow_drift_ps.hpp' 'SnowDriftPS' 'ps_3_0'
+if($LASTEXITCODE){throw 'SnowDriftPS compilation failed'}
 $imgui='vendor/imgui-1.92.9b'
 $sources=@('src/exports.cpp','src/generated/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/settings.cpp','src/runtime.cpp','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
     "$imgui/imgui.cpp","$imgui/imgui_draw.cpp","$imgui/imgui_tables.cpp","$imgui/imgui_widgets.cpp","$imgui/backends/imgui_impl_win32.cpp","$imgui/backends/imgui_impl_dx9.cpp")

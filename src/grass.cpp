@@ -19,6 +19,8 @@
 #include <generated/grass_model_ps.hpp>
 #include <generated/understory_vs.hpp>
 #include <generated/understory_ps.hpp>
+#include <generated/snow_drift_vs.hpp>
+#include <generated/snow_drift_ps.hpp>
 #include <generated/bush_varieties.hpp>
 #include <cstring>
 
@@ -28,6 +30,7 @@ constexpr D3DSAMPLERSTATETYPE Samplers[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3
     D3DSAMP_MAXMIPLEVEL,D3DSAMP_MIPMAPLODBIAS};
 struct BladeVertex {float side,t,angle,seed,radius,style,height;};
 struct Cell {float x,z;};
+constexpr float SnowSpacing=5.25f,SnowDistance=42.f,SnowExtent=4.8f;
 D3DMATRIX Identity(){D3DMATRIX m{};m._11=m._22=m._33=m._44=1;return m;}
 D3DMATRIX Multiply(const D3DMATRIX &a,const D3DMATRIX &b){D3DMATRIX m{};
     for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)m.m[r][c]+=a.m[r][k]*b.m[k][c];return m;}
@@ -51,7 +54,8 @@ size_t GrassFX::bytes() const {
     size_t plants=plantCellCount_*sizeof(Cell);
     for (const auto &plant:plants_) plants+=plant.bytes;
     if(bushVarietyTextures_.back().p)plants+=sizeof(bush_art::Textures);
-    return (ground_.p?size_t(resolution_)*resolution_*20:0)+bufferBytes_+plants+
+    const size_t snow=(snow_.vertices+snow_.count)*sizeof(Cell)+snow_.triangles*3*sizeof(WORD);
+    return (ground_.p?size_t(resolution_)*resolution_*20:0)+bufferBytes_+plants+snow+
         ((leafArt_.p?1:0)+(winterArt_.p?1:0))*grass_card::TextureBytes;
 }
 bool GrassFX::supported(){
@@ -75,6 +79,9 @@ void GrassFX::invalidate(){
     captureVS_.out();capturePS_.out();bladeVS_.out();adaptedBladeVS_.out();bladePS_.out();declaration_.out();
     modelVS_.out();modelPS_.out();modelDeclaration_.out();
     for(auto &b:bands_){b.mesh.out();b.instances.out();b.indices.out();b.count=b.vertices=b.triangles=0;}
+    snow_.mesh.out();snow_.instances.out();snow_.indices.out();
+    snow_.count=snow_.vertices=snow_.triangles=0;
+    snowVS_.out();snowPS_.out();snowDeclaration_.out();snowFrame_=snowRendered_=snowFailed_=false;
     for(auto &plant:plants_){
         plant.art.out();plant.vertices.out();plant.indices.out();plant.motion.clear();
         plant.bytes=0;plant.attempted=false;
@@ -87,7 +94,7 @@ void GrassFX::invalidate(){
 }
 void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris){
     flaris_=flaris;
-    understoryFrame_=false;
+    understoryFrame_=snowFrame_=snowRendered_=false;
     for(auto *c:pending_)c->clear();pending_.clear();worldTarget_.out();worldDepth_.out();initialized_=started_=rendered_=false;clear_=true;
     if(!enabled&&enabled_)invalidate();
     enabled_=enabled;
@@ -324,6 +331,55 @@ bool GrassFX::geometry(){
     }
     builtQuality_=quality;builtStyle_=style;builtDensity_=frame_.grassDensity;builtDistance_=frame_.grassDistance;builtModelWidth_=frame_.grassWidth;return true;
 }
+bool GrassFX::snowAllowed(const Settings &s) const {
+    return s.snowDrifts&&(flaris_||uint32_t(worldKey_)==understory::AzriaWorldId);
+}
+
+bool GrassFX::prepareSnow() {
+    if(snow_.count)return true;
+    const D3DVERTEXELEMENT9 elements[]={
+        {0,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},
+        {1,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,2},D3DDECL_END()};
+    if(FAILED(device_->CreateVertexShader(ShaderSnowDriftVS,snowVS_.out()))||
+       FAILED(device_->CreatePixelShader(ShaderSnowDriftPS,snowPS_.out()))||
+       FAILED(device_->CreateVertexDeclaration(elements,snowDeclaration_.out())))return false;
+
+    constexpr int segments=12,stride=segments+1;
+    std::array<Cell,stride*stride> patch{};
+    std::array<WORD,segments*segments*6> indices{};
+    for(int z=0;z<stride;++z)for(int x=0;x<stride;++x)
+        patch[z*stride+x]={(2.f*x/segments-1)*1.15f,(2.f*z/segments-1)*1.15f};
+    for(int z=0;z<segments;++z)for(int x=0;x<segments;++x){
+        const WORD a=WORD(z*stride+x),b=a+1,c=a+stride,d=c+1;
+        const WORD quad[]={a,c,b,b,c,d};
+        std::copy(std::begin(quad),std::end(quad),indices.begin()+6*(z*segments+x));
+    }
+    constexpr int cells=int(SnowDistance/SnowSpacing)+2;
+    std::vector<Cell> roots;
+    for(int z=-cells;z<=cells;++z)for(int x=-cells;x<=cells;++x)
+        if(x*x+z*z<=cells*cells)roots.push_back({float(x),float(z)});
+    const UINT instanceBytes=UINT(roots.size()*sizeof(Cell));
+    Band buffers;
+    if(FAILED(device_->CreateVertexBuffer(sizeof(patch),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,buffers.mesh.out(),nullptr))||
+       FAILED(device_->CreateIndexBuffer(sizeof(indices),D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,buffers.indices.out(),nullptr))||
+       FAILED(device_->CreateVertexBuffer(instanceBytes,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,buffers.instances.out(),nullptr)))return false;
+    auto upload=[](auto *buffer,const void *src,UINT size){
+        void *data=nullptr;
+        if(FAILED(buffer->Lock(0,0,&data,0)))return false;
+        memcpy(data,src,size);
+        return SUCCEEDED(buffer->Unlock());
+    };
+    if(!upload(buffers.mesh.p,patch.data(),sizeof(patch))||!upload(buffers.indices.p,indices.data(),sizeof(indices))||
+       !upload(buffers.instances.p,roots.data(),instanceBytes))return false;
+    std::swap(snow_.mesh.p,buffers.mesh.p);
+    std::swap(snow_.indices.p,buffers.indices.p);
+    std::swap(snow_.instances.p,buffers.instances.p);
+    snow_.vertices=UINT(patch.size());
+    snow_.triangles=UINT(indices.size()/3);
+    snow_.count=UINT(roots.size());
+    return true;
+}
+
 bool GrassFX::initialize(const Settings &s){
     if(failed_||!supported())return false;
     VertexProcessing hardware(device_);
@@ -331,7 +387,11 @@ bool GrassFX::initialize(const Settings &s){
     frame_.grassGroundTint=s.grassGroundTint&&s.grassStyle<.5f;
     understoryFrame_=uint32_t(worldKey_)!=understory::AzriaWorldId&&
                     !(flaris_&&s.winterGround)&&prepareUnderstory(s);
-    if(!s.grass&&!understoryFrame_)return false;
+    if(snowAllowed(s)&&!snowFailed_){
+        snowFrame_=prepareSnow();
+        snowFailed_=!snowFrame_;
+    }
+    if(!s.grass&&!understoryFrame_&&!snowFrame_)return false;
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view_))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection_))||
         std::abs(projection_._34-1)>.001f||std::abs(projection_._44)>.001f||
         FAILED(device_->GetViewport(&viewport_))||FAILED(device_->GetRenderTarget(0,worldTarget_.out()))||
@@ -350,7 +410,8 @@ bool GrassFX::initialize(const Settings &s){
            FAILED(contacts_->GetSurfaceLevel(0,contactSurface_.out()))){failed_=true;return false;}
     }
     if(!programs()||(s.grass&&((s.grassStyle>.5f&&!createLeafArt())||!geometry()))){failed_=true;return false;}
-    map_[2]=std::max(s.grass?s.grassDistance:0.f,understoryFrame_?understory::Distance:0.f)+2;
+    map_[2]=std::max({s.grass?s.grassDistance:0.f,understoryFrame_?understory::Distance:0.f,
+                      snowFrame_?SnowDistance+SnowExtent:0.f})+2;
     map_[3]=1.f/resolution_;
     const float texel=2*map_[2]/resolution_;
     map_[0]=std::floor(center_[0]/texel)*texel;map_[1]=std::floor(center_[2]/texel)*texel;
@@ -379,8 +440,9 @@ bool GrassFX::initialize(const Settings &s){
     initialized_=true;return true;
 }
 void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool water){
-    if(!enabled_||rendered_||failed_||!s.enabled||!s.hasGroundVegetation())return;
-    if(!s.grass&&uint32_t(worldKey_)==understory::AzriaWorldId)return;
+    if(!enabled_||failed_||!s.enabled||(rendered_&&(!snowFrame_||snowRendered_||snowFailed_)))return;
+    const bool snow=snowAllowed(s)&&!snowFailed_;
+    if(!s.grass&&!snow&&(!s.hasUnderstory()||uint32_t(worldKey_)==understory::AzriaWorldId))return;
     DWORD fvf=0,z=0,write=0,blend=0,src=0,dst=0;
     if(FAILED(device_->GetFVF(&fvf))||(water?fvf!=0x152:(fvf!=0x212&&fvf!=0x112)))return;
     D3DMATRIX world{};device_->GetTransform(D3DTS_WORLD,&world);
@@ -402,7 +464,7 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     // must be able to cover it. Separate paving meshes still block by height.
     const bool terrainPaving=kind==6&&fvf==0x212;
     const bool paving=kind==7||(kind==6&&!terrainPaving);
-    const bool ground=kind==1||kind==3||(kind==4&&s.grassSnow);
+    const bool ground=kind==1||kind==3||(kind==4&&(s.grassSnow||snow));
     const bool prop=water||paving||(fvf==0x112&&!ground);
     // A faded object or projected decal isn't a persistent obstacle. Its
     // visible pixels still occlude the blades through the native scene depth.
@@ -447,7 +509,7 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
             blendMap=arg==D3DTA_TEXTURE;
         }
     }
-    command->material[0]=kind==3?2.f:kind==1?1.f:kind==4&&s.grassSnow?-1.f:0.f;command->material[1]=blendMap?1.f:0.f;
+    command->material[0]=kind==3?2.f:kind==1?1.f:kind==4&&ground?-1.f:0.f;command->material[1]=blendMap?1.f:0.f;
     command->material[2]=-1;
     if(command->blend){command->material[2]=1;
         if(!blendMap){DWORD lighting=0;device_->GetRenderState(D3DRS_LIGHTING,&lighting);
@@ -549,7 +611,7 @@ bool GrassFX::replacesNativeCard(const Settings &s){
         !memcmp(&view,&view_,sizeof(view))&&!memcmp(&projection,&projection_,sizeof(projection));
 }
 void GrassFX::beforeTranslucency(const Settings &s,bool ownScene){
-    if(rendered_||!started_||failed_)return;
+    if(rendered_||!started_||failed_||!s.hasGroundVegetation())return;
     DWORD blend=0,write=0;
     device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
     device_->GetRenderState(D3DRS_ZWRITEENABLE,&write);
@@ -563,15 +625,15 @@ void GrassFX::beforeTranslucency(const Settings &s,bool ownScene){
     D3DMATRIX view{},projection{};
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
        memcmp(&view,&view_,sizeof(view))||memcmp(&projection,&projection_,sizeof(projection)))return;
-    draw(s,ownScene);
+    draw(s,ownScene,false);
 }
 bool GrassFX::drawBeforeEffect(const Settings &s,bool ownScene){
     if(rendered_)return true;
-    if(!started_||failed_)return false;
+    if(!started_||failed_||!s.hasGroundVegetation())return false;
     D3DMATRIX view{},projection{};
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
        memcmp(&view,&view_,sizeof(view))||memcmp(&projection,&projection_,sizeof(projection)))return false;
-    draw(s,ownScene);
+    draw(s,ownScene,false);
     return rendered_;
 }
 
@@ -642,9 +704,44 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
     return true;
 }
 
-void GrassFX::draw(const Settings &s,bool ownScene){
-    const bool dense=frame_.grass&&(!winter_||frame_.grassSnow);
-    if(!enabled_||rendered_||!s.enabled||!started_||failed_||(!dense&&!understoryFrame_))return;
+bool GrassFX::drawSnow(const float (&p)[17][4]) {
+    device_->SetVertexDeclaration(snowDeclaration_);
+    device_->SetVertexShader(snowVS_);
+    device_->SetPixelShader(snowPS_);
+    const float grid[]={SnowSpacing,SnowDistance,std::floor(center_[0]/SnowSpacing),std::floor(center_[2]/SnowSpacing)};
+    device_->SetVertexShaderConstantF(0,p[0],17);
+    device_->SetVertexShaderConstantF(17,center_,1);
+    device_->SetVertexShaderConstantF(27,grid,1);
+    device_->SetPixelShaderConstantF(5,p[5],1);
+    device_->SetPixelShaderConstantF(17,center_,1);
+    device_->SetTexture(1,contacts_);
+    for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})device_->SetSamplerState(1,state,D3DTEXF_POINT);
+    device_->SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+    device_->SetSamplerState(1,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+    device_->SetSamplerState(1,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+    device_->SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
+    device_->SetSamplerState(1,D3DSAMP_MIPMAPLODBIAS,0);
+    device_->SetSamplerState(1,D3DSAMP_SRGBTEXTURE,FALSE);
+    device_->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    device_->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    device_->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,FALSE);
+    device_->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+    device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+    device_->SetStreamSource(0,snow_.mesh,0,sizeof(Cell));
+    device_->SetStreamSource(1,snow_.instances,0,sizeof(Cell));
+    device_->SetIndices(snow_.indices);
+    device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|snow_.count);
+    device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
+    return SUCCEEDED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,snow_.vertices,0,snow_.triangles));
+}
+
+void GrassFX::draw(const Settings &s,bool ownScene,bool final){
+    const bool dense=!rendered_&&frame_.grass&&(!winter_||frame_.grassSnow);
+    const bool plants=!rendered_&&understoryFrame_;
+    // Wait for late water and scenery contacts, even when vegetation had to draw early.
+    const bool snow=final&&snowFrame_&&!snowRendered_&&!snowFailed_;
+    if(!enabled_||!s.enabled||!started_||failed_||(!dense&&!plants&&!snow))return;
     if(ownScene&&FAILED(device_->BeginScene()))return;
 #ifdef FENB_DIAGNOSTICS
     if(probe_)probe(*probe_,false);
@@ -714,8 +811,12 @@ void GrassFX::draw(const Settings &s,bool ownScene){
                 device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|b.count);device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
                 if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,b.vertices,0,b.triangles)))failed_=true;
             }
-            if(understoryFrame_&&!failed_&&!drawUnderstory(p))plantProgramsFailed_=true;
-            if(!failed_)rendered_=true;
+            if(plants&&!failed_&&!drawUnderstory(p))plantProgramsFailed_=true;
+            if(snow&&!failed_){
+                snowRendered_=drawSnow(p);
+                snowFailed_=!snowRendered_;
+            }
+            if((dense||plants)&&!failed_)rendered_=true;
         }
     }
 #ifdef FENB_DIAGNOSTICS

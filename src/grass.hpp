@@ -34,6 +34,11 @@ class GrassFX {
         float spacing=0,inner=0,outer=0,factor=1;
     };
     std::array<Band,3> bands_;
+    Band snow_;
+    Com<IDirect3DVertexShader9> snowVS_;
+    Com<IDirect3DPixelShader9> snowPS_;
+    Com<IDirect3DVertexDeclaration9> snowDeclaration_;
+    bool snowFrame_=false,snowRendered_=false,snowFailed_=false;
     struct Plant {
         Com<IDirect3DTexture9> art;
         Com<IDirect3DVertexBuffer9> vertices;
@@ -88,6 +93,9 @@ class GrassFX {
     bool createLeafArt();
     bool initialize(const Settings &);
     bool geometry();
+    bool snowAllowed(const Settings &) const;
+    bool prepareSnow();
+    bool drawSnow(const float (&parameters)[17][4]);
     void prepareBushVarieties(IDirect3DTexture9 *baseArt);
     bool prepareUnderstory(const Settings &);
     bool drawUnderstory(float (&parameters)[17][4]);
@@ -105,7 +113,7 @@ public:
     void capture(const Settings &,DrawCall,SurfaceDraw={},bool water=false);
     void flush();
     bool pending() const {return !pending_.empty();}
-    void draw(const Settings &,bool ownScene=false);
+    void draw(const Settings &,bool ownScene=false,bool final=true);
     bool drawBeforeEffect(const Settings &,bool ownScene=false);
     bool replacesNativeCard(const Settings &);
     void beforeTranslucency(const Settings &,bool ownScene=false);

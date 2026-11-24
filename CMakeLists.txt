@@ -158,14 +158,18 @@ set(FENB_GRASS_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_capture_vs.h
 list(APPEND FENB_GRASS_SHADERS "${FENB_GRASS_ART}")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_drift_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_drift_ps.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" GrassModelVS vs_3_0
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp" GrassModelPS ps_3_0
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" UnderstoryVS vs_3_0
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp" UnderstoryPS ps_3_0
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_drift_vs.hpp" SnowDriftVS vs_3_0
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grass_model.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_drift_ps.hpp" SnowDriftPS ps_3_0
   DEPENDS shaderc shaders/grass_model.hlsl)
 list(APPEND FENB_GRASS_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model_ps.hpp"
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp")
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/understory_ps.hpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_drift_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_drift_ps.hpp")
 set(FENB_BUSH_ART "${CMAKE_CURRENT_BINARY_DIR}/generated/bush_varieties.hpp")
 add_custom_command(OUTPUT "${FENB_BUSH_ART}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"

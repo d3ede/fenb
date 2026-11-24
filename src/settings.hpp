@@ -41,6 +41,7 @@ struct Settings {
                (understoryFlowers && understoryFlowersFrequency > 0);
     }
     bool hasGroundVegetation() const { return grass || hasUnderstory(); }
+    bool hasGroundCover() const { return hasGroundVegetation() || snowDrifts; }
     bool postEnabled() const {
         return bloom || color || ssao || sunRays || fog || dof || adaptation || localLighting || fxaa ||
                smaa || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);

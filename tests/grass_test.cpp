@@ -43,6 +43,7 @@ struct GrassFXFixture {
     static bool hasLeafArt(const GrassFX &g){return g.leafArt_.p&&g.winterArt_.p;}
     static bool hasOriginalModel(const GrassFX &g){for(const auto &b:g.bands_)if(b.vertices!=720||b.triangles!=720)return false;return true;}
     static bool understory(const GrassFX &g){return g.understoryFrame_&&!g.plantProgramsFailed_&&g.rendered_;}
+    static bool drifts(const GrassFX &g){return g.snowFrame_&&!g.snowFailed_&&g.snowRendered_;}
     static unsigned bushVarieties(const GrassFX &g){
         return unsigned(std::count_if(g.bushVarietyTextures_.begin(),g.bushVarietyTextures_.end(),
                                       [](const auto &art){return art.p!=nullptr;}));
@@ -318,6 +319,7 @@ int main(int argc,char **argv){
                 drawRoad();d->SetTransform(D3DTS_WORLD,&identity);
             }
         }
+        if(refinementBoundary&&on&&!proxy)grassBeforeMist=grass.drawBeforeEffect(settings);
         if(waterMask){
             struct WaterVertex {float x,y,z,nx,ny,nz;DWORD color;float u,v;};
             const WaterVertex strip[]={{-3,waterY,0,0,1,0,0,0,0},{3,waterY,0,0,1,0,0,1,0},
@@ -330,7 +332,6 @@ int main(int argc,char **argv){
             auto drawWater=[&](){return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,strip,sizeof(WaterVertex));};
             if(on&&!proxy)grass.capture(settings,drawWater,{},true);
         }
-        if(refinementBoundary&&on&&!proxy)grassBeforeMist=grass.drawBeforeEffect(settings);
         if(translucentLeaf){
             d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
             d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
@@ -883,6 +884,65 @@ int main(int argc,char **argv){
     const auto windy=render(true);Sleep(80);CHECK(windy!=render(true));settings.grassWind=0;
     settings.grassStyle=1;grass.invalidate();CHECK(!grass.bytes());
     CHECK(render(true).size()==on.size()&&!GrassFXFixture::failed(grass)&&GrassFXFixture::hasLeafArt(grass));
+    // Snow-only rendering uses the same height and contact fields as grass.
+    grass.invalidate();
+    settings.grass=false;settings.grassStyle=0;
+    followPlayer=true;player[0]=0;player[1]=Ground(0,8);player[2]=8;
+    cameraEye[0]=0;cameraEye[1]=4.6f;cameraEye[2]=-5;camera(.26f,0);
+    flaris=true;worldKey=1;
+    const auto bare=render(false);
+    CHECK(Delta(bare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
+    settings.snowDrifts=true;
+    const auto drifts=render(true);
+    CHECK(GrassFXFixture::drifts(grass)&&GrassFXFixture::count(grass)==0&&Delta(drifts,bare)>30);
+    const auto repeatedDrifts=render(true);
+    CHECK(repeatedDrifts.size()==drifts.size());
+    size_t driftChanges=0;
+    for(size_t i=0;i<drifts.size();++i){
+        bool changed=false;
+        for(unsigned shift:{0u,8u,16u})
+            changed|=std::abs(int((drifts[i]>>shift)&255)-int((repeatedDrifts[i]>>shift)&255))>8;
+        driftChanges+=changed;
+    }
+    // The existing MSAA fixture permits localized resolve/raster differences.
+    printf("Repeated snow frame: %zu changed pixels above eight levels.\n",driftChanges);
+    CHECK(driftChanges<=(msaa?drifts.size()/500:0));
+    auto snowPixels=[&](const auto &image){
+        size_t count=0;
+        for(size_t i=0;i<bare.size();++i)
+            count+=int((image[i]>>8)&255)>int((bare[i]>>8)&255)+8;
+        return count;
+    };
+    const auto count=snowPixels(drifts);
+    CHECK(count>1000);
+    road=paving=maskOnly=true;
+    const auto snowNearPaving=render(true);
+    CHECK(GrassFXFixture::drifts(grass)&&snowPixels(snowNearPaving)<count);
+    road=paving=maskOnly=false;
+    waterMask=true;waterY=1.1f;
+    const auto snowNearWater=render(true);
+    CHECK(GrassFXFixture::drifts(grass)&&snowPixels(snowNearWater)<count);
+    waterMask=false;
+    settings.grass=true;refinementBoundary=true;
+    const auto earlyGrassAndSnow=render(true);
+    CHECK(grassBeforeMist&&GrassFXFixture::drifts(grass));
+    waterMask=true;
+    CHECK(Delta(earlyGrassAndSnow,render(true))>20&&grassBeforeMist&&GrassFXFixture::drifts(grass));
+    waterMask=refinementBoundary=settings.grass=false;
+    flaris=false;worldKey=3;
+    CHECK(Delta(bare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
+    worldKey=2;std::swap(art.p,snowy.p);
+    const auto azriaBare=render(false),azriaDrifts=render(true);
+    CHECK(GrassFXFixture::drifts(grass)&&Delta(azriaBare,azriaDrifts)>8);
+    std::swap(art.p,snowy.p);
+    if(!msaa&&!mixed)
+        CHECK(Save(bare,L"artifacts/adaptive-snow/runtime-off.png")&&
+              Save(drifts,L"artifacts/adaptive-snow/runtime-on.png")&&
+              Save(snowNearPaving,L"artifacts/adaptive-snow/runtime-paving-mask.png"));
+    settings.snowDrifts=false;
+    CHECK(!grass.pending()&&grass.bytes()>0);
+    CHECK(Delta(bare,render(false))<=(msaa?2u:0u)&&grass.bytes()==0);
     CHECK(!stateErrors);
+    puts("PASS: independent 3D snow, stable placement, terrain/paving/water masks, Azria, and resource release.");
     puts("PASS: instanced grass on native buffered terrain with preserved source geometry.");return 0;
 }

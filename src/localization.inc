@@ -514,6 +514,7 @@ UI_TEXT(TreeWinterFoliageHelp, "Covers Flaris tree crowns in snow.", "Покры
 UI_TEXT(FlarisWinter, "Winter in Flaris", "Зима во Фларинции", "Invierno en Flaris", "Inverno em Flaris")
 UI_TEXT(FlarisWinterHelp, "Toggles snow on trees, ground and scenery in Flaris.", "Включает снег на деревьях, земле и декоре во Фларинции.", "Activa o desactiva la nieve en los árboles, el suelo y el entorno de Flaris.", "Liga ou desliga a neve nas árvores, no chão e no cenário de Flaris.")
 UI_TEXT(WinterGround, "Ground snow", "Снег на земле", "Nieve en el suelo", "Neve no chão")
+UI_TEXT(SnowDrifts, "Snowdrifts", "Сугробы", "Montículos de nieve", "Montes de neve")
 UI_TEXT(WinterGroundHelp, "Adds frost and snow to Flaris terrain and paths.", "Добавляет снег и иней на землю и дорожки во Фларинции.", "Añade nieve y escarcha al terreno y a los caminos de Flaris.", "Adiciona neve e geada ao terreno e aos caminhos de Flaris.")
 UI_TEXT(WinterProps, "Snow on roofs and scenery", "Снег на крышах и декоре", "Nieve en tejados y decoración", "Neve nos telhados e no cenário")
 UI_TEXT(GrassSnow, "Snowy grass", "Снежная трава", "Hierba nevada", "Grama nevada")

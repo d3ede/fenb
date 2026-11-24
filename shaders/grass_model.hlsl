@@ -216,3 +216,98 @@ float4 UnderstoryPS(PlantOutput i):COLOR0 {
     clip(art.a-176.0/255.0);
     return float4(lerp(FogColor.rgb,art.rgb*i.color.rgb,i.color.a),1);
 }
+
+float4 DriftGrid:register(c27); // spacing, draw radius, integer world cell offset
+
+struct DriftInput {
+    float2 position:POSITION;
+    float2 cell:TEXCOORD2;
+};
+struct DriftOutput {
+    float4 position:POSITION;
+    float3 world:TEXCOORD0;
+    float3 shape:TEXCOORD1; // height, distance fade, fog factor
+    float3 light:COLOR0;
+};
+
+float2 DriftUV(float2 p) {
+    return .5+(p-Map.xy)*float2(1,-1)/(2*Map.z);
+}
+
+float DriftReceiver(float4 surface,float contact,float depth) {
+    float coverage=smoothstep(.52,.89,surface.g)*smoothstep(.76,.93,surface.b);
+    if(contact>2)
+        return coverage*step(Center.y+(contact-2.5)*1024+.035,surface.r);
+    if(contact<=0)return coverage;
+    float height=Center.y+(contact>1?contact-1.5:.5-contact)*1024-surface.r;
+    if(height<-.16)return coverage;
+    return coverage*smoothstep(depth+.08,depth+.38,height);
+}
+
+float DriftReach(float2 world,float depth) {
+    float2 uv=DriftUV(world);
+    float4 surface=tex2Dlod(Ground,float4(uv,0,0));
+    return lerp(.58,1,DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth));
+}
+
+DriftOutput SnowDriftVS(DriftInput i) {
+    DriftOutput o=(DriftOutput)0;
+    o.position=float4(2,2,2,1);
+    float2 cell=i.cell+DriftGrid.zw;
+    float size=Hash(cell+17.3);
+    float2 origin=(cell+(float2(Hash(cell+3.2),Hash(cell+9.8))-.5)*.82)*DriftGrid.x;
+    float distance=length(origin-Center.xz);
+    if(distance>=DriftGrid.y||Hash(cell+28.3)>.19+.35*Hash(floor(cell/3)+7.6))return o;
+    float2 rootUV=DriftUV(origin);
+    float4 root=tex2Dlod(Ground,float4(rootUV,0,0));
+    if(DriftReceiver(root,tex2Dlod(Contacts,float4(rootUV,0,0)).r,.15)<.15)return o;
+
+    float sn,cs;
+    sincos(.7+(Hash(cell+32.6)-.5)*2.9,sn,cs);
+    float2 axes=float2(1.7+2.25*size,1.0+1.45*Hash(cell+6.7));
+    float2 width=axes.x*float2(cs,sn),lengthwise=axes.y*float2(-sn,cs);
+    float2 reach=float2(DriftReach(origin+width*sign(i.position.x)*.79,.18),
+                        DriftReach(origin+lengthwise*sign(i.position.y)*.79,.18));
+    float2 local=i.position*reach;
+    float2 world=origin+local.x*width+local.y*lengthwise;
+    float2 uv=DriftUV(world);
+    float4 surface=Surface(uv);
+    float2 q=float2(i.position.x,i.position.y*(1+.16*i.position.x)+.12*i.position.x*i.position.x);
+    float crest=.11*sin(4*q.x+size*5)*sin(5*q.y+q.x);
+    float bowl=saturate(1-dot(q,q)+crest);
+    float peak=.17+.78*size;
+    float fade=1-smoothstep(DriftGrid.y*.78,DriftGrid.y,distance);
+    float depth=peak*bowl*bowl*(1+.24*q.x+.14*q.y)*fade;
+    depth*=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
+    float floorY=surface.g>.08&&abs(surface.r-root.r)<4.5?surface.r:root.r;
+    o.world=float3(world.x,floorY+.018+depth,world.y);
+    o.position=mul(float4(o.world,1),ViewProjection);
+    o.shape=float3(depth,fade,FogFactor(o.world));
+
+    float2 gradient=-4*peak*bowl*q/axes;
+    float3 normal=normalize(float3(-gradient.x*cs+gradient.y*sn,1,-gradient.x*sn-gradient.y*cs));
+    float diffuse=saturate(dot(normal,SunDirection.xyz));
+    float3 sceneLight=Ambient.rgb+SunColor.rgb*.70;
+    float value=dot(sceneLight,float3(.2126,.7152,.0722));
+    float3 tint=lerp(1,clamp(sceneLight/max(value,.12),.63,1.33),.30);
+    float3 snow=lerp(float3(.76,.82,.91),float3(.97,.981,1),diffuse);
+    o.light=snow*tint*saturate(.065+value*1.14);
+    return o;
+}
+
+float4 SnowDriftPS(DriftOutput i):COLOR0 {
+    float2 uv=DriftUV(i.world.xz);
+    float4 surface=tex2D(Ground,uv);
+    float depth=i.shape.x;
+    clip(min(uv,1-uv));
+    // Discard fragments which interpolate across a discontinuity in the terrain map.
+    clip(max(.32,3*Map.z/Map.w)-abs(surface.r-(i.world.y-depth-.018)));
+    float receiver=DriftReceiver(surface,tex2D(Contacts,uv).r,depth);
+    float alpha=smoothstep(.018,.155,depth)*receiver*i.shape.y;
+    clip(alpha-.055);
+    float grains=Hash(floor(i.world.xz*14))-.5;
+    float softness=Hash(floor(i.world.xz*3.4))-.5;
+    float grainFade=1-saturate(max(length(ddx(i.world.xz)),length(ddy(i.world.xz)))*12);
+    float3 snow=saturate(i.light*(.99+.027*softness+.039*grains*grainFade));
+    return float4(lerp(FogColor.rgb,snow,i.shape.z),alpha);
+}

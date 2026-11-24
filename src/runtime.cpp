@@ -45,7 +45,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
       skateParticles_(std::make_unique<skate_particles::Renderer>(device)) {
     configPath = ModuleDirectory() + L"FENB.ini";
     settings.load(configPath);
-    grass_->beginFrame(settings.enabled&&settings.hasGroundVegetation());
+    grass_->beginFrame(settings.enabled&&settings.hasGroundCover());
     recognizeProfile();
     Com<IDirect3DSwapChain9> chain;
     D3DPRESENT_PARAMETERS presentation{};
@@ -247,17 +247,18 @@ void Runtime::afterPresent(HRESULT result) {
 void Runtime::resetFrame() {
     const bool effectsEnabled = settings.enabled && !compare;
     const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
+    const bool groundCoverEnabled = grassEnabled || (effectsEnabled && settings.snowDrifts);
     const bool winterEnabled = effectsEnabled && (settings.winterGround || settings.winterProps ||
                                                    (settings.trees && settings.treeWinterFoliage));
     const bool alternateTrees = effectsEnabled && settings.trees && settings.treeAlternativeStyle &&
                                 (settings.treeBark || settings.treeFoliage);
     float player[3]{};
     uint64_t worldKey=0;
-    const bool hasPlayer = (grassEnabled || winterEnabled || alternateTrees) &&
+    const bool hasPlayer = (groundCoverEnabled || winterEnabled || alternateTrees) &&
                            environment_.playerPosition(player, &worldKey);
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
-    grass_->beginFrame(grassEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
+    grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
     sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare,
                      settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0);
     const bool skateEffects=effectsEnabled&&settings.sfx;
@@ -327,7 +328,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         }
         if(skate->replaced)return true;
     }
-    if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundVegetation()&&!compare&&!vertexShaderActive_&&fvfKnown_&&
+    if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundCover()&&!compare&&!vertexShaderActive_&&fvfKnown_&&
         (drawFVF_==0x102||drawFVF_==0x112||drawFVF_==0x142||drawFVF_==0x152)&&
         sceneBackbuffer_&&drawTarget_==sceneBackbuffer_){
         if(drawFVF_==0x152){
@@ -427,7 +428,7 @@ void Runtime::emitterDraw(DrawCall draw, SurfaceDraw geometry) {
         effects_->sceneFX().captureEmitter(settings, draw);
     if ((settings.surfaceReflections || settings.puddles) && !hudStarted_)
         effects_->sceneFX().captureSurface(settings, draw, geometry);
-    if(settings.hasGroundVegetation()&&!hudStarted_&&sawWorld_)grass_->capture(settings,draw,geometry);
+    if(settings.hasGroundCover()&&!hudStarted_&&sawWorld_)grass_->capture(settings,draw,geometry);
 }
 void Runtime::surfaceBarrier() {
     auto &scene=effects_->sceneFX();
@@ -513,7 +514,7 @@ void Runtime::finishWorld() {
 #ifdef FENB_DIAGNOSTICS
     grass_->probe(*probe_,false);
 #endif
-    if(settings.hasGroundVegetation())grass_->draw(settings,!inScene_);
+    if(settings.hasGroundCover())grass_->draw(settings,!inScene_);
 #ifdef FENB_DIAGNOSTICS
     grass_->probe(*probe_,true);
 #endif

@@ -859,6 +859,7 @@ void PanelParameters(Runtime &r, int item) {
         if (!hadWinterFoliage && s.treeWinterFoliage)
             s.trees = true;
         PanelToggle("winter-ground", Tr(UiText::WinterGround), s.winterGround, Tr(UiText::WinterGroundHelp));
+        PanelToggle("snow-drifts", Tr(UiText::SnowDrifts), s.snowDrifts);
         PanelToggle("winter-props", Tr(UiText::WinterProps), s.winterProps);
         ImGui::EndDisabled();
     }

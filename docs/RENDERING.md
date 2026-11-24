@@ -168,6 +168,15 @@ MSAA changes request the host's Lost Device recovery after a completed main-chai
 
 The economical quality tier uses quarter-dimension spatial fields; detailed uses half dimensions and more AO samples. FXAA reuses the existing color target when combined with spatial effects. Memory depends on the enabled paths and quality tier. The optional reflection and sky-backdrop targets together add about 14.8 MiB at 1920x1009 when both SSR and fog are active, excluding game MSAA targets, driver allocations, fonts and UI. GPU/FPS cost in the live client is not yet measured. Native fixtures cover individual rendered effects, camera-orbit source stability, fading, absence of displaced light silhouettes, day/night vegetation, state restoration, HUD isolation and Reset with zero and 8x MSAA; they are not live visual acceptance.
 
+**Snowdrifts** in **World → Environment → Snow** are off by default and
+use the `snow_drifts` setting. Flaris and Azria use the same GPU terrain
+height, coverage and contact maps as grass. A fixed world grid places
+irregular mounds of different heights and narrows their footprints near
+paving, water and objects. The snow pass waits for late contacts and draws
+into the world depth before the HUD, including when grass is disabled.
+The snow can cover a character's boots as they walk through it. Movement
+and collision use the native terrain.
+
 ## World particles and water footsteps
 
 The **Particle processing** section in Light and atmosphere controls intensity, saturation, material-local glow and texture-edge softness. Supported native particles retain their geometry, timing, UV animation, vertex fading, depth visibility and blend modes. In particular, native additive layers are no longer replaced with Screen composition or a per-layer energy shoulder, which changed bright layered buffs into faint translucent effects. Detailed effect quality now enables atlas-clamped nine-tap Catmull-Rom reconstruction for magnified particles and mild local detail contrast for luminous strokes; minified particles keep native mip selection, smoke avoids sharpening, and neutral style settings retain native parity even with detailed quality enabled. Reconstruction blends with the native sample to limit ringing. Glow remains material-local and does not expand alpha coverage. Style enhancement fades toward native values in crowded frames. The path adds no render target, texture or per-particle state block. Simple fixed-function RGB/alpha stages are reproduced before styling; complex stages, programmable materials, HUD quads, portraits and unknown textures remain native. The exactly recognized obj_skylighting/obj_skylighting02 environmental curtains also receive restrained UV flow, fine analytic filaments and blue/green color variation under the existing Particle glow control. Only this identified family may retain its native depth-disabled path; ordinary particles keep the depth-enabled guard. Geometry, native vertex fading and blend modes remain unchanged. This improves material rendering, not spell geometry, and native additive LDR overlap can still saturate.

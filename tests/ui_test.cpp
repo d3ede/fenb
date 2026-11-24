@@ -368,13 +368,16 @@ int main() {
         io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);frame();
         selectItem("snow");
         r.settings.trees=r.settings.winterGround=r.settings.winterProps=r.settings.grassSnow=false;frame();
+        r.settings.snowDrifts=false;frame();
+        control("snow","snow-drifts");
+        CHECK(r.settings.snowDrifts&&!r.settings.winterGround&&!r.settings.grassSnow);
         control("snow","snow-grass");CHECK(r.settings.grassSnow);
         control("snow","flaris-winter");
         CHECK(r.settings.trees&&r.settings.treeWinterFoliage&&r.settings.winterGround&&r.settings.winterProps);
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-flaris-winter.png").c_str()));
         control("snow","flaris-winter");
         CHECK(r.settings.trees&&!r.settings.treeWinterFoliage&&!r.settings.winterGround&&!r.settings.winterProps);
-        CHECK(r.settings.treeBark&&r.settings.treeFoliage&&r.settings.grassSnow);
+        CHECK(r.settings.treeBark&&r.settings.treeFoliage&&r.settings.grassSnow&&r.settings.snowDrifts);
         r.settings.trees=false;frame();
         control("snow","winter-ground");CHECK(r.settings.winterGround&&!r.settings.trees&&!r.settings.winterProps);
         control("snow","winter-props");CHECK(r.settings.winterProps&&!r.settings.trees);
