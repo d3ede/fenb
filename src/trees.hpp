@@ -1,6 +1,7 @@
 #pragma once
 #include "settings.hpp"
 #include "scene_tags.hpp"
+#include "draw_call.hpp"
 #include "generated/trees.hpp"
 #include <bcrypt.h>
 #include <cstring>
@@ -75,6 +76,17 @@ class TreeFX {
         hash ^= hash >> 15;
         return hash & 1 ? alternate : index;
     }
+    IDirect3DTexture9 *styleTexture(unsigned index, const SurfaceDraw &draw) {
+        if (!draw.indexed || draw.type != D3DPT_TRIANGLELIST || draw.baseVertex || draw.minVertex)
+            return nullptr;
+        // The native bark upload is shared by MaCoPrTr01 and MaCoPrTr02.
+        // Match the material draw range for MaCoPrTr01 at all three LODs.
+        for (const auto &style : TreeStyles)
+            if (style.source == index && style.vertices == draw.vertices &&
+                style.firstIndex == draw.first && style.triangles == draw.primitives)
+                return replacement(style.replacement);
+        return nullptr;
+    }
   public:
     explicit TreeFX(IDirect3DDevice9 *device):device_(device){}
     ~TreeFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
@@ -102,7 +114,7 @@ class TreeFX {
     static bool enabled(const Settings &s, bool flaris) {
         return s.enabled && s.trees && (s.treeBark || s.treeFoliage || (flaris && s.treeWinterFoliage));
     }
-    bool begin(const Settings &s, bool flaris = false) {
+    bool begin(const Settings &s, bool flaris = false, const SurfaceDraw &draw = {}) {
         if (active_ || !enabled(s, flaris)) return false;
         DWORD fvf=0,z=0;D3DMATRIX projection{};
         if(FAILED(device_->GetFVF(&fvf))||(fvf!=0x112&&fvf!=0x212)||
@@ -120,11 +132,14 @@ class TreeFX {
         const bool foliage = asset.kind == VegetationKind::Foliage;
         const bool winter = foliage && flaris && s.treeWinterFoliage && asset.winter != index;
         if (foliage ? !winter && !s.treeFoliage : !s.treeBark) return false;
-        const unsigned placement = placementAsset(index);
-        const unsigned selected = winter ? TreeAssets[placement].winter : placement;
-        const unsigned fallback = winter ? asset.winter : index;
-        auto *texture = replacement(selected);
-        if (!texture && selected != fallback) texture = replacement(fallback);
+        auto *texture = s.treeAlternativeStyle && flaris && !winter ? styleTexture(index, draw) : nullptr;
+        if (!texture) {
+            const unsigned placement = placementAsset(index);
+            const unsigned selected = winter ? TreeAssets[placement].winter : placement;
+            const unsigned fallback = winter ? asset.winter : index;
+            texture = replacement(selected);
+            if (!texture && selected != fallback) texture = replacement(fallback);
+        }
         if (!texture || FAILED(device_->SetTexture(0,texture))) return false;
         saved_.p=original.p;original.p=nullptr;active_=enabled_=true;
         foliage_=foliage;

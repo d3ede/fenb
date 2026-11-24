@@ -132,13 +132,58 @@ int main(int argc,char**argv){
         }
         settings.treeWinterFoliage = false;
     }
-    CHECK(foliageCount == 45 && winterCount == 12);
+    CHECK(foliageCount == 46 && winterCount == 12);
     DWORD alphaState = 0;
     CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaState)) && alphaState == TRUE);
     CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ALPHAREF, &alphaState)) && alphaState == 128);
     CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE, &alphaState)) && alphaState == TRUE);
     trees.beginFrame(false);
     settings.treeBark = settings.treeFoliage = true;
+    CHECK(std::size(TreeStyles) == 2);
+    for (const auto &style : TreeStyles) {
+        id = style.source + 1;
+        CHECK(SUCCEEDED(original->SetPrivateData(TreeTag, &id, sizeof(id), 0)));
+        const SurfaceDraw target{D3DPT_TRIANGLELIST, style.firstIndex, style.triangles, 0, style.vertices, 0, true};
+        auto neighbor = target;
+        neighbor.vertices = 191;
+        settings.treeAlternativeStyle = false;
+        CHECK(trees.begin(settings, true, target));
+        Com<IDirect3DBaseTexture9> normal;
+        CHECK(SUCCEEDED(d->GetTexture(0, normal.out())));
+        trees.end();
+        settings.treeAlternativeStyle = true;
+        CHECK(trees.begin(settings, false, target));
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == normal.p);
+        trees.end();
+        CHECK(trees.begin(settings, true, neighbor));
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == normal.p);
+        trees.end();
+        CHECK(trees.begin(settings, true, target));
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p != normal.p);
+        auto *styled = static_cast<IDirect3DTexture9 *>(restored.p);
+        const auto &asset = TreeAssets[style.replacement];
+        CHECK(SUCCEEDED(styled->LockRect(0, &lock, nullptr, D3DLOCK_READONLY)));
+        const unsigned bytesPerBlock = asset.format == D3DFMT_DXT1 ? 8 : 16;
+        CHECK(!memcmp(lock.pBits, TreeTextureData + asset.offset, asset.width / 4 * bytesPerBlock));
+        styled->UnlockRect(0);
+        const bool foliage = asset.kind == VegetationKind::Foliage;
+        CHECK(trees.nativeFoliage() == (foliage ? original.p : nullptr));
+        trees.end();
+        settings.treeBark = foliage;
+        settings.treeFoliage = !foliage;
+        CHECK(!trees.begin(settings, true, target));
+        if (foliage) {
+            settings.treeWinterFoliage = true;
+            CHECK(trees.begin(settings, true, target));
+            Com<IDirect3DBaseTexture9> snow;
+            CHECK(SUCCEEDED(d->GetTexture(0, snow.out())) && snow.p != styled && snow.p != normal.p);
+            trees.end();
+            settings.treeWinterFoliage = false;
+        }
+        settings.treeBark = settings.treeFoliage = true;
+    }
+    settings.treeAlternativeStyle = false;
+    trees.beginFrame(false);
     if(argc>1){
         // Optional read-only integration check against explicitly supplied local artwork.
         HMODULE library=LoadLibraryExW(L"d3dx9_43.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);CHECK(library);

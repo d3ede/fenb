@@ -145,6 +145,7 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.materialSnow = 0.750000f;
     s.grass = false;
     s.trees = false;
+    s.treeAlternativeStyle = false;
     s.treeBark = true;
     s.treeFoliage = false;
     s.treeWinterFoliage = false;

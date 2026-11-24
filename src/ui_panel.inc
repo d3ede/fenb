@@ -813,6 +813,7 @@ void PanelParameters(Runtime &r, int item) {
     if (page == 4 && item == WorldTreesItem) {
         PanelNote(Tr(UiText::TreesExperimental));
         ImGui::BeginDisabled(uiParameterDisabled || !s.enabled);
+        PanelToggle("tree-alternative-style", Tr(UiText::TreeAlternativeStyle), s.treeAlternativeStyle);
         PanelToggle("tree-bark", Tr(UiText::TreeBark), s.treeBark);
         PanelToggle("tree-foliage", Tr(UiText::TreeFoliage), s.treeFoliage, Tr(UiText::TreeFoliageHelp));
         ImGui::EndDisabled();

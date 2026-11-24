@@ -249,13 +249,15 @@ void Runtime::resetFrame() {
     const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
     const bool winterEnabled = effectsEnabled && (settings.winterGround || settings.winterProps ||
                                                    (settings.trees && settings.treeWinterFoliage));
+    const bool alternateTrees = effectsEnabled && settings.trees && settings.treeAlternativeStyle &&
+                                (settings.treeBark || settings.treeFoliage);
     float player[3]{};
     uint64_t worldKey=0;
-    const bool hasPlayer = (grassEnabled || winterEnabled) && environment_.playerPosition(player, &worldKey);
-    const bool flaris = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
-    winterFlaris_ = winterEnabled && flaris;
-    trees_->beginFrame(!compare && TreeFX::enabled(settings, winterFlaris_));
-    grass_->beginFrame(grassEnabled, hasPlayer ? player : nullptr, worldKey, flaris);
+    const bool hasPlayer = (grassEnabled || winterEnabled || alternateTrees) &&
+                           environment_.playerPosition(player, &worldKey);
+    flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
+    trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
+    grass_->beginFrame(grassEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
     sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare,
                      settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0);
     const bool skateEffects=effectsEnabled&&settings.sfx;
@@ -349,9 +351,9 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     if (!lost_ && !hudStarted_ && settings.enabled && (settings.ssao || settings.grass) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && sceneBackbuffer_ && drawTarget_==sceneBackbuffer_)
         effects_->sceneFX().beginGrassDepth(settings);
-    const bool treeDraw=!lost_&&!hudStarted_&&TreeFX::enabled(settings,winterFlaris_)&&!compare&&
+    const bool treeDraw=!lost_&&!hudStarted_&&TreeFX::enabled(settings,flaris_)&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&(drawFVF_==0x112||drawFVF_==0x212)&&
-        sceneBackbuffer_&&drawTarget_==sceneBackbuffer_&&trees_->begin(settings,winterFlaris_);
+        sceneBackbuffer_&&drawTarget_==sceneBackbuffer_&&trees_->begin(settings,flaris_,particle.buffered);
     if (!lost_ && settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare && !vertexShaderActive_ &&
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
@@ -374,10 +376,10 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
             effects_->sceneFX().beginFoliage(settings, nativeFoliage);
     }
     if (!treeDraw && !lost_ && !hudStarted_ && settings.enabled &&
-        (settings.materials || (winterFlaris_ && (settings.winterGround || settings.winterProps))) && !compare &&
+        (settings.materials || (flaris_ && (settings.winterGround || settings.winterProps))) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
-        materials_->begin(settings, winterFlaris_);
+        materials_->begin(settings, flaris_);
     if (lost_ || hudStarted_ || !settings.enabled || !settings.water || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x152 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return sfx_->skipNativeDraw();

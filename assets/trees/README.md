@@ -8,8 +8,8 @@ and snow coverage where applicable. The rounded, autumn and tall Flaris
 tree families use the more defined painted bark. Other ordinary Flaris
 trees use painted plates blended with the grain of their stock textures.
 
-The 33 DDS inputs contain complete mip chains. Opaque bark uses DXT1 and the
-cutout branch, leaf and vine atlases use DXT5. They total 2,233,168 bytes
+The 69 DDS inputs contain complete mip chains. Opaque bark uses DXT1 and the
+cutout branch, leaf and vine atlases use DXT5. They total 5,166,016 bytes
 including DDS headers. The thirteen ordinary bark atlases retain distinct
 patterns and color grades. The new leaf artwork keeps the tree families'
 green, olive, bronze and copper palettes. Leaf masks keep the denser inner
@@ -17,8 +17,12 @@ canopy and the gaps between outer sprays. Leaf and vine masks preserve
 transparent margins at exposed mesh edges. The mip chain retains cutout
 coverage through minification.
 The catalog lists a second pattern
-for three shared bark sources and one shared leaf source. The object's world
+for four shared bark replacements and one shared leaf replacement. The object's world
 position selects the pattern in those cases.
+The optional Alternate style switch selects the two `flaris-01-style`
+textures for MaCoPrTr01 in Flaris. The catalog matches the native material
+identity and draw range, since MaCoPrTr02 shares the same original bark atlas.
+The area check excludes a dungeon model with identical material draw ranges.
 `tools/trees.json` maps exact original compressed and ARGB8 upload identities to
 these assets. `node tools/embed-trees.mjs` regenerates the tracked embedded
 data and identity catalog. Production has no D3DX, image decoder or external

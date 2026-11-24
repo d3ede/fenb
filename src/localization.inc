@@ -505,6 +505,7 @@ UI_TEXT(UnderstoryHelp, "Scatters native vegetation in patches on grassy terrain
 UI_TEXT(UnderstoryFrequencyHelp, "How often this plant appears. Default tall grass and bush density is based on the Flying Ship approaches.", "Как часто встречается это растение. Стандартная плотность высокой травы и кустов взята с подходов к Летучему кораблю.", "Con qué frecuencia aparece esta planta. La densidad inicial de la hierba alta y los arbustos se basa en los accesos al barco volador.", "Define com que frequência esta planta aparece. A densidade inicial da grama alta e dos arbustos segue a dos acessos ao navio voador.")
 UI_TEXT(UnderstoryUnavailable, "Some undergrowth plants could not be loaded.", "Не удалось загрузить некоторые растения подлеска.", "No se pudieron cargar algunas plantas del sotobosque.", "Não foi possível carregar algumas plantas do sub-bosque.")
 UI_TEXT(TreesExperimental, "Experimental", "Экспериментально", "Experimental", "Experimental")
+UI_TEXT(TreeAlternativeStyle, "Alternate style", "Альтернативные", "Estilo alternativo", "Estilo alternativo")
 UI_TEXT(TreeBark, "Bark", "Кора", "Corteza", "Casca")
 UI_TEXT(TreeFoliage, "Foliage", "Листва", "Follaje", "Folhagem")
 UI_TEXT(TreeFoliageHelp, "Repaints Flaris leaves and vines and Azria needles.", "Обновляет листву и лианы Фларинции и хвою Азрии.", "Renueva las hojas y las lianas de Flaris y las acículas de Azria.", "Renova as folhas e os cipós de Flaris e as acículas de Azria.")

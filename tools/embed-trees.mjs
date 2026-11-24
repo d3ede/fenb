@@ -3,6 +3,11 @@ const manifest=JSON.parse(fs.readFileSync('tools/trees.json','utf8'));
 if(manifest.schema!==1||!manifest.sources.length)throw Error('Invalid tree manifest');
 const paths=[...new Set(manifest.sources.flatMap(source=>
  [source.asset,source.alternateAsset,source.winterAsset,source.alternateWinterAsset].filter(Boolean)))].sort(),data=[],assets=[];
+for(const {file,style} of manifest.sources){
+ if(!style)continue;
+ if(paths.includes(style.asset))throw Error('Duplicate style asset '+file);
+ paths.push(style.asset);
+}
 for(const file of paths){
  const b=fs.readFileSync(file),u=p=>b.readUInt32LE(p),four=b.toString('ascii',84,88);
  if(b.toString('ascii',0,4)!=='DDS '||u(4)!==124||!['DXT1','DXT5'].includes(four))throw Error('Invalid tree DDS '+file);
@@ -13,6 +18,7 @@ for(const file of paths){
  for(const byte of b.subarray(128))data.push(byte);assets.push({width,height,levels,format:four==='DXT1'?0x31545844:0x35545844,offset,size:b.length-128});
 }
 const identities=new Map(),alternates=new Map(),kinds=new Map(),winterVariants=new Map();
+const styles=[];
 function associate(map,asset,value,file){
  if(map.has(asset)&&map.get(asset)!==value)throw Error('Inconsistent variants or roles: '+file);
  map.set(asset,value);
@@ -40,6 +46,17 @@ for(const source of manifest.sources){
    associate(kinds,winter,kind,source.file);
   }
  }
+ if(source.style){
+  const {asset:file,vertices,firstIndex,triangles}=source.style;
+  const index=paths.indexOf(file);
+  const style=assets[index],normal=assets[asset];
+  if(!style || style.width!==normal.width || style.height!==normal.height || style.format!==normal.format ||
+     !Number.isSafeInteger(vertices) || vertices<=0 || !Number.isSafeInteger(firstIndex) || firstIndex<0 ||
+     !Number.isSafeInteger(triangles) || triangles<=0)
+   throw Error('Invalid model-specific tree style '+source.file);
+  associate(kinds,index,kind,source.file);
+  styles.push({asset,index,vertices,firstIndex,triangles});
+ }
  for(const hash of [source.uploadSha256,source.decodedSha256]){
   if(!/^[0-9a-f]{64}$/.test(hash))throw Error('Invalid tree identity');
   if(identities.has(hash)&&identities.get(hash)!==asset)throw Error('Ambiguous tree source');identities.set(hash,asset);
@@ -52,6 +69,8 @@ for(const [index,a] of assets.entries()){
  const kind=kinds.get(index);
  out+=`{${a.width},${a.height},${a.levels},${a.format}u,${a.offset},${a.size},${alternates.get(index)??index},${winterVariants.get(index)??index},VegetationKind::${kind[0].toUpperCase()+kind.slice(1)}},\n`;
 }
+out+='};\nstruct TreeStyle { unsigned source, replacement, vertices, firstIndex, triangles; };\ninline constexpr TreeStyle TreeStyles[] = {\n';
+for(const style of styles)out+=`{${style.asset},${style.index},${style.vertices},${style.firstIndex},${style.triangles}},\n`;
 out+='};\nstruct TreeIdentity { unsigned char hash[32]; unsigned asset; };\ninline constexpr TreeIdentity TreeIdentities[] = {\n';
 for(const [hash,asset]of[...identities].sort((a,b)=>a[0].localeCompare(b[0])))out+=`{{${hash.match(/../g).map(v=>'0x'+v).join(',')}},${asset}},\n`;
 out+='};\ninline constexpr unsigned char TreeTextureData[] = {\n';

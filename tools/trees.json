@@ -103,7 +103,13 @@
       "decodedSha256": "8fd4edb957197077ad34f1ccd3be0421edb1be23637c23a1cbeeead7daac1f0d",
       "asset": "assets/trees/flaris-leaves-round-01.dds",
       "kind": "foliage",
-      "winterAsset": "assets/trees/flaris-snow-leaves-round-01.dds"
+      "winterAsset": "assets/trees/flaris-snow-leaves-round-01.dds",
+      "style": {
+        "asset": "assets/trees/flaris-01-style-leaves.dds",
+        "vertices": 187,
+        "firstIndex": 111,
+        "triangles": 100
+      }
     },
     {
       "file": "obj_macoprtr02-01.dds",
@@ -126,7 +132,13 @@
       "uploadSha256": "e8812133c4dc14cbe61f9449629f77157ea7ea0e4a11bb70b8ab5a9b15a03743",
       "decodedSha256": "2d84bc61b1fa5a3b7e7ddcf84a8c4b83f7cf98f5061e0ee7df4136ebd1fe5f37",
       "asset": "assets/trees/bark-09.dds",
-      "alternateAsset": "assets/trees/flaris-round-alt.dds"
+      "alternateAsset": "assets/trees/flaris-round-alt.dds",
+      "style": {
+        "asset": "assets/trees/flaris-01-style-bark.dds",
+        "vertices": 187,
+        "firstIndex": 0,
+        "triangles": 37
+      }
     },
     {
       "file": "obj_macoprtr03-01.dds",
