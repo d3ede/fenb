@@ -14,6 +14,8 @@ Resource forwarding uses a bounded 256-entry thread-local lookup cache. Register
 
 On single-threaded hardware vertex-processing devices, FENB can submit a native two-triangle particle fan directly from its last complete vertex upload. This applies to the client's 80-byte and 96-byte write-only system-memory buffers at offset zero. The scene keeps its original draw order, vertices, material and transforms. The draw restores stream zero immediately. Partial uploads, custom declarations, vertex shaders, state-block recording and unsupported device modes use the ordinary buffered draw. The optimization also runs with FENB image effects switched off.
 
+The grass map uses bounds from complete native rigid-mesh vertex uploads to skip props wholly outside its capture area. Partial or unknown bounds retain the capture draw. The map inherits the native texture address modes and uses its own filtering. The scene shader skips ambient-occlusion samples where its distance fade is zero. Sun-ray passes can be skipped when their contribution is zero. These paths preserve the native scene draw and the selected effect settings.
+
 The optional CMake target `crowd-benchmark` renders an offline crowd on system Direct3D 9 or 9Ex and can load a selected FENB DLL through its modloader callback. Prepare the input from a nearby-actor snapshot and a diagnostic frame with known particle texture identities. Supplying a local client directory includes hash-verified particle atlases in the local fixture. Keep that fixture and the output frames in an ignored directory.
 
 ```text

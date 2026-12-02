@@ -64,7 +64,7 @@ class GrassFX {
         Com<IDirect3DBaseTexture9> art,blendMap;
         SurfaceDraw draw;
         D3DMATRIX matrices[3]{};
-        DWORD fvf=0,samplers[2][9]{};
+        DWORD fvf=0,address[2][2]{};
         UINT offset=0,stride=0;
         float material[4]{};
         bool blend=false,prop=false;

@@ -90,6 +90,8 @@ float2 Kernel(int i) {
 }
 float4 SceneAO(float2 uv:TEXCOORD0):COLOR0 {
     float raw=RawDepth(uv),z=Z(uv);
+    // The final fade is zero for sky and for receivers beyond the AO distance.
+    [branch]if(raw>=.999999 || z>=Occlusion.w)return 1;
     float3 p=Point(uv,z),n=SurfaceNormal(uv,Point(uv,z));
     float occlusion=0;
     float2 radius=min(.12,Occlusion.y*Camera.xy/max(.1,z)*.5)*Viewport.zw;

@@ -25,9 +25,7 @@
 #include <cstring>
 
 namespace {
-constexpr D3DSAMPLERSTATETYPE Samplers[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,
-    D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY,D3DSAMP_SRGBTEXTURE,
-    D3DSAMP_MAXMIPLEVEL,D3DSAMP_MIPMAPLODBIAS};
+constexpr D3DSAMPLERSTATETYPE AddressModes[]={D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV};
 struct BladeVertex {float side,t,angle,seed,radius,style,height;};
 struct Cell {float x,z;};
 constexpr float SnowSpacing=5.25f,SnowDistance=42.f,SnowExtent=4.8f;
@@ -479,7 +477,7 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     if(geometry.primitives){
         device_->GetStreamSource(0,source.out(),&offset,&stride);
         const int64_t first=geometry.indexed?int64_t(geometry.baseVertex)+geometry.minVertex:geometry.first;
-        if(fvf==0x212&&source.p&&grass_bounds::outside(source,offset,stride,first,geometry.vertices,world,map_))return;
+        if((fvf==0x212||(fvf==0x112&&prop))&&source.p&&grass_bounds::outside(source,offset,stride,first,geometry.vertices,world,map_))return;
     }
     if(pending_.size()>=commands_.size())flush();
     auto release=[](Command *c){c->clear();};
@@ -498,7 +496,6 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
             (flags!=D3DTTFF_DISABLE&&flags!=D3DTTFF_COUNT2))return;
         if(flags)device_->GetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&command->matrices[stage+1]);
         else command->matrices[stage+1]=Identity();
-        for(unsigned i=0;i<std::size(Samplers);++i)device_->GetSamplerState(stage,Samplers[i],&command->samplers[stage][i]);
     }
     bool blendMap=false;
     if(command->blend){DWORD op=0,arg=0;device_->GetTextureStageState(1,D3DTSS_ALPHAOP,&op);
@@ -516,6 +513,11 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
             if(lighting){D3DMATERIAL9 material{};device_->GetMaterial(&material);command->material[2]=material.Diffuse.a;}}}
     command->art.p=art.p;art->AddRef();if(blendMap)device_->GetTexture(1,command->blendMap.out());
     if(blendMap&&!command->blendMap.p)return;
+    // The map pass sets its own filtering, mip selection and color space.
+    // Only the native address modes affect sampling of the art and optional blend map.
+    if(!water)for(DWORD stage=0;stage<(blendMap?2u:1u);++stage)
+        for(unsigned i=0;i<std::size(AddressModes);++i)
+            device_->GetSamplerState(stage,AddressModes[i],&command->address[stage][i]);
     started_|=ground;
     command->vertices.p=source.p;source.p=nullptr;command->offset=offset;command->stride=stride;
     if(geometry.primitives&&command->vertices.p&&(!geometry.indexed||SUCCEEDED(device_->GetIndices(command->indices.out())))){
@@ -576,11 +578,12 @@ void GrassFX::apply(const Command &c,bool heightOnly){
         device_->SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
         return;
     }
-    for(DWORD stage=0;stage<(c.prop&&!c.blend?1u:2u);++stage)for(unsigned i=0;i<std::size(Samplers);++i)device_->SetSamplerState(stage,Samplers[i],c.samplers[stage][i]);
     // Both the artist RGB and terrain blend mask use the fixed world-map
     // footprint. Inheriting camera-selected mip limits on the mask can erase
     // whole patches even though the ground texture itself samples consistently.
     for(DWORD stage=0;stage<(c.material[1]>.5f?2u:1u);++stage){
+        for(unsigned i=0;i<std::size(AddressModes);++i)
+            device_->SetSamplerState(stage,AddressModes[i],c.address[stage][i]);
         device_->SetSamplerState(stage,D3DSAMP_SRGBTEXTURE,FALSE);
         device_->SetSamplerState(stage,D3DSAMP_MAXMIPLEVEL,0);device_->SetSamplerState(stage,D3DSAMP_MIPMAPLODBIAS,0);
         device_->SetSamplerState(stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device_->SetSamplerState(stage,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);

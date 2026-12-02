@@ -452,7 +452,6 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     c[7][0] = s.ssao;
     c[7][1] = s.fog;
     c[7][2] = s.dof;
-    c[7][3] = s.sunRays;
     float dir[] = {-sun_.Direction.x, -sun_.Direction.y, -sun_.Direction.z};
     float viewSun[3]{};
     for (int i = 0; i < 3; ++i)
@@ -466,6 +465,10 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
                        c[8][1] >= c[1][1] && c[8][1] <= c[1][1] + c[1][3];
     }
     c[8][3] = s.rayStrength;
+    // Both ray passes contribute exactly zero when either shader multiplier is zero.
+    // A sun outside the viewport can still contribute while it is in front of the camera.
+    const bool renderRays = s.sunRays && c[8][2] != 0 && c[8][3] != 0;
+    c[7][3] = renderRays;
     c[9][0] = s.rayLength;
     c[9][1] = s.rayDecay;
     c[9][3] = s.sceneQuality ? 64.f : 48.f;
@@ -570,6 +573,8 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
             device_->SetSamplerState(sampler, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
             device_->SetSamplerState(sampler, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
         }
+    }
+    if (renderRays) {
         if (!pass(raySource_, raySourcePS_, input, depth_.texture()) ||
             !pass(rays_, rayPS_, raySource_.texture))
             return input;
@@ -583,7 +588,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     device_->SetTexture(0, input);
     device_->SetTexture(1, depth_.texture());
     device_->SetTexture(2, ao_.texture);
-    device_->SetTexture(3, rays_.texture);
+    device_->SetTexture(3, renderRays ? rays_.texture.p : nullptr);
     device_->SetTexture(4, c[19][3] > .5f ? localField_.texture.p : nullptr);
     device_->SetTexture(5, skyBackdropReady_ ? skyBackdrop_.texture.p : nullptr);
     device_->SetTexture(6, skyBackdropReady_ ? skyMean_[2].texture.p : nullptr);
