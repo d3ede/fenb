@@ -67,6 +67,8 @@ struct Part {
 };
 struct Outfit {
     UINT frames{};
+    float speed{.5f}, radius{};
+    std::vector<native_animation::Attribute> attributes;
     std::vector<Bone> bones;
     std::vector<std::unique_ptr<Part>> parts;
 };
@@ -115,6 +117,24 @@ Mode parseMode(std::wstring_view name) {
     throw std::runtime_error("Expected full, bulk, pose, none or solo");
 }
 class Crowd {
+    struct Player {
+        alignas(16) BYTE model[0x120]{}, motion[16]{}, action[0xc0]{}, mover[0x330]{};
+        visual_transform::Vec pos{};
+    };
+    std::vector<Player> players;
+    std::vector<UINT> actorIndices;
+    struct Visible {
+        UINT index;
+        float distance;
+    };
+    std::vector<Visible> worldList;
+    bool useWorldList = false;
+    using MatrixOp = Matrix *(WINAPI *)(Matrix *, const Matrix *, const Matrix *);
+    using TransposeOp = Matrix *(WINAPI *)(Matrix *, const Matrix *);
+    MatrixOp multiply{};
+    TransposeOp flip{};
+    bool updated = false;
+    int lastTick = -1;
     std::vector<Outfit> outfits;
     std::vector<std::unique_ptr<Com<IDirect3DTexture9>>> textures;
     Com<IDirect3DVertexShader9> shader;
@@ -124,6 +144,7 @@ class Crowd {
     UINT soloIndex{};
 
   public:
+    UINT updatedPlayers() const { return updated ? UINT(players.size()) : 0; }
     UINT drawn{}, calls{}, triangles{}, uploads{};
     double poseMs{};
     Crowd(IDirect3DDevice9 *device, const std::filesystem::path &file, Mode selected, bool ex,
@@ -153,7 +174,8 @@ class Crowd {
                 throw std::runtime_error("No visible player for the solo comparison");
         }
         std::ifstream in(file, std::ios::binary);
-        if (count(in, 0x41565431) != 0x41565431)
+        const auto version = count(in, 0x41565432);
+        if (version != 0x41565431 && version != 0x41565432)
             throw std::runtime_error("Invalid avatar header");
         const UINT shaderBytes = count(in, 65536);
         if (!shaderBytes || shaderBytes % 4)
@@ -176,6 +198,12 @@ class Crowd {
             o.frames = count(in, 2048);
             if (o.bones.empty() || !o.frames)
                 throw std::runtime_error("Missing skeleton or motion");
+            if (version == 0x41565432) {
+                read(in, o.speed);
+                if (!std::isfinite(o.speed) || o.speed <= 0)
+                    throw std::runtime_error("Invalid motion step");
+                o.attributes = array<native_animation::Attribute>(in, o.frames);
+            }
             for (UINT i = 0; i < o.bones.size(); ++i) {
                 auto &bone = o.bones[i];
                 bone.parent = count(in, i);
@@ -184,6 +212,11 @@ class Crowd {
                     bone.keys = array<Key>(in, o.frames);
                 else
                     read(in, bone.local);
+            }
+            if (version == 0x41565432) {
+                read(in, o.radius);
+                if (!std::isfinite(o.radius) || o.radius <= 0 || o.radius > 100)
+                    throw std::runtime_error("Invalid model bounds");
             }
             const UINT parts = count(in, 128);
             for (UINT i = 0; i < parts; ++i) {
@@ -235,21 +268,101 @@ class Crowd {
                     throw std::runtime_error("Invalid outfit material");
         if (in.peek() != std::char_traits<char>::eof())
             throw std::runtime_error("Unexpected avatar data");
+        players.resize(
+            std::count_if(scene.actors.begin(), scene.actors.end(), [](auto &a) { return a.player; }));
+        size_t n = 0;
+        for (const auto &actor : scene.actors)
+            if (actor.player) {
+                actorIndices.push_back(UINT(&actor - scene.actors.data()));
+                auto &p = players[n];
+                auto &o = outfits[n++ % outfits.size()];
+                p.pos = {actor.x, actor.y, actor.z};
+                native_animation::field<void *>(p.model, 0x108) = p.motion;
+                native_animation::field<native_animation::Attribute *>(p.motion, 4) = o.attributes.data();
+                native_animation::field<int>(p.model, 0xa8) = int(o.frames);
+                native_animation::field<float>(p.model, 0xac) = o.speed;
+                native_animation::field<int>(p.model, 0xb4) = 4;
+                native_mover::field<void *>(p.action, 0xc) = p.mover;
+                native_mover::field<int>(p.action, 0x44) = 1;
+                native_mover::field<visual_transform::Vec>(p.action, 0x74) = p.pos;
+            }
+        worldList.reserve(players.size());
+        const auto library = GetModuleHandleW(L"d3dx9_43.dll");
+        multiply = reinterpret_cast<MatrixOp>(GetProcAddress(library, "D3DXMatrixMultiply"));
+        flip = reinterpret_cast<TransposeOp>(GetProcAddress(library, "D3DXMatrixTranspose"));
     }
-    void render(const Scene &scene, UINT tick) {
+    // Test the corners against the six clip planes, retaining intersections, then sort far to near.
+    // Enlarging the body's authored bounds by the weapon reach keeps attached geometry at the edge.
+    void selectVisible(const Scene &scene) {
+        if (!multiply || !flip || outfits.front().radius <= 0)
+            throw std::runtime_error("Market requires D3DX and current avatar data");
+        useWorldList = true;
+        worldList.clear();
+        const auto vp = product(scene.view, scene.projection);
+        for (UINT index = 0; index < players.size(); ++index) {
+            const auto &p = players[index].pos;
+            const float radius = outfits[index % outfits.size()].radius;
+            unsigned outside = 63;
+            for (unsigned k = 0; k < 8 && outside; ++k) {
+                const float x = p.x + (k & 1 ? radius : -radius), y = p.y + (k & 2 ? radius : -radius),
+                            z = p.z + (k & 4 ? radius : -radius);
+                float c[4];
+                for (int j = 0; j < 4; ++j)
+                    c[j] = x * vp.m[0][j] + y * vp.m[1][j] + z * vp.m[2][j] + vp.m[3][j];
+                outside &= (c[0] < -c[3]) | ((c[0] > c[3]) << 1) | ((c[1] < -c[3]) << 2) |
+                           ((c[1] > c[3]) << 3) | ((c[2] < 0) << 4) | ((c[2] > c[3]) << 5);
+            }
+            if (outside)
+                continue;
+            float distance = 0;
+            for (int j = 0; j < 3; ++j) {
+                const float q = p.x * scene.view.m[0][j] + p.y * scene.view.m[1][j] +
+                                p.z * scene.view.m[2][j] + scene.view.m[3][j];
+                distance += q * q;
+            }
+            worldList.push_back({index, std::sqrt(distance)});
+        }
+        std::sort(worldList.begin(), worldList.end(), [](auto a, auto b) {
+            return a.distance != b.distance ? a.distance > b.distance : a.index < b.index;
+        });
+    }
+    // These are the production 32-bit update routines used by FENB in the client.
+    // The snapshot supplies stationary actors and has no network or AI action queues.
+    void update(UINT tick) {
+        native_animation::enabled = true;
+        hybrid_time::frame = {1, 1, tick + 1, GetCurrentThreadId(), true, hybrid_time::Stage::World};
+        for (UINT i = 0; i < players.size(); ++i) {
+            auto &p = players[i];
+            const auto &o = outfits[i % outfits.size()];
+            if (!updated || int(tick) != lastTick + 1) {
+                float phase = std::fmod((tick + i * 17) * o.speed, float(o.frames)) - o.speed;
+                native_animation::field<float>(p.model, 0xa0) = phase < 0 ? phase + o.frames : phase;
+                native_animation::field<float>(p.model, 0xa4) = native_animation::field<float>(p.model, 0xa0);
+            }
+            native_mover::field<visual_transform::Vec>(p.action, 0x68) = {};
+            native_mover::integrateAction(p.action, p.pos, 1, 1);
+            p.pos = p.pos + native_mover::field<visual_transform::Vec>(p.action, 0x68);
+            native_animation::moveHook(p.model, nullptr, &p.pos, 1, 0);
+        }
+        updated = true;
+        lastTick = int(tick);
+    }
+    void render(const Scene &scene, UINT tick, const Matrix *shadowVP = nullptr) {
         drawn = calls = triangles = uploads = 0;
         poseMs = 0;
         if (mode == Mode::none)
             return;
-        const Matrix vp = product(scene.view, scene.projection);
+        const Matrix vp = shadowVP ? *shadowVP : product(scene.view, scene.projection);
         const float light[5][4] = {{0, 5, 0, 1},
                                    {.2f, .85f, -.45f, 0},
                                    {.75f, .75f, .75f, 1},
                                    {.58f, .58f, .58f, 1},
                                    {1, 1, 1, 100}};
         check(d->SetVertexShaderConstantF(91, light[0], 5), "lighting constants");
-        check(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE), "avatar color");
-        check(d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE), "avatar texture");
+        check(d->SetTextureStageState(0, D3DTSS_COLOROP, shadowVP ? D3DTOP_SELECTARG1 : D3DTOP_MODULATE),
+              "avatar color");
+        check(d->SetTextureStageState(0, D3DTSS_COLORARG1, shadowVP ? D3DTA_TFACTOR : D3DTA_TEXTURE),
+              "avatar texture");
         check(d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE), "avatar lighting");
         check(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), "avatar alpha");
         check(d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE), "avatar alpha test");
@@ -258,13 +371,21 @@ class Crowd {
         check(d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR), "atlas minification");
         check(d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR), "atlas magnification");
         check(d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR), "atlas mipmapping");
-        UINT playerIndex = 0;
-        for (const auto &actor : scene.actors) {
-            if (!actor.player)
-                continue;
-            const UINT index = playerIndex++;
+        const size_t total = useWorldList ? worldList.size() : actorIndices.size();
+        for (size_t jActor = 0; jActor < total; ++jActor) {
+            const UINT index = useWorldList ? worldList[jActor].index : UINT(jActor);
+            const auto &actor = scene.actors[actorIndices[index]];
             if (mode == Mode::solo && index != soloIndex)
                 continue;
+            if (shadowVP) {
+                // Include a margin for equipment protruding from the actor origin.
+                const auto clip = [&](int j) {
+                    return actor.x * vp.m[0][j] + actor.y * vp.m[1][j] + actor.z * vp.m[2][j] + vp.m[3][j];
+                };
+                if (std::abs(clip(0)) > 1.1f || std::abs(clip(1)) > 1.1f || clip(2) < -.05f ||
+                    clip(2) > 1.05f)
+                    continue;
+            }
             ++drawn;
             const auto &o = outfits[index % outfits.size()];
             Matrix world = identity();
@@ -276,18 +397,20 @@ class Crowd {
             world._42 = actor.y;
             world._43 = actor.z;
             std::array<Matrix, 96> pose, skin;
-            const UINT half = tick + index * 17, first = (half / 2) % o.frames, next = (first + 1) % o.frames;
+            const float phase = updated ? native_animation::field<float>(players[index].model, 0xa0)
+                                        : std::fmod((tick + index * 17) * o.speed, float(o.frames));
+            const UINT first = UINT(phase), next = (first + 1) % o.frames;
             const auto start = std::chrono::steady_clock::now();
             for (size_t j = 0; j < o.bones.size(); ++j) {
                 const auto &b = o.bones[j];
-                const auto local = b.keys.empty()
-                                       ? b.local
-                                       : interpolate(b.keys[first], b.keys[next], float(half % 2) * .5f);
+                const auto local =
+                    b.keys.empty() ? b.local : interpolate(b.keys[first], b.keys[next], phase - first);
                 pose[j] = b.parent ? product(local, pose[b.parent - 1]) : local;
-                skin[j] = transpose(product(b.inverse, pose[j]));
+                if (!useWorldList)
+                    skin[j] = transpose(product(b.inverse, pose[j]));
             }
             // Make the pose-only control observable to the optimizer.
-            if (!std::isfinite(skin[o.bones.size() - 1]._14))
+            if (!std::isfinite(pose[o.bones.size() - 1]._41))
                 throw std::runtime_error("Non-finite pose");
             poseMs +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -301,7 +424,17 @@ class Crowd {
                     check(d->SetVertexShader(shader), "skin shader");
                     std::array<float, 28 * 12> batch;
                     for (UINT j = 0; j < p->palette.size(); ++j) {
-                        const float *matrix = &skin[p->palette[j]]._11;
+                        const UINT bone = p->palette[j];
+                        Matrix temp, packed;
+                        const float *matrix;
+                        if (useWorldList) {
+                            // RenderSkin recomputes inverse-bind × pose and transposes for each palette
+                            // entry.
+                            multiply(&temp, &o.bones[bone].inverse, &pose[bone]);
+                            flip(&packed, &temp);
+                            matrix = &packed._11;
+                        } else
+                            matrix = &skin[bone]._11;
                         if (mode == Mode::bulk)
                             std::memcpy(batch.data() + j * 12, matrix, 12 * sizeof(float));
                         else {

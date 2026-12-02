@@ -1,5 +1,6 @@
 // Offline comparison through the production modloader ABI or system D3D9.
 #include "common.hpp"
+#include "native_mover.hpp"
 #include <array>
 #include <bit>
 #include <chrono>
@@ -166,9 +167,21 @@ struct Resources {
     }
     void wait() const {
         check(fence->Issue(D3DISSUE_END), "fence issue");
-        HRESULT result;
-        while ((result = fence->GetData(nullptr, 0, D3DGETDATA_FLUSH)) == S_FALSE)
+        // Avoid flushing on every poll while keeping a queued or lost device from waiting forever.
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        auto nextFlush = start + std::chrono::milliseconds(100);
+        HRESULT result = fence->GetData(nullptr, 0, D3DGETDATA_FLUSH);
+        while (result == S_FALSE) {
             SwitchToThread();
+            const auto now = Clock::now();
+            if (now - start > std::chrono::seconds(30))
+                throw std::runtime_error("GPU completion exceeded 30 seconds");
+            const bool flush = now >= nextFlush;
+            if (flush)
+                nextFlush = now + std::chrono::milliseconds(100);
+            result = fence->GetData(nullptr, 0, flush ? D3DGETDATA_FLUSH : 0);
+        }
         check(result, "GPU completion");
     }
 };
@@ -198,10 +211,25 @@ void actors(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources)
 }
 #include "crowd_avatars.hpp"
 #include "crowd_city.hpp"
+#include "crowd_passes.hpp"
 void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, UINT density,
-           avatars::Crowd *crowd, const city::Geometry *city, UINT tick) {
+           avatars::Crowd *crowd, const city::Geometry *city, UINT tick, CrowdPasses *passes = nullptr) {
     check(d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff202c3b, 1, 0), "clear");
     check(d->BeginScene(), "begin scene");
+    using Clock = std::chrono::steady_clock;
+    if (passes) {
+        const auto start = Clock::now();
+        if (passes->moves)
+            crowd->update(tick);
+        const auto processed = Clock::now();
+        crowd->selectVisible(scene);
+        const auto selected = Clock::now();
+        if (passes->shadows)
+            passes->drawShadow(d, scene, *city, *crowd, tick);
+        passes->updateMs = std::chrono::duration<double, std::milli>(processed - start).count();
+        passes->selectionMs = std::chrono::duration<double, std::milli>(selected - processed).count();
+        passes->shadowMs = std::chrono::duration<double, std::milli>(Clock::now() - selected).count();
+    }
     check(d->SetTransform(D3DTS_VIEW, &scene.view), "view");
     check(d->SetTransform(D3DTS_PROJECTION, &scene.projection), "projection");
     check(d->SetRenderState(D3DRS_LIGHTING, FALSE), "lighting");
@@ -213,7 +241,7 @@ void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, 
     check(d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR), "alpha modulation");
     if (crowd) {
         if (city)
-            city->render(d, scene);
+            city->render(d, scene, passes && passes->shadows ? passes->map.p : nullptr);
         check(d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE), "avatar depth");
         check(d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE), "avatar blend");
         check(d->SetRenderState(D3DRS_FOGENABLE, FALSE), "avatar fog");
@@ -260,15 +288,28 @@ void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, 
     check(d->SetRenderState(D3DRS_ZENABLE, FALSE), "HUD depth");
     check(d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE), "HUD blend");
     check(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, hud, sizeof(Screen)), "HUD");
+    if (passes && passes->signs) {
+        const auto start = Clock::now();
+        passes->drawShops(d, scene, *city);
+        passes->shopMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    }
     check(d->EndScene(), "end scene");
 }
 void capture(IDirect3DDevice9 *d, const std::filesystem::path &path) {
-    Com<IDirect3DSurface9> target, copy;
+    Com<IDirect3DSurface9> target, copy, resolved;
     check(d->GetRenderTarget(0, target.out()), "target");
+    D3DSURFACE_DESC desc{};
+    check(target->GetDesc(&desc), "backbuffer description");
+    if (desc.MultiSampleType != D3DMULTISAMPLE_NONE) {
+        check(d->CreateRenderTarget(Width, Height, desc.Format, D3DMULTISAMPLE_NONE, 0, FALSE, resolved.out(),
+                                    nullptr),
+              "readback resolve target");
+        check(d->StretchRect(target, nullptr, resolved, nullptr, D3DTEXF_NONE), "readback MSAA resolve");
+    }
     check(d->CreateOffscreenPlainSurface(Width, Height, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, copy.out(),
                                          nullptr),
           "readback surface");
-    check(d->GetRenderTargetData(target, copy), "readback");
+    check(d->GetRenderTargetData(resolved.p ? resolved.p : target.p, copy), "readback");
     D3DLOCKED_RECT lock{};
     check(copy->LockRect(&lock, nullptr, D3DLOCK_READONLY), "readback lock");
     BITMAPFILEHEADER file{};
@@ -312,9 +353,10 @@ IDirect3D9 *create9On12(HMODULE system) {
 }
 } // namespace
 int wmain(int argc, wchar_t **argv) try {
-    if (argc != 6 && argc != 8 && argc != 9)
+    if (argc != 6 && argc != 8 && argc != 9 && argc != 10)
         throw std::runtime_error("Usage: crowd-benchmark scene.bin native|module.dll 9|9ex|9on12|legacy9 "
-                                 "density output.bmp [avatars.bin full|bulk|pose|none|solo [city.bin]]");
+                                 "density output.bmp [avatars.bin full|bulk|pose|none|solo [city.bin "
+                                 "[market|no-shadows|no-signs|no-update|single-sample]]]");
     const auto scene = loadScene(argv[1]);
     if (argc >= 8) {
         Width = 1920;
@@ -335,6 +377,11 @@ int wmain(int argc, wchar_t **argv) try {
     if (!system || !window)
         throw std::runtime_error("D3D9 or hidden test window unavailable");
     D3DPRESENT_PARAMETERS pp{};
+    std::unique_ptr<CrowdPasses> passes;
+    if (argc == 10) {
+        passes = std::make_unique<CrowdPasses>(argv[9]);
+        pp.MultiSampleType = D3DMULTISAMPLE_TYPE(passes->samples);
+    }
     pp.Windowed = TRUE;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow = window;
@@ -399,10 +446,20 @@ int wmain(int argc, wchar_t **argv) try {
         crowd = std::make_unique<avatars::Crowd>(d, argv[6], avatars::parseMode(argv[7]),
                                                  extended.p != nullptr, scene);
     std::unique_ptr<city::Geometry> city;
-    if (argc == 9)
+    if (argc >= 9)
         city = std::make_unique<city::Geometry>(d, argv[8], extended.p != nullptr);
+    if (passes) {
+        Com<IDirect3DSurface9> mainTarget;
+        D3DSURFACE_DESC actual{};
+        check(d->GetRenderTarget(0, mainTarget.out()), "market backbuffer");
+        check(mainTarget->GetDesc(&actual), "market sample count");
+        if (UINT(actual.MultiSampleType) != passes->samples)
+            throw std::runtime_error("Market MSAA differs from requested sample count");
+        passes->initialize(d, scene, *city);
+    }
     using Clock = std::chrono::steady_clock;
     std::vector<double> cpu, wall, pose, presented;
+    std::vector<std::array<double, 4>> stageTimes;
     // Test builds can read a shared visual clock to compare time-dependent lighting and particles.
     const bool scriptClock = std::getenv("FENB_BENCH_CLOCK") != nullptr;
     auto visualTime = [&](UINT tick) {
@@ -412,49 +469,90 @@ int wmain(int argc, wchar_t **argv) try {
                 throw std::runtime_error("Cannot set replay clock");
         }
     };
-    for (int i = 0; i < 224; i++) {
+    UINT photoTick = 223;
+    if (const auto *tick = std::getenv("FENB_BENCH_PHOTO_TICK"))
+        photoTick = UINT(std::stoul(tick));
+    const bool photoOnly = std::getenv("FENB_BENCH_CAPTURE_ONLY") != nullptr;
+    const bool queued = std::getenv("FENB_BENCH_QUEUED") != nullptr;
+    const auto *requested = std::getenv("FENB_BENCH_FRAMES");
+    const unsigned long samples = requested ? std::stoul(requested) : 192;
+    if (!samples || samples > 10000)
+        throw std::runtime_error("Expected 1 to 10000 measured frames");
+    auto measurementStart = Clock::now();
+    for (UINT i = 0; i < (photoOnly ? 8 : 32 + samples); i++) {
+        if (i == 32 && queued) {
+            resources.wait();
+            measurementStart = Clock::now();
+        }
         visualTime(UINT(i));
         const auto begin = Clock::now();
-        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i));
+        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i), passes.get());
         const auto submitted = Clock::now();
-        resources.wait();
+        if (!queued && !photoOnly)
+            resources.wait();
         const auto complete = Clock::now();
         check(d->Present(nullptr, nullptr, nullptr, nullptr), "present");
         const auto end = Clock::now();
         if (i >= 32) {
             cpu.push_back(std::chrono::duration<double, std::milli>(submitted - begin).count());
-            wall.push_back(std::chrono::duration<double, std::milli>(complete - begin).count());
+            if (!queued)
+                wall.push_back(std::chrono::duration<double, std::milli>(complete - begin).count());
             pose.push_back(crowd ? crowd->poseMs : 0);
             presented.push_back(std::chrono::duration<double, std::milli>(end - begin).count());
+            if (passes)
+                stageTimes.push_back(
+                    {passes->updateMs, passes->selectionMs, passes->shadowMs, passes->shopMs});
         }
     }
     // Sample one deterministic pose outside timing so readback cannot distort a slow frame.
-    UINT photoTick = 223;
-    if (const auto *tick = std::getenv("FENB_BENCH_PHOTO_TICK"))
-        photoTick = UINT(std::stoul(tick));
+    resources.wait();
+    const double measuredMs = std::chrono::duration<double, std::milli>(Clock::now() - measurementStart).count();
     visualTime(224);
-    frame(d, scene, resources, density, crowd.get(), city.get(), photoTick);
+    frame(d, scene, resources, density, crowd.get(), city.get(), photoTick, passes.get());
     resources.wait();
     capture(d, argv[5]);
+    if (photoOnly)
+        return 0;
     if (const auto *file = std::getenv("FENB_BENCH_TIMINGS")) {
         std::ofstream out(file);
-        out << "sample,cpu_ms,gpu_complete_ms,present_ms,pose_ms\n";
-        for (size_t i = 0; i < cpu.size(); ++i)
-            out << i << ',' << cpu[i] << ',' << wall[i] << ',' << presented[i] << ',' << pose[i] << '\n';
+        out << "sample,cpu_ms,gpu_complete_ms,present_ms,pose_ms";
+        if (passes)
+            out << ",update_cpu_ms,visibility_cpu_ms,shadow_cpu_ms,shops_cpu_ms";
+        out << '\n';
+        for (size_t i = 0; i < cpu.size(); ++i) {
+            out << i << ',' << cpu[i] << ',';
+            if (!queued)
+                out << wall[i];
+            out << ',' << presented[i] << ',' << pose[i];
+            if (passes)
+                for (double stage : stageTimes[i])
+                    out << ',' << stage;
+            out << '\n';
+        }
         if (!out)
             throw std::runtime_error("Cannot save frame timings");
     }
-    printf("{\"actors\":%zu,\"fans\":%zu,\"samples\":%zu,\"cpu50\":%.4f,\"cpu95\":%.4f,\"gpuComplete50\":%."
-           "4f,\"gpuComplete95\":%.4f,\"gpuComplete99\":%.4f,\"maxMs\":%.4f,\"over20\":%zu,\"over16_67\":%zu,"
-           "\"animatedPlayers\":%u,\"meshDraws\":%u,\"triangles\":%u,\"boneUploads\":%u,\"pose50\":%.4f,"
-           "\"present99\":%.4f}\n",
-           scene.actors.size(), scene.fans.size() * density, cpu.size(), percentile(cpu, .5),
-           percentile(cpu, .95), percentile(wall, .5), percentile(wall, .95), percentile(wall, .99),
-           percentile(wall, 1),
-           size_t(std::count_if(wall.begin(), wall.end(), [](double t) { return t > 20; })),
-           size_t(std::count_if(wall.begin(), wall.end(), [](double t) { return t > 1000. / 60; })),
-           crowd ? crowd->drawn : 0, crowd ? crowd->calls : 0, crowd ? crowd->triangles : 0,
-           crowd ? crowd->uploads : 0, percentile(pose, .5), percentile(presented, .99));
+    if (queued) {
+        printf("{\"samples\":%zu,\"meanMsIncludingDrain\":%.4f,\"present50\":%.4f,\"present99\":%.4f,"
+               "\"maxMs\":%.4f,\"animatedPlayers\":%u,\"updatedPlayers\":%u,\"shadowDraws\":%u,\"shopSigns\":%u}\n",
+               presented.size(), measuredMs / presented.size(), percentile(presented, .5),
+               percentile(presented, .99), percentile(presented, 1), crowd ? crowd->drawn : 0,
+               crowd ? crowd->updatedPlayers() : 0, passes ? passes->shadowDraws : 0, passes ? passes->renderedSigns : 0);
+        return 0;
+    }
+    printf(
+        "{\"actors\":%zu,\"fans\":%zu,\"samples\":%zu,\"cpu50\":%.4f,\"cpu95\":%.4f,\"gpuComplete50\":%."
+        "4f,\"gpuComplete95\":%.4f,\"gpuComplete99\":%.4f,\"maxMs\":%.4f,\"over20\":%zu,\"over16_67\":%zu,"
+        "\"animatedPlayers\":%u,\"meshDraws\":%u,\"triangles\":%u,\"boneUploads\":%u,\"pose50\":%.4f,"
+        "\"present99\":%.4f,\"updatedPlayers\":%u,\"shadowDraws\":%u,\"shopSigns\":%u,\"samplesPerPixel\":%u}\n",
+        scene.actors.size(), scene.fans.size() * density, cpu.size(), percentile(cpu, .5),
+        percentile(cpu, .95), percentile(wall, .5), percentile(wall, .95), percentile(wall, .99),
+        percentile(wall, 1), size_t(std::count_if(wall.begin(), wall.end(), [](double t) { return t > 20; })),
+        size_t(std::count_if(wall.begin(), wall.end(), [](double t) { return t > 1000. / 60; })),
+        crowd ? crowd->drawn : 0, crowd ? crowd->calls : 0, crowd ? crowd->triangles : 0,
+        crowd ? crowd->uploads : 0, percentile(pose, .5), percentile(presented, .99),
+        crowd ? crowd->updatedPlayers() : 0, passes ? passes->shadowDraws : 0,
+        passes ? passes->renderedSigns : 0, passes ? passes->samples : 0);
     return 0;
 } catch (const std::exception &error) {
     std::fprintf(stderr, "%s\n", error.what());

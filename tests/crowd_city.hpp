@@ -13,6 +13,12 @@ struct Block {
     Com<IDirect3DIndexBuffer9> ib;
 };
 class Geometry {
+    struct Caster {
+        UINT block;
+        D3DMATRIX world;
+        DWORD alpha, ref, cull;
+    };
+    std::vector<Caster> casters;
     struct Patch {
         D3DVECTOR low, high;
     };
@@ -139,6 +145,10 @@ class Geometry {
     }
 
   public:
+    D3DMATRIX lightView{}, lightProjection{};
+    UINT signCount{};
+    std::array<Com<IDirect3DTexture9>, 3> signTextures;
+    UINT casterCount() const { return UINT(casters.size()); }
     Geometry(IDirect3DDevice9 *d, const std::filesystem::path &file, bool ex) {
         std::ifstream in(file, std::ios::binary);
         if (avatars::count(in, 0x43545931) != 0x43545931)
@@ -182,14 +192,84 @@ class Geometry {
                 throw std::runtime_error("Invalid city mesh index");
         if (avatars::count(in, 1))
             loadTerrain(d, in, pool);
+        if (in.peek() != std::char_traits<char>::eof()) {
+            if (avatars::count(in, 0x43505831) != 0x43505831)
+                throw std::runtime_error("Invalid crowd passes");
+            read(in, lightView);
+            read(in, lightProjection);
+            casters = avatars::array<Caster>(in, avatars::count(in, 16384));
+            for (const auto &caster : casters)
+                if (caster.block >= blocks.size())
+                    throw std::runtime_error("Invalid shadow mesh");
+            signCount = avatars::count(in, 256);
+            for (auto &t : signTextures) {
+                auto bytes = avatars::array<BYTE>(in, avatars::count(in, 65536));
+                avatars::loadTexture(d, bytes, pool, t.out());
+            }
+        }
         if (in.peek() != std::char_traits<char>::eof())
             throw std::runtime_error("Unexpected city data");
     }
-    void render(IDirect3DDevice9 *d, const Scene &scene) const {
+    void shadowCasters(IDirect3DDevice9 *d) const {
+        check(d->SetFVF(0x112), "shadow prop layout");
+        for (const auto &caster : casters) {
+            const auto &b = *blocks[caster.block];
+            check(d->SetTransform(D3DTS_WORLD, &caster.world), "shadow prop matrix");
+            check(d->SetRenderState(D3DRS_ALPHATESTENABLE, caster.alpha), "shadow alpha");
+            check(d->SetRenderState(D3DRS_ALPHAREF, caster.ref), "shadow threshold");
+            check(d->SetRenderState(D3DRS_CULLMODE, caster.cull), "shadow cull");
+            check(d->SetTexture(0, textures[b.texture]->p), "shadow cutout");
+            check(d->SetStreamSource(0, b.vb, 0, 32), "shadow geometry");
+            check(d->SetIndices(b.ib), "shadow indices");
+            check(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, b.vertices, 0, b.triangles),
+                  "shadow prop");
+        }
+    }
+    void render(IDirect3DDevice9 *d, const Scene &scene, IDirect3DTexture9 *shadow = nullptr) const {
         constexpr D3DRENDERSTATETYPE states[] = {D3DRS_ALPHATESTENABLE, D3DRS_ALPHAREF, D3DRS_CULLMODE,
                                                  D3DRS_LIGHTING,        D3DRS_AMBIENT,  D3DRS_FOGENABLE,
                                                  D3DRS_FOGCOLOR,        D3DRS_FOGSTART, D3DRS_FOGEND};
+        if (shadow) {
+            // Fixed-function generated texture coordinates start in camera space.
+            D3DMATRIX inverse = identity();
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    inverse.m[i][j] = scene.view.m[j][i];
+            for (int j = 0; j < 3; ++j)
+                for (int k = 0; k < 3; ++k)
+                    inverse.m[3][j] -= scene.view.m[3][k] * inverse.m[k][j];
+            auto uv = identity();
+            uv._11 = .5f;
+            uv._22 = -.5f;
+            uv._41 = uv._42 = .5f + .5f / 2048;
+            auto mapping =
+                avatars::product(avatars::product(inverse, lightView), avatars::product(lightProjection, uv));
+            check(d->SetTexture(2, shadow), "terrain shadow map");
+            check(d->SetTextureStageState(2, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION),
+                  "shadow coordinates");
+            check(d->SetTextureStageState(2, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2),
+                  "shadow projection");
+            check(d->SetTransform(D3DTS_TEXTURE2, &mapping), "shadow texture matrix");
+            check(d->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_MODULATE), "terrain shadow");
+            check(d->SetTextureStageState(2, D3DTSS_COLORARG1, D3DTA_CURRENT), "terrain color");
+            check(d->SetTextureStageState(2, D3DTSS_COLORARG2, D3DTA_TEXTURE), "shadow sample");
+            check(d->SetTextureStageState(2, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), "terrain mask alpha");
+            check(d->SetTextureStageState(2, D3DTSS_ALPHAARG1, D3DTA_CURRENT), "preserve terrain mask");
+            check(d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_BORDER), "shadow border U");
+            check(d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_BORDER), "shadow border V");
+            check(d->SetSamplerState(2, D3DSAMP_BORDERCOLOR, 0xffffffff), "unshadowed border");
+            check(d->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR), "shadow filter");
+            check(d->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR), "shadow filter");
+        }
         terrain(d, scene);
+        if (shadow) {
+            check(d->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE), "end terrain shadow");
+            check(d->SetTextureStageState(2, D3DTSS_ALPHAOP, D3DTOP_DISABLE), "end shadow alpha");
+            check(d->SetTextureStageState(2, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE),
+                  "end shadow matrix");
+            check(d->SetTextureStageState(2, D3DTSS_TEXCOORDINDEX, 2), "end shadow coordinates");
+            check(d->SetTexture(2, nullptr), "unbind shadow map");
+        }
         check(d->SetFVF(0x112), "city layout");
         check(d->SetRenderState(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR), "city fog mode");
         check(d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL), "city alpha function");

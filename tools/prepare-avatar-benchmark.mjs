@@ -37,7 +37,7 @@ if (
   '790e63b27fe4c0b5231f0ed3736dbaf5710b10ab3e032ca04c3826fbb4e65028'
 )
   throw Error('Expected the verified 44-byte skin declaration shader from the city capture');
-uint(0x41565431);
+uint(0x41565432);
 blob(shader);
 const outfits = [
   ['Acr01', 'GenStand', 'Angel'],
@@ -53,6 +53,14 @@ for (const sex of ['male', 'female']) {
     if (clip.bones.length !== rig.bones.length) throw Error('Incompatible skeleton');
     uint(rig.bones.length);
     uint(clip.frameCount);
+    if (clip.attributes.length !== clip.frameCount || !Number.isFinite(clip.interpolation))
+      throw Error('Invalid animation attributes');
+    floats([clip.interpolation]);
+    for (const attr of clip.attributes) {
+      uint(attr.flags >>> 0);
+      uint(attr.sound >>> 0);
+      floats([attr.key]);
+    }
     for (const [i, bone] of clip.bones.entries()) {
       if (bone.parent !== rig.bones[i].parent || bone.parent >= i) throw Error('Incompatible joint order');
       uint(bone.parent + 1);
@@ -67,9 +75,16 @@ for (const sex of ['male', 'female']) {
       'Item_WeaSwo' + sword,
     ];
     const blocks = [];
+    let bodyRadius = 0;
+    let attachmentReach = 0;
     for (const name of items) {
       const weapon = name.startsWith('Item_');
-      for (const mesh of parseO3D(file(name + '.o3d')).meshes) {
+      const model = parseO3D(file(name + '.o3d'));
+      const extent = Math.hypot(...[0, 1, 2].map((j) =>
+        Math.max(Math.abs(model.bounds[j]), Math.abs(model.bounds[j + 3]))));
+      if (weapon) attachmentReach = Math.max(attachmentReach, extent);
+      else bodyRadius = Math.max(bodyRadius, extent);
+      for (const mesh of model.meshes) {
         if (mesh.parent !== -1 && mesh.parentType !== 2) throw Error('Unsupported mesh hierarchy: ' + name);
         for (const group of mesh.groups) {
           const texture = mesh.textures[group.material];
@@ -115,6 +130,7 @@ for (const sex of ['male', 'female']) {
         }
       }
     }
+    floats([bodyRadius + attachmentReach]);
     uint(blocks.length);
     for (const b of blocks) {
       uint(+b.skinned);

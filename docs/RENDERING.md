@@ -32,11 +32,20 @@ Supply a local FlyForge `src/game/model.mjs` decoder and a particle fixture prep
 
 ```text
 node tools/prepare-avatar-benchmark.mjs <Model> <model.mjs> <capture/vs-1.bin> <avatars.bin>
-node tools/prepare-crowd-city.mjs <Model> <model.mjs> <frame.jsonl> <city.bin> [WdMadrigal13-06.lnd]
+node tools/prepare-crowd-city.mjs <Model> <model.mjs> <frame.jsonl> <city.bin> [WdMadrigal13-06.lnd [--crowd-passes]]
 crowd-benchmark.exe <scene.bin> <FENB.dll> 9 1 <frame.bmp> <avatars.bin> full <city.bin>
+crowd-benchmark.exe <scene.bin> <FENB.dll> 9 1 <market.bmp> <avatars.bin> full <city.bin> market
 ```
 
-Dressed-player runs use 1920×1080. The `solo`, `pose` and `none` controls isolate one player, animation without player draws, and the city without players. Particle density zero omits their draw pass. The `bulk` experiment submits identical bone palettes in fewer API calls. The regular `full` path submits three constants per bone. Use `9on12` to compare the Windows D3D9On12 backend on the same scene. Set `FENB_BENCH_TIMINGS` to an output CSV path for individual CPU, GPU-completion, Present-return and pose times. Capture happens outside measurement. The harness excludes the rest of the client loop, nameplates, shop UI and the original shadow pass. Present timing is taken in a hidden window with VSync off.
+Dressed-player runs use 1920×1080. The `solo`, `pose` and `none` controls isolate one player, animation without player draws, and the city without players. Particle density zero omits their draw pass. The `bulk` experiment submits identical bone palettes in fewer API calls. The regular `full` path submits three constants per bone. Use `9on12` to compare the Windows D3D9On12 backend on the same scene. Set `FENB_BENCH_TIMINGS` to an output CSV path for individual CPU, GPU-completion, Present-return and pose times. Capture happens outside measurement. Present timing is taken in a hidden window with VSync off.
+
+The optional `market` workload uses the captured 8× multisampling mode and a 2048×2048 RGB565 shadow map. It projects the map onto terrain using the captured light matrices. Static casters must match a mesh section and texture in the capture. Animated casters use the fixture outfits. The panel count and three original shop textures come from the capture. Captions and owners are assigned locally. The panel and glyph draws run after world rendering.
+
+Every player in the snapshot runs FENB's stationary movement integration and animation advance with the motion clip's frame attributes. The harness tests equipment bounds against the camera frustum, sorts visible players by distance and builds their bone palettes for each render pass. Network messages, general client AI, collisions and other nameplates remain outside the replay. Use the same DLL and settings with `no-signs`, `no-shadows`, `no-update` or `single-sample` to time one change at a time. The market CSV also records CPU time for the per-player update, visibility, shadow submission and signs. GPU execution can overlap CPU submission, so these columns do not add up to frame time.
+
+Set `FENB_BENCH_QUEUED=1` to let Direct3D queue frames normally. This mode reports the time through each Present return and the average time over the full measured interval, including the final GPU drain. The GPU-completion column is empty in this mode. `FENB_BENCH_FRAMES` sets the number of measured frames after warmup (default 192). `FENB_BENCH_CAPTURE_ONLY=1` renders eight warmup frames and a single capture without reporting timings. When the selected preset uses native understory meshes, copy its corresponding local O3D models and textures into the disposable game root beside `FENB.ini`.
+
+Compare the captured images when changing backends. The 9Ex fixture uses default-pool textures. FENB's managed-texture checks for grass and particle materials can consequently select different rendering paths with the same INI.
 
 - **Shift + Enter** opens and closes the panel without opening game chat. Each opening centers the panel and returns to the main image page. The open panel can still be moved.
 - **Effects** enables or disables all FENB rendering. Color correction, Bloom and WaterFX also have individual switches.
