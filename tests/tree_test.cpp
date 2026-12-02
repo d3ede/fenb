@@ -146,12 +146,12 @@ int main(int argc,char**argv){
         const SurfaceDraw target{D3DPT_TRIANGLELIST, style.firstIndex, style.triangles, 0, style.vertices, 0, true};
         auto neighbor = target;
         neighbor.vertices += 10000;
-        settings.treeAlternativeStyle = false;
+        settings.treeAlternativeStyle = true;
         CHECK(trees.begin(settings, true, target));
         Com<IDirect3DBaseTexture9> normal;
         CHECK(SUCCEEDED(d->GetTexture(0, normal.out())));
         trees.end();
-        settings.treeAlternativeStyle = true;
+        settings.treeAlternativeStyle = false;
         CHECK(trees.begin(settings, false, target));
         CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == normal.p);
         trees.end();

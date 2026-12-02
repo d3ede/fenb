@@ -133,7 +133,7 @@ class TreeFX {
         const bool foliage = asset.kind == VegetationKind::Foliage;
         const bool winter = foliage && flaris && s.treeWinterFoliage && asset.winter != index;
         if (foliage ? !winter && !s.treeFoliage : !s.treeBark) return false;
-        auto *texture = s.treeAlternativeStyle && flaris && !winter ? styleTexture(index, draw) : nullptr;
+        auto *texture = flaris && !s.treeAlternativeStyle && !winter ? styleTexture(index, draw) : nullptr;
         if (!texture) {
             const unsigned placement = placementAsset(index);
             const unsigned selected = winter ? TreeAssets[placement].winter : placement;

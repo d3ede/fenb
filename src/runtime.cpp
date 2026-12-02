@@ -250,11 +250,11 @@ void Runtime::resetFrame() {
     const bool groundCoverEnabled = grassEnabled || (effectsEnabled && settings.snowDrifts);
     const bool winterEnabled = effectsEnabled && (settings.winterGround || settings.winterProps ||
                                                    (settings.trees && settings.treeWinterFoliage));
-    const bool alternateTrees = effectsEnabled && settings.trees && settings.treeAlternativeStyle &&
-                                (settings.treeBark || settings.treeFoliage);
+    const bool flarisTreeStyle = effectsEnabled && settings.trees && !settings.treeAlternativeStyle &&
+                                 (settings.treeBark || settings.treeFoliage);
     float player[3]{};
     uint64_t worldKey=0;
-    const bool hasPlayer = (groundCoverEnabled || winterEnabled || alternateTrees) &&
+    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle) &&
                            environment_.playerPosition(player, &worldKey);
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
