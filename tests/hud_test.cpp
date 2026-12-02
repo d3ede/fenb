@@ -202,7 +202,14 @@ int main(){
     struct Restore{Settings settings;std::wstring path;~Restore(){settings.save(path);}}restore{saved,path};
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"FENBHudTest";RegisterClassW(&wc);
     HWND window=CreateWindowW(wc.lpszClassName,L"HUD test",WS_OVERLAPPEDWINDOW,0,0,320,240,nullptr,nullptr,wc.hInstance,nullptr);
-    Com<IDirect3D9> root;root.p=Direct3DCreate9(D3D_SDK_VERSION);CHECK(root.p);
+    wchar_t system[MAX_PATH]{};
+    const UINT systemLength=GetSystemDirectoryW(system,MAX_PATH);
+    CHECK(systemLength && systemLength<MAX_PATH);
+    const auto native=LoadLibraryExW((std::wstring(system)+L"\\d3d9.dll").c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    CHECK(native);
+    const auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(native,"Direct3DCreate9"));
+    CHECK(create);
+    Com<IDirect3D9> root;root.p=create(D3D_SDK_VERSION);CHECK(root.p);
     const auto mod=LoadLibraryW((Directory()+L"FENB.dll").c_str());CHECK(mod);
     using Wrap=void(WINAPI*)(IDirect3D9**);
     const auto wrap=reinterpret_cast<Wrap>(GetProcAddress(mod,"FlyffMod_WrapDirect3D9"));CHECK(wrap);
