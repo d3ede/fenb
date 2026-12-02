@@ -1,0 +1,339 @@
+// Included by crowd_benchmark.cpp after its DX9 buffer and capture helpers.
+namespace avatars {
+using Matrix = D3DMATRIX;
+Matrix product(const Matrix &a, const Matrix &b) {
+    Matrix c{};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k)
+                c.m[i][j] += a.m[i][k] * b.m[k][j];
+    return c;
+}
+Matrix transpose(const Matrix &m) {
+    Matrix out{};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            out.m[i][j] = m.m[j][i];
+    return out;
+}
+struct Key {
+    float q[4], t[3];
+};
+Matrix interpolate(const Key &a, const Key &b, float t) {
+    float dot = 0;
+    for (int i = 0; i < 4; ++i)
+        dot += a.q[i] * b.q[i];
+    const float sign = dot < 0 ? -1.f : 1.f;
+    dot = std::min(std::abs(dot), 1.f);
+    float left = 1 - t, right = t;
+    if (dot < .9995f) {
+        const float angle = std::acos(dot), inverseSin = 1 / std::sin(angle);
+        left = std::sin((1 - t) * angle) * inverseSin;
+        right = std::sin(t * angle) * inverseSin;
+    }
+    float q[4], norm = 0;
+    for (int i = 0; i < 4; ++i) {
+        q[i] = left * a.q[i] + sign * right * b.q[i];
+        norm += q[i] * q[i];
+    }
+    const float scale = 2 / norm;
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    Matrix m = identity();
+    m._11 = 1 - scale * (y * y + z * z);
+    m._12 = scale * (x * y + w * z);
+    m._13 = scale * (x * z - w * y);
+    m._21 = scale * (x * y - w * z);
+    m._22 = 1 - scale * (x * x + z * z);
+    m._23 = scale * (y * z + w * x);
+    m._31 = scale * (x * z + w * y);
+    m._32 = scale * (y * z - w * x);
+    m._33 = 1 - scale * (x * x + y * y);
+    for (int i = 0; i < 3; ++i)
+        m.m[3][i] = a.t[i] + t * (b.t[i] - a.t[i]);
+    return m;
+}
+struct Bone {
+    UINT parent; // One-based, zero means root.
+    Matrix inverse{}, local{};
+    std::vector<Key> keys;
+};
+struct Part {
+    bool skin{};
+    UINT parent{}, texture{}, vertices{}, triangles{};
+    Matrix local{};
+    std::vector<UINT> palette;
+    Com<IDirect3DVertexBuffer9> vb;
+    Com<IDirect3DIndexBuffer9> ib;
+};
+struct Outfit {
+    UINT frames{};
+    std::vector<Bone> bones;
+    std::vector<std::unique_ptr<Part>> parts;
+};
+UINT count(std::ifstream &in, UINT limit) {
+    UINT value{};
+    read(in, value);
+    if (!in || value > limit)
+        throw std::runtime_error("Invalid avatar fixture count");
+    return value;
+}
+template <class T> std::vector<T> array(std::ifstream &in, UINT n) {
+    std::vector<T> values(n);
+    if (n)
+        in.read(reinterpret_cast<char *>(values.data()), sizeof(T) * n);
+    if (!in)
+        throw std::runtime_error("Truncated avatar fixture");
+    return values;
+}
+enum class Mode { full, bulk, pose, none, solo };
+void loadTexture(IDirect3DDevice9 *device, const std::vector<BYTE> &image, D3DPOOL pool,
+                 IDirect3DTexture9 **out) {
+    using Load =
+        HRESULT(WINAPI *)(IDirect3DDevice9 *, const void *, UINT, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL,
+                          DWORD, DWORD, D3DCOLOR, void *, PALETTEENTRY *, IDirect3DTexture9 **);
+    const HMODULE library = GetModuleHandleW(L"d3dx9_43.dll");
+    const auto load =
+        library ? reinterpret_cast<Load>(GetProcAddress(library, "D3DXCreateTextureFromFileInMemoryEx"))
+                : nullptr;
+    if (!load)
+        throw std::runtime_error("Load the urban fixture with its original particle atlases");
+    check(load(device, image.data(), UINT(image.size()), UINT(-1), UINT(-1), UINT(-1), 0, D3DFMT_UNKNOWN,
+               pool, UINT(-1), UINT(-1), 0, nullptr, nullptr, out),
+          "original model texture");
+}
+Mode parseMode(std::wstring_view name) {
+    if (name == L"full")
+        return Mode::full;
+    if (name == L"bulk")
+        return Mode::bulk;
+    if (name == L"pose")
+        return Mode::pose;
+    if (name == L"none")
+        return Mode::none;
+    if (name == L"solo")
+        return Mode::solo;
+    throw std::runtime_error("Expected full, bulk, pose, none or solo");
+}
+class Crowd {
+    std::vector<Outfit> outfits;
+    std::vector<std::unique_ptr<Com<IDirect3DTexture9>>> textures;
+    Com<IDirect3DVertexShader9> shader;
+    Com<IDirect3DVertexDeclaration9> declaration;
+    IDirect3DDevice9 *d;
+    Mode mode;
+    UINT soloIndex{};
+
+  public:
+    UINT drawn{}, calls{}, triangles{}, uploads{};
+    double poseMs{};
+    Crowd(IDirect3DDevice9 *device, const std::filesystem::path &file, Mode selected, bool ex,
+          const Scene &scene)
+        : d(device), mode(selected) {
+        if (mode == Mode::solo) {
+            const auto vp = product(scene.view, scene.projection);
+            float nearest = 2;
+            UINT index = 0;
+            for (const auto &a : scene.actors) {
+                if (!a.player)
+                    continue;
+                float clip[4];
+                for (int j = 0; j < 4; ++j)
+                    clip[j] = a.x * vp.m[0][j] + a.y * vp.m[1][j] + a.z * vp.m[2][j] + vp.m[3][j];
+                const auto [x, y, z, w] = clip;
+                if (w > 0 && z > 0 && z < w && std::abs(x) < w && std::abs(y) < w) {
+                    const float score = (x * x + y * y) / (w * w);
+                    if (score < nearest) {
+                        nearest = score;
+                        soloIndex = index;
+                    }
+                }
+                ++index;
+            }
+            if (nearest == 2)
+                throw std::runtime_error("No visible player for the solo comparison");
+        }
+        std::ifstream in(file, std::ios::binary);
+        if (count(in, 0x41565431) != 0x41565431)
+            throw std::runtime_error("Invalid avatar header");
+        const UINT shaderBytes = count(in, 65536);
+        if (!shaderBytes || shaderBytes % 4)
+            throw std::runtime_error("Invalid skin shader");
+        auto code = array<DWORD>(in, shaderBytes / 4);
+        check(d->CreateVertexShader(code.data(), shader.out()), "city skin shader");
+        const D3DVERTEXELEMENT9 layout[] = {{0, 0, D3DDECLTYPE_FLOAT3, 0, D3DDECLUSAGE_POSITION, 0},
+                                            {0, 12, D3DDECLTYPE_FLOAT2, 0, D3DDECLUSAGE_BLENDWEIGHT, 0},
+                                            {0, 20, D3DDECLTYPE_SHORT2, 0, D3DDECLUSAGE_BLENDINDICES, 0},
+                                            {0, 24, D3DDECLTYPE_FLOAT3, 0, D3DDECLUSAGE_NORMAL, 0},
+                                            {0, 36, D3DDECLTYPE_FLOAT2, 0, D3DDECLUSAGE_TEXCOORD, 0},
+                                            D3DDECL_END()};
+        check(d->CreateVertexDeclaration(layout, declaration.out()), "city skin declaration");
+        const auto pool = ex ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
+        outfits.resize(count(in, 32));
+        if (outfits.empty())
+            throw std::runtime_error("Missing outfits");
+        for (auto &o : outfits) {
+            o.bones.resize(count(in, 96));
+            o.frames = count(in, 2048);
+            if (o.bones.empty() || !o.frames)
+                throw std::runtime_error("Missing skeleton or motion");
+            for (UINT i = 0; i < o.bones.size(); ++i) {
+                auto &bone = o.bones[i];
+                bone.parent = count(in, i);
+                read(in, bone.inverse);
+                if (count(in, 1))
+                    bone.keys = array<Key>(in, o.frames);
+                else
+                    read(in, bone.local);
+            }
+            const UINT parts = count(in, 128);
+            for (UINT i = 0; i < parts; ++i) {
+                auto part = std::make_unique<Part>();
+                part->skin = count(in, 1) != 0;
+                part->parent = count(in, UINT(o.bones.size()));
+                read(in, part->local);
+                if (count(in, 1)) {
+                    Matrix attachment{};
+                    read(in, attachment);
+                    part->local = product(part->local, attachment);
+                }
+                part->texture = count(in, 511);
+                part->palette = array<UINT>(in, count(in, 28));
+                for (UINT j : part->palette)
+                    if (j >= o.bones.size())
+                        throw std::runtime_error("Invalid joint");
+                const UINT stride = part->skin ? 44 : 32, size = count(in, 4 * 1024 * 1024);
+                if (!size || size % stride)
+                    throw std::runtime_error("Invalid vertex stream");
+                auto vertex = array<BYTE>(in, size);
+                part->vertices = size / stride;
+                check(d->CreateVertexBuffer(size, D3DUSAGE_WRITEONLY, part->skin ? 0 : 0x112, pool,
+                                            part->vb.out(), nullptr),
+                      "outfit VB");
+                upload(part->vb.p, vertex.data(), size);
+                auto indices = array<WORD>(in, count(in, 1024 * 1024));
+                if (indices.empty() || indices.size() % 3 ||
+                    *std::max_element(indices.begin(), indices.end()) >= part->vertices)
+                    throw std::runtime_error("Invalid outfit indices");
+                part->triangles = UINT(indices.size() / 3);
+                check(d->CreateIndexBuffer(UINT(indices.size() * 2), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, pool,
+                                           part->ib.out(), nullptr),
+                      "outfit IB");
+                upload(part->ib.p, indices.data(), UINT(indices.size() * 2));
+                o.parts.push_back(std::move(part));
+            }
+        }
+        const UINT materialCount = count(in, 512);
+        for (UINT i = 0; i < materialCount; ++i) {
+            auto image = array<BYTE>(in, count(in, 32 * 1024 * 1024));
+            auto tex = std::make_unique<Com<IDirect3DTexture9>>();
+            loadTexture(d, image, pool, tex->out());
+            textures.push_back(std::move(tex));
+        }
+        for (const auto &o : outfits)
+            for (const auto &p : o.parts)
+                if (p->texture >= materialCount)
+                    throw std::runtime_error("Invalid outfit material");
+        if (in.peek() != std::char_traits<char>::eof())
+            throw std::runtime_error("Unexpected avatar data");
+    }
+    void render(const Scene &scene, UINT tick) {
+        drawn = calls = triangles = uploads = 0;
+        poseMs = 0;
+        if (mode == Mode::none)
+            return;
+        const Matrix vp = product(scene.view, scene.projection);
+        const float light[5][4] = {{0, 5, 0, 1},
+                                   {.2f, .85f, -.45f, 0},
+                                   {.75f, .75f, .75f, 1},
+                                   {.58f, .58f, .58f, 1},
+                                   {1, 1, 1, 100}};
+        check(d->SetVertexShaderConstantF(91, light[0], 5), "lighting constants");
+        check(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE), "avatar color");
+        check(d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE), "avatar texture");
+        check(d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE), "avatar lighting");
+        check(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), "avatar alpha");
+        check(d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE), "avatar alpha test");
+        check(d->SetRenderState(D3DRS_ALPHAREF, 48), "avatar alpha threshold");
+        check(d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER), "avatar alpha function");
+        check(d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR), "atlas minification");
+        check(d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR), "atlas magnification");
+        check(d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR), "atlas mipmapping");
+        UINT playerIndex = 0;
+        for (const auto &actor : scene.actors) {
+            if (!actor.player)
+                continue;
+            const UINT index = playerIndex++;
+            if (mode == Mode::solo && index != soloIndex)
+                continue;
+            ++drawn;
+            const auto &o = outfits[index % outfits.size()];
+            Matrix world = identity();
+            const float angle = float((index * 137) % 360) * .017453293f;
+            world._11 = world._33 = std::cos(angle);
+            world._13 = std::sin(angle);
+            world._31 = -world._13;
+            world._41 = actor.x;
+            world._42 = actor.y;
+            world._43 = actor.z;
+            std::array<Matrix, 96> pose, skin;
+            const UINT half = tick + index * 17, first = (half / 2) % o.frames, next = (first + 1) % o.frames;
+            const auto start = std::chrono::steady_clock::now();
+            for (size_t j = 0; j < o.bones.size(); ++j) {
+                const auto &b = o.bones[j];
+                const auto local = b.keys.empty()
+                                       ? b.local
+                                       : interpolate(b.keys[first], b.keys[next], float(half % 2) * .5f);
+                pose[j] = b.parent ? product(local, pose[b.parent - 1]) : local;
+                skin[j] = transpose(product(b.inverse, pose[j]));
+            }
+            // Make the pose-only control observable to the optimizer.
+            if (!std::isfinite(skin[o.bones.size() - 1]._14))
+                throw std::runtime_error("Non-finite pose");
+            poseMs +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (mode == Mode::pose)
+                continue;
+            const auto wvp = transpose(product(world, vp));
+            check(d->SetVertexShaderConstantF(84, &wvp._11, 4), "avatar camera");
+            for (const auto &p : o.parts) {
+                if (p->skin) {
+                    check(d->SetVertexDeclaration(declaration), "skin declaration");
+                    check(d->SetVertexShader(shader), "skin shader");
+                    std::array<float, 28 * 12> batch;
+                    for (UINT j = 0; j < p->palette.size(); ++j) {
+                        const float *matrix = &skin[p->palette[j]]._11;
+                        if (mode == Mode::bulk)
+                            std::memcpy(batch.data() + j * 12, matrix, 12 * sizeof(float));
+                        else {
+                            check(d->SetVertexShaderConstantF(j * 3, matrix, 3), "bone matrix");
+                            ++uploads;
+                        }
+                    }
+                    if (mode == Mode::bulk) {
+                        check(d->SetVertexShaderConstantF(0, batch.data(), UINT(p->palette.size() * 3)),
+                              "bone palette");
+                        ++uploads;
+                    }
+                } else {
+                    const auto object = p->parent ? product(p->local, pose[p->parent - 1]) : p->local;
+                    const auto placement = product(object, world);
+                    check(d->SetVertexShader(nullptr), "rigid shader");
+                    check(d->SetFVF(0x112), "rigid layout");
+                    check(d->SetTransform(D3DTS_WORLD, &placement), "equipment attachment");
+                }
+                check(d->SetTexture(0, textures[p->texture]->p), "equipment material");
+                check(d->SetStreamSource(0, p->vb, 0, p->skin ? 44 : 32), "equipment stream");
+                check(d->SetIndices(p->ib), "equipment indices");
+                check(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, p->vertices, 0, p->triangles),
+                      "equipment draw");
+                ++calls;
+                triangles += p->triangles;
+            }
+            if (mode == Mode::solo)
+                break;
+        }
+        check(d->SetVertexShader(nullptr), "end avatar shader");
+        check(d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE), "end avatar alpha");
+    }
+};
+} // namespace avatars

@@ -24,6 +24,18 @@ crowd-benchmark.exe <scene.bin> <FENB.dll> 9 1 <mod.bmp>
 
 The scene uses simple meshes at the recorded actor positions and replays particle transforms, material order and blending from the capture. A density of 1 uses each selected draw once. Higher densities repeat the particle pass for stress testing. After 32 warmup frames the harness times 192 frames, measuring CPU submission and completion at a GPU event fence before desktop presentation. It also writes a full frame for pixel comparison. Client simulation, network updates and model animation are outside the measured workload.
 
+The optional dressed-player fixture uses original highest-detail O3D character and equipment meshes, CHR bind poses and weapon attachments, ANI motion tracks, original textures and the skinning shader saved in the city capture. It interpolates and poses each player on the CPU and skins the meshes on the GPU. The snapshot supplies positions. Eight repeatable outfits, headings and animation phases are assigned by the harness. Non-player actors are omitted in this mode.
+
+Supply a local FlyForge `src/game/model.mjs` decoder and a particle fixture prepared with the local client directory. The optional city file reconstructs uniquely matched opaque props from the captured draw transforms, texture fingerprints and mesh section sizes. A matching Madrigal land tile adds heights, patch flags and captured terrain layers. All fixture data, including textures and the captured shader, belongs in an ignored directory.
+
+```text
+node tools/prepare-avatar-benchmark.mjs <Model> <model.mjs> <capture/vs-1.bin> <avatars.bin>
+node tools/prepare-crowd-city.mjs <Model> <model.mjs> <frame.jsonl> <city.bin> [WdMadrigal13-06.lnd]
+crowd-benchmark.exe <scene.bin> <FENB.dll> 9 1 <frame.bmp> <avatars.bin> full <city.bin>
+```
+
+Dressed-player runs use 1920×1080. The `solo`, `pose` and `none` controls isolate one player, animation without player draws, and the city without players. Particle density zero omits their draw pass. The `bulk` experiment submits identical bone palettes in fewer API calls. The regular `full` path submits three constants per bone. Use `9on12` to compare the Windows D3D9On12 backend on the same scene. Set `FENB_BENCH_TIMINGS` to an output CSV path for individual CPU, GPU-completion, Present-return and pose times. Capture happens outside measurement. The harness excludes the rest of the client loop, nameplates, shop UI and the original shadow pass. Present timing is taken in a hidden window with VSync off.
+
 - **Shift + Enter** opens and closes the panel without opening game chat. Each opening centers the panel and returns to the main image page. The open panel can still be moved.
 - **Effects** enables or disables all FENB rendering. Color correction, Bloom and WaterFX also have individual switches.
 - **Right Shift + F12** toggles the master effects switch immediately, with or without the panel. Repeated keydown messages do not toggle it repeatedly; the chord is not forwarded to the game. Left Shift + F12 and ordinary F12 retain their native behavior.

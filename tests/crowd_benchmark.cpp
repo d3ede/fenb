@@ -4,6 +4,7 @@
 #include <bit>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -11,7 +12,7 @@
 #include <string_view>
 
 namespace {
-constexpr UINT Width = 1280, Height = 720;
+UINT Width = 1280, Height = 720;
 struct Actor {
     UINT player;
     float x, y, z;
@@ -133,7 +134,8 @@ struct Resources {
         if (!scene.images.front().empty()) {
             const auto library = LoadLibraryExW(L"d3dx9_43.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (library)
-                load = reinterpret_cast<LoadImage>(GetProcAddress(library, "D3DXCreateTextureFromFileInMemoryEx"));
+                load = reinterpret_cast<LoadImage>(
+                    GetProcAddress(library, "D3DXCreateTextureFromFileInMemoryEx"));
             if (!load)
                 throw std::runtime_error("The captured atlas fixture requires the system D3DX9_43 decoder");
         }
@@ -194,7 +196,10 @@ void actors(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources)
         }
     }
 }
-void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, UINT density) {
+#include "crowd_avatars.hpp"
+#include "crowd_city.hpp"
+void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, UINT density,
+           avatars::Crowd *crowd, const city::Geometry *city, UINT tick) {
     check(d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff202c3b, 1, 0), "clear");
     check(d->BeginScene(), "begin scene");
     check(d->SetTransform(D3DTS_VIEW, &scene.view), "view");
@@ -206,7 +211,18 @@ void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, 
     check(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE), "alpha op");
     check(d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE), "alpha sample");
     check(d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR), "alpha modulation");
-    actors(d, scene, resources);
+    if (crowd) {
+        if (city)
+            city->render(d, scene);
+        check(d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE), "avatar depth");
+        check(d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE), "avatar blend");
+        check(d->SetRenderState(D3DRS_FOGENABLE, FALSE), "avatar fog");
+        crowd->render(scene, tick);
+        check(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1), "particle color op");
+        check(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE), "particle alpha op");
+    } else {
+        actors(d, scene, resources);
+    }
     check(d->SetFVF(CardFVF), "particle FVF");
     check(d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE), "particle color");
     check(d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE), "particle depth");
@@ -268,12 +284,12 @@ void capture(IDirect3DDevice9 *d, const std::filesystem::path &path) {
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char *>(&file), sizeof(file));
     out.write(reinterpret_cast<const char *>(&info), sizeof(info));
-    std::array<DWORD, Width> row{};
+    std::vector<DWORD> row(Width);
     for (UINT y = 0; y < Height; y++) {
         auto pixels = reinterpret_cast<const DWORD *>(static_cast<const BYTE *>(lock.pBits) + y * lock.Pitch);
         for (UINT x = 0; x < Width; x++)
             row[x] = pixels[x] | 0xff000000u;
-        out.write(reinterpret_cast<const char *>(row.data()), sizeof(row));
+        out.write(reinterpret_cast<const char *>(row.data()), std::streamsize(row.size() * sizeof(DWORD)));
     }
     check(copy->UnlockRect(), "readback unlock");
     if (!out)
@@ -283,15 +299,30 @@ double percentile(std::vector<double> samples, double p) {
     std::sort(samples.begin(), samples.end());
     return samples[size_t(std::ceil(samples.size() * p)) - 1];
 }
+IDirect3D9 *create9On12(HMODULE system) {
+    // D3D9On12 uses the default D3D12 device and queue when both are omitted.
+    struct Options {
+        BOOL enabled;
+        IUnknown *device, *queues[2];
+        UINT count, nodeMask;
+    } options{TRUE, nullptr, {}, 0, 0};
+    using Create = IDirect3D9 *(WINAPI *)(UINT, Options *, UINT);
+    const auto create = reinterpret_cast<Create>(GetProcAddress(system, "Direct3DCreate9On12"));
+    return create ? create(D3D_SDK_VERSION, &options, 1) : nullptr;
+}
 } // namespace
 int wmain(int argc, wchar_t **argv) try {
-    if (argc != 6)
-        throw std::runtime_error(
-            "Usage: crowd-benchmark scene.bin native|module.dll 9|9ex density output.bmp");
+    if (argc != 6 && argc != 8 && argc != 9)
+        throw std::runtime_error("Usage: crowd-benchmark scene.bin native|module.dll 9|9ex|9on12|legacy9 "
+                                 "density output.bmp [avatars.bin full|bulk|pose|none|solo [city.bin]]");
     const auto scene = loadScene(argv[1]);
+    if (argc >= 8) {
+        Width = 1920;
+        Height = 1080;
+    }
     const UINT density = std::stoul(argv[4]);
-    if (!density || density > 32)
-        throw std::runtime_error("Density must be 1 through 32");
+    if (density > 32 || (!density && argc < 8))
+        throw std::runtime_error("Density must be 1 through 32, or zero in the avatar control");
     HMODULE system = LoadLibraryExW(L"d3d9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     HMODULE module = nullptr;
     if (std::wstring_view(argv[2]) != L"native") {
@@ -336,12 +367,15 @@ int wmain(int argc, wchar_t **argv) try {
               "create Ex device");
         d = extended;
     } else {
-        if (std::wstring_view(argv[3]) != L"9")
-            throw std::runtime_error("Expected 9 or 9ex");
-        auto create = reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(system, "Direct3DCreate9"));
-        if (!create || !(root.p = create(D3D_SDK_VERSION)))
+        const bool legacy = std::wstring_view(argv[3]) == L"legacy9";
+        const bool on12 = std::wstring_view(argv[3]) == L"9on12";
+        if ((legacy && !module) || (!legacy && !on12 && std::wstring_view(argv[3]) != L"9"))
+            throw std::runtime_error("Expected 9, 9ex, 9on12 or an explicit historical DLL for legacy9");
+        auto create = reinterpret_cast<decltype(&Direct3DCreate9)>(
+            GetProcAddress(legacy ? module : system, "Direct3DCreate9"));
+        if (!create || !(root.p = on12 ? create9On12(system) : create(D3D_SDK_VERSION)))
             throw std::runtime_error("System Direct3D9 is unavailable");
-        if (module) {
+        if (module && !legacy) {
             auto wrap = reinterpret_cast<void(WINAPI *)(IDirect3D9 **)>(
                 GetProcAddress(module, "FlyffMod_WrapDirect3D9"));
             if (!wrap)
@@ -352,28 +386,75 @@ int wmain(int argc, wchar_t **argv) try {
                                  normal.out()),
               "create device");
         d = normal;
+        if (on12 && !module) {
+            constexpr GUID bridgeId = {
+                0xe7fda234, 0xb589, 0x4049, {0x94, 0x0d, 0x88, 0x78, 0x97, 0x75, 0x31, 0xc8}};
+            Com<IUnknown> bridge;
+            check(d->QueryInterface(bridgeId, reinterpret_cast<void **>(bridge.out())), "D3D9On12 bridge");
+        }
     }
     Resources resources(d, scene, extended.p != nullptr);
+    std::unique_ptr<avatars::Crowd> crowd;
+    if (argc >= 8)
+        crowd = std::make_unique<avatars::Crowd>(d, argv[6], avatars::parseMode(argv[7]),
+                                                 extended.p != nullptr, scene);
+    std::unique_ptr<city::Geometry> city;
+    if (argc == 9)
+        city = std::make_unique<city::Geometry>(d, argv[8], extended.p != nullptr);
     using Clock = std::chrono::steady_clock;
-    std::vector<double> cpu, wall;
+    std::vector<double> cpu, wall, pose, presented;
+    // Test builds can read a shared visual clock to compare time-dependent lighting and particles.
+    const bool scriptClock = std::getenv("FENB_BENCH_CLOCK") != nullptr;
+    auto visualTime = [&](UINT tick) {
+        if (scriptClock) {
+            const auto time = std::to_wstring(30000u + tick * 16u);
+            if (!SetEnvironmentVariableW(L"FENB_BENCH_TICK", time.c_str()))
+                throw std::runtime_error("Cannot set replay clock");
+        }
+    };
     for (int i = 0; i < 224; i++) {
+        visualTime(UINT(i));
         const auto begin = Clock::now();
-        frame(d, scene, resources, density);
+        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i));
         const auto submitted = Clock::now();
         resources.wait();
         const auto complete = Clock::now();
+        check(d->Present(nullptr, nullptr, nullptr, nullptr), "present");
+        const auto end = Clock::now();
         if (i >= 32) {
             cpu.push_back(std::chrono::duration<double, std::milli>(submitted - begin).count());
             wall.push_back(std::chrono::duration<double, std::milli>(complete - begin).count());
+            pose.push_back(crowd ? crowd->poseMs : 0);
+            presented.push_back(std::chrono::duration<double, std::milli>(end - begin).count());
         }
-        if (i == 223)
-            capture(d, argv[5]);
-        check(d->Present(nullptr, nullptr, nullptr, nullptr), "present");
+    }
+    // Sample one deterministic pose outside timing so readback cannot distort a slow frame.
+    UINT photoTick = 223;
+    if (const auto *tick = std::getenv("FENB_BENCH_PHOTO_TICK"))
+        photoTick = UINT(std::stoul(tick));
+    visualTime(224);
+    frame(d, scene, resources, density, crowd.get(), city.get(), photoTick);
+    resources.wait();
+    capture(d, argv[5]);
+    if (const auto *file = std::getenv("FENB_BENCH_TIMINGS")) {
+        std::ofstream out(file);
+        out << "sample,cpu_ms,gpu_complete_ms,present_ms,pose_ms\n";
+        for (size_t i = 0; i < cpu.size(); ++i)
+            out << i << ',' << cpu[i] << ',' << wall[i] << ',' << presented[i] << ',' << pose[i] << '\n';
+        if (!out)
+            throw std::runtime_error("Cannot save frame timings");
     }
     printf("{\"actors\":%zu,\"fans\":%zu,\"samples\":%zu,\"cpu50\":%.4f,\"cpu95\":%.4f,\"gpuComplete50\":%."
-           "4f,\"gpuComplete95\":%.4f,\"gpuComplete99\":%.4f}\n",
+           "4f,\"gpuComplete95\":%.4f,\"gpuComplete99\":%.4f,\"maxMs\":%.4f,\"over20\":%zu,\"over16_67\":%zu,"
+           "\"animatedPlayers\":%u,\"meshDraws\":%u,\"triangles\":%u,\"boneUploads\":%u,\"pose50\":%.4f,"
+           "\"present99\":%.4f}\n",
            scene.actors.size(), scene.fans.size() * density, cpu.size(), percentile(cpu, .5),
-           percentile(cpu, .95), percentile(wall, .5), percentile(wall, .95), percentile(wall, .99));
+           percentile(cpu, .95), percentile(wall, .5), percentile(wall, .95), percentile(wall, .99),
+           percentile(wall, 1),
+           size_t(std::count_if(wall.begin(), wall.end(), [](double t) { return t > 20; })),
+           size_t(std::count_if(wall.begin(), wall.end(), [](double t) { return t > 1000. / 60; })),
+           crowd ? crowd->drawn : 0, crowd ? crowd->calls : 0, crowd ? crowd->triangles : 0,
+           crowd ? crowd->uploads : 0, percentile(pose, .5), percentile(presented, .99));
     return 0;
 } catch (const std::exception &error) {
     std::fprintf(stderr, "%s\n", error.what());
