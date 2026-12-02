@@ -373,8 +373,8 @@ public:
     HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) noexcept override { auto hr = real_->SetRenderState(State, Value); return hr; }
     HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE State, DWORD* pValue) noexcept override { auto hr = real_->GetRenderState(State, pValue); return hr; }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB) noexcept override { auto hr = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(hr)) Adopt(ppSB, self_); return hr; }
-    HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override { auto hr = real_->BeginStateBlock(); return hr; }
-    HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9** ppSB) noexcept override { auto hr = real_->EndStateBlock(ppSB); if (SUCCEEDED(hr)) Adopt(ppSB, self_); return hr; }
+    HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override { auto hr = real_->BeginStateBlock(); if(SUCCEEDED(hr)) runtime_->recordingStateBlock(true); return hr; }
+    HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9** ppSB) noexcept override { auto hr = real_->EndStateBlock(ppSB); if(SUCCEEDED(hr)) runtime_->recordingStateBlock(false); if (SUCCEEDED(hr)) Adopt(ppSB, self_); return hr; }
     HRESULT STDMETHODCALLTYPE SetClipStatus(const D3DCLIPSTATUS9 *clip_status) noexcept override { auto hr = real_->SetClipStatus(clip_status); return hr; }
     HRESULT STDMETHODCALLTYPE GetClipStatus(D3DCLIPSTATUS9* pClipStatus) noexcept override { auto hr = real_->GetClipStatus(pClipStatus); return hr; }
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture) noexcept override { auto hr = real_->GetTexture(Stage, ppTexture); if (SUCCEEDED(hr)) Adopt(ppTexture, self_); return hr; }
@@ -398,7 +398,7 @@ public:
 #ifdef FENB_DIAGNOSTICS
         runtime_->captureDraw("DrawPrimitive",PrimitiveType,PrimitiveCount,0,0,nullptr,StartVertex);
 #endif
-        if (PrimitiveCount && (runtime_->settings.localLighting || runtime_->settings.surfaceReflections || runtime_->settings.hasGroundCover())) runtime_->emitterDraw([&](){return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);},{PrimitiveType,StartVertex,PrimitiveCount}); const bool fenbSkip = PrimitiveCount && runtime_->beforeWaterDraw(0,[&](){return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);},{PrimitiveType,PrimitiveCount,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{PrimitiveType,StartVertex,PrimitiveCount}}); auto hr = fenbSkip ? D3D_OK : real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); runtime_->afterWaterDraw(false,false); return hr; }
+        if (PrimitiveCount && (runtime_->settings.localLighting || runtime_->settings.surfaceReflections || runtime_->settings.hasGroundCover())) runtime_->emitterDraw([&](){return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);},{PrimitiveType,StartVertex,PrimitiveCount}); const bool fenbSkip = PrimitiveCount && runtime_->beforeWaterDraw(0,[&](){return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);},{PrimitiveType,PrimitiveCount,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{PrimitiveType,StartVertex,PrimitiveCount}}); auto hr = fenbSkip ? D3D_OK : (PrimitiveType==D3DPT_TRIANGLEFAN && StartVertex==0 && PrimitiveCount==2 && runtime_->canStreamParticleFan() ? particle_buffer::drawSystemFan(real_) : real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount)); runtime_->afterWaterDraw(false,false); return hr; }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE arg0, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) noexcept override { if (primCount) runtime_->beforeDraw(primCount,NumVertices);
 #ifdef FENB_DIAGNOSTICS
         runtime_->captureDraw("DrawIndexedPrimitive",arg0,primCount,NumVertices,0,nullptr,0);
@@ -561,8 +561,8 @@ public:
     HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept override { auto hr = real_->SetRenderState(state, value); return hr; }
     HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE state, DWORD *value) noexcept override { auto hr = real_->GetRenderState(state, value); return hr; }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9 **stateblock) noexcept override { auto hr = real_->CreateStateBlock(type, stateblock); if (SUCCEEDED(hr)) Adopt(stateblock, self_); return hr; }
-    HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override { auto hr = real_->BeginStateBlock(); return hr; }
-    HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9 **stateblock) noexcept override { auto hr = real_->EndStateBlock(stateblock); if (SUCCEEDED(hr)) Adopt(stateblock, self_); return hr; }
+    HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override { auto hr = real_->BeginStateBlock(); if(SUCCEEDED(hr)) runtime_->recordingStateBlock(true); return hr; }
+    HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9 **stateblock) noexcept override { auto hr = real_->EndStateBlock(stateblock); if(SUCCEEDED(hr)) runtime_->recordingStateBlock(false); if (SUCCEEDED(hr)) Adopt(stateblock, self_); return hr; }
     HRESULT STDMETHODCALLTYPE SetClipStatus(const D3DCLIPSTATUS9 *clip_status) noexcept override { auto hr = real_->SetClipStatus(clip_status); return hr; }
     HRESULT STDMETHODCALLTYPE GetClipStatus(D3DCLIPSTATUS9 *clip_status) noexcept override { auto hr = real_->GetClipStatus(clip_status); return hr; }
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD stage, IDirect3DBaseTexture9 **texture) noexcept override { auto hr = real_->GetTexture(stage, texture); if (SUCCEEDED(hr)) Adopt(texture, self_); return hr; }
@@ -586,7 +586,7 @@ public:
 #ifdef FENB_DIAGNOSTICS
         runtime_->captureDraw("DrawPrimitive",primitive_type,primitive_count,0,0,nullptr,start_vertex);
 #endif
-        if (primitive_count && (runtime_->settings.localLighting || runtime_->settings.surfaceReflections || runtime_->settings.hasGroundCover())) runtime_->emitterDraw([&](){return real_->DrawPrimitive(primitive_type, start_vertex, primitive_count);},{primitive_type,start_vertex,primitive_count}); const bool fenbSkip = primitive_count && runtime_->beforeWaterDraw(0,[&](){return real_->DrawPrimitive(primitive_type, start_vertex, primitive_count);},{primitive_type,primitive_count,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{primitive_type,start_vertex,primitive_count}}); auto hr = fenbSkip ? D3D_OK : real_->DrawPrimitive(primitive_type, start_vertex, primitive_count); runtime_->afterWaterDraw(false,false); return hr; }
+        if (primitive_count && (runtime_->settings.localLighting || runtime_->settings.surfaceReflections || runtime_->settings.hasGroundCover())) runtime_->emitterDraw([&](){return real_->DrawPrimitive(primitive_type, start_vertex, primitive_count);},{primitive_type,start_vertex,primitive_count}); const bool fenbSkip = primitive_count && runtime_->beforeWaterDraw(0,[&](){return real_->DrawPrimitive(primitive_type, start_vertex, primitive_count);},{primitive_type,primitive_count,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{primitive_type,start_vertex,primitive_count}}); auto hr = fenbSkip ? D3D_OK : (primitive_type==D3DPT_TRIANGLEFAN && start_vertex==0 && primitive_count==2 && runtime_->canStreamParticleFan() ? particle_buffer::drawSystemFan(real_) : real_->DrawPrimitive(primitive_type, start_vertex, primitive_count)); runtime_->afterWaterDraw(false,false); return hr; }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE primitive_type, INT base_vertex_idx, UINT min_vertex_idx, UINT vertex_count, UINT start_idx, UINT primitive_count) noexcept override { if (primitive_count) runtime_->beforeDraw(primitive_count,vertex_count);
 #ifdef FENB_DIAGNOSTICS
         runtime_->captureDraw("DrawIndexedPrimitive",primitive_type,primitive_count,vertex_count,0,nullptr,0);

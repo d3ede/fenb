@@ -12,6 +12,18 @@ FENB is a graphics mod for Flyff, inspired by ENBSeries. It uses a Windows x86 D
 
 Resource forwarding uses a bounded 256-entry thread-local lookup cache. Registering or retiring a wrapper publishes a registry generation; a cached lookup is reusable only for the same pointer and generation. Misses retain the synchronized registry lookup, including native pointers. The cache holds no COM references, changes no DirectX draw/state calls and does not alter shader processing, model visibility or effect settings. `tests/resource_benchmark.cpp` provides a repeatable resource-binding microbenchmark against a selected DLL; its timing is not a live-game FPS measurement.
 
+On single-threaded hardware vertex-processing devices, FENB can submit a native two-triangle particle fan directly from its last complete vertex upload. This applies to the client's 80-byte and 96-byte write-only system-memory buffers at offset zero. The scene keeps its original draw order, vertices, material and transforms. The draw restores stream zero immediately. Partial uploads, custom declarations, vertex shaders, state-block recording and unsupported device modes use the ordinary buffered draw. The optimization also runs with FENB image effects switched off.
+
+The optional CMake target `crowd-benchmark` renders an offline crowd on system Direct3D 9 or 9Ex and can load a selected FENB DLL through its modloader callback. Prepare the input from a nearby-actor snapshot and a diagnostic frame with known particle texture identities. Supplying a local client directory includes hash-verified particle atlases in the local fixture. Keep that fixture and the output frames in an ignored directory.
+
+```text
+node tools/prepare-crowd-benchmark.mjs <scene-owners.txt> <frame.jsonl> <scene.bin> [client-directory]
+crowd-benchmark.exe <scene.bin> native 9 1 <native.bmp>
+crowd-benchmark.exe <scene.bin> <FENB.dll> 9 1 <mod.bmp>
+```
+
+The scene uses simple meshes at the recorded actor positions and replays particle transforms, material order and blending from the capture. A density of 1 uses each selected draw once. Higher densities repeat the particle pass for stress testing. After 32 warmup frames the harness times 192 frames, measuring CPU submission and completion at a GPU event fence before desktop presentation. It also writes a full frame for pixel comparison. Client simulation, network updates and model animation are outside the measured workload.
+
 - **Shift + Enter** opens and closes the panel without opening game chat. Each opening centers the panel and returns to the main image page. The open panel can still be moved.
 - **Effects** enables or disables all FENB rendering. Color correction, Bloom and WaterFX also have individual switches.
 - **Right Shift + F12** toggles the master effects switch immediately, with or without the panel. Repeated keydown messages do not toggle it repeatedly; the chord is not forwarded to the game. Left Shift + F12 and ordinary F12 retain their native behavior.

@@ -43,6 +43,10 @@ Runtime::Runtime(IDirect3DDevice9 *device)
       materials_(std::make_unique<MaterialFX>(device)),grass_(std::make_unique<GrassFX>(device,ModuleDirectory())),
       trees_(std::make_unique<TreeFX>(device)),skateTrail_(std::make_unique<skate_trail::Renderer>(device)),
       skateParticles_(std::make_unique<skate_particles::Renderer>(device)) {
+    D3DDEVICE_CREATION_PARAMETERS creation{};
+    if(SUCCEEDED(device_->GetCreationParameters(&creation)))
+        streamParticleFans_=(creation.BehaviorFlags & (D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE|
+            D3DCREATE_HARDWARE_VERTEXPROCESSING))==D3DCREATE_HARDWARE_VERTEXPROCESSING;
     configPath = ModuleDirectory() + L"FENB.ini";
     settings.load(configPath);
     grass_->beginFrame(settings.enabled&&settings.hasGroundCover());
@@ -224,6 +228,7 @@ void Runtime::beforeReset() {
 void Runtime::afterReset(HRESULT result) {
     std::lock_guard lock(mutex_);
     lost_ = FAILED(result);
+    if(SUCCEEDED(result))recordingStateBlock(false);
     if (SUCCEEDED(result) && presentation_.pending() &&
         activeMSAA() != unsigned(presentation_.expected(settings.msaaSamples)))
         message = UiText::MSAAUnavailable;

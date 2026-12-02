@@ -28,6 +28,36 @@ struct Write {
         buffer->SetPrivateData(Tag,&snapshot,sizeof(snapshot),0);
     }
 };
+
+// The client submits four-vertex system-memory fans one at a time. D3D9 can
+// consume their last complete upload directly. Restore the stream that UP
+// implicitly unbinds before exposing the device to the next client call.
+inline HRESULT drawSystemFan(IDirect3DDevice9 *device) {
+    Com<IDirect3DVertexBuffer9> buffer;
+    Com<IDirect3DVertexShader9> shader;
+    D3DVERTEXBUFFER_DESC desc{};
+    UINT offset = 0, stride = 0, frequency = 0;
+    DWORD fvf = 0;
+    Snapshot upload;
+    DWORD bytes = sizeof(upload);
+    auto native = [&] { return device->DrawPrimitive(D3DPT_TRIANGLEFAN, 0, 2); };
+    if (FAILED(device->GetFVF(&fvf)) || (fvf != 0x102 && fvf != 0x142) ||
+        FAILED(device->GetVertexShader(shader.out())) || shader.p ||
+        FAILED(device->GetStreamSource(0, buffer.out(), &offset, &stride)) || !buffer.p || offset ||
+        stride != (fvf == 0x102 ? 20u : 24u))
+        return native();
+    if (FAILED(buffer->GetDesc(&desc)) || desc.Pool != D3DPOOL_SYSTEMMEM ||
+        desc.Usage != D3DUSAGE_WRITEONLY || desc.FVF != fvf || desc.Size != 4 * stride ||
+        FAILED(device->GetStreamSourceFreq(0, &frequency)) || frequency != 1 ||
+        FAILED(buffer->GetPrivateData(Tag, &upload, &bytes)) || bytes != sizeof(upload) ||
+        upload.size != desc.Size)
+        return native();
+    const HRESULT draw = device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, upload.bytes.data(), stride);
+    const HRESULT restore = device->SetStreamSource(0, buffer, offset, stride);
+    if (FAILED(restore))
+        return restore;
+    return SUCCEEDED(draw) ? draw : native();
+}
 inline bool read(IDirect3DDevice9 *device,const SurfaceDraw &draw,ParticleDraw &out,Snapshot &snapshot){
     if(draw.indexed||draw.first||draw.primitives!=2||
        (draw.type!=D3DPT_TRIANGLEFAN&&draw.type!=D3DPT_TRIANGLESTRIP))return false;

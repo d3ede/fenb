@@ -39,6 +39,13 @@ class Runtime {
     bool inScene() const {
         return inScene_;
     }
+    bool canStreamParticleFan() const {
+        return streamParticleFans_ && inScene_ && !recordingStateBlock_ && !lost_;
+    }
+    void recordingStateBlock(bool active) {
+        if (streamParticleFans_)
+            recordingStateBlock_ = active;
+    }
     Settings settings;
     Updater updater;
     bool updateDialog = false;
@@ -162,6 +169,7 @@ class Runtime {
     bool cursorHidden_ = false;
     unsigned cursorHideCalls_ = 0;
     bool lost_ = false, inScene_ = false, subclassed_ = false;
+    bool streamParticleFans_ = false, recordingStateBlock_ = false;
     std::recursive_mutex mutex_;
     bool forwardedKeys_[256]{};
     bool hotkeyHeld_ = false;

@@ -56,6 +56,8 @@ for (const [,type,parent,body] of definitions) {
           `,{${names[0]},${count},nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,${geometry}}`;
         before+=`const bool fenbSkip = ${count} && runtime_->beforeWaterDraw(${stride},[&](){return ${call};}${particle}); `;
         after+=`runtime_->afterWaterDraw(${up},${up&&indexed}); `;
+        if(name==='DrawPrimitive')
+          call=`(${names[0]}==D3DPT_TRIANGLEFAN && ${names[1]}==0 && ${count}==2 && runtime_->canStreamParticleFan() ? particle_buffer::drawSystemFan(real_) : ${call})`;
         call=`fenbSkip ? D3D_OK : ${call}`;
       }
       if(type==='IDirect3DTexture9'&&name==='UnlockRect')after+='if(SUCCEEDED(hr)) InvalidateWaterTag(real_); ';
@@ -76,6 +78,8 @@ for (const [,type,parent,body] of definitions) {
       if(device && name==='SetVertexDeclaration') after+='if(SUCCEEDED(hr)) runtime_->invalidateDrawState(); ';
       if(device && name==='SetRenderTarget') after+=`if(SUCCEEDED(hr)) runtime_->drawTarget(${names[0]},Unwrap(${names[1]})); `;
       if(type==='IDirect3DStateBlock9' && name==='Apply') after+='if(SUCCEEDED(hr)) { auto* rt=RuntimeFor(owner_); if(rt) rt->invalidateDrawState(); } ';
+      if(device && (name==='BeginStateBlock' || name==='EndStateBlock'))
+        after+=`if(SUCCEEDED(hr)) runtime_->recordingStateBlock(${name==='BeginStateBlock'}); `;
       if (device && (name === 'Reset' || name === 'ResetEx')) { before += 'runtime_->beforeReset(); '; after += 'runtime_->afterReset(hr); '; }
       if ((device || swap) && (name === 'Present' || name === 'PresentEx')) {
         const runtime = device ? 'runtime_.get()' : 'RuntimeFor(owner_)';

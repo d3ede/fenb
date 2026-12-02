@@ -90,6 +90,115 @@ void Scene(IDirect3DDevice9* dev,IDirect3DSurface9* surface,UINT width,UINT heig
         }
     }
 }
+bool ParticleFanSubmission(IDirect3DDevice9 *d, DWORD fvf) {
+    StateGuard saved(d);
+    if (!saved.valid())
+        return false;
+    Com<IDirect3DSurface9> target, read;
+    Com<IDirect3DVertexBuffer9> fan, other;
+    Com<IDirect3DIndexBuffer9> indices;
+    const UINT stride = fvf == 0x102 ? 20 : 24;
+    if (FAILED(d->CreateRenderTarget(32, 32, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, target.out(),
+                                     nullptr)) ||
+        FAILED(d->CreateOffscreenPlainSurface(32, 32, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, read.out(),
+                                              nullptr)) ||
+        FAILED(d->CreateVertexBuffer(4 * stride, D3DUSAGE_WRITEONLY, fvf, D3DPOOL_SYSTEMMEM, fan.out(),
+                                     nullptr)) ||
+        FAILED(d->CreateVertexBuffer(4 * stride, D3DUSAGE_WRITEONLY, fvf, D3DPOOL_SYSTEMMEM, other.out(),
+                                     nullptr)) ||
+        FAILED(d->CreateIndexBuffer(12, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, indices.out(),
+                                    nullptr)))
+        return false;
+    saved.isolateTargets();
+    d->SetDepthStencilSurface(nullptr);
+    d->SetRenderTarget(0, target);
+    D3DMATRIX identity{};
+    identity._11 = identity._22 = identity._33 = identity._44 = 1;
+    for (auto state : {D3DTS_WORLD, D3DTS_VIEW, D3DTS_PROJECTION})
+        d->SetTransform(state, &identity);
+    d->SetVertexShader(nullptr);
+    d->SetPixelShader(nullptr);
+    d->SetFVF(fvf);
+    d->SetRenderState(D3DRS_ZENABLE, FALSE);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    d->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, 0xff6497ca);
+    d->SetTexture(0, nullptr);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0, D3DTSS_COLORARG1, fvf == 0x142 ? D3DTA_DIFFUSE : D3DTA_TFACTOR);
+    d->SetIndices(indices);
+    auto bound = [&](IDirect3DVertexBuffer9 *expected) {
+        Com<IDirect3DVertexBuffer9> stream;
+        Com<IDirect3DIndexBuffer9> current;
+        UINT start = 9, actualStride = 0;
+        return SUCCEEDED(d->GetStreamSource(0, stream.out(), &start, &actualStride)) &&
+               stream.p == expected && start == 0 && actualStride == stride &&
+               SUCCEEDED(d->GetIndices(current.out())) && current.p == indices.p;
+    };
+    std::array<BYTE, 96> data{};
+    for (UINT i = 0; i < 4; i++) {
+        const float xyz[] = {i == 1 || i == 2 ? .8f : -.8f, i < 2 ? .8f : -.8f, .5f};
+        std::memcpy(data.data() + i * stride, xyz, sizeof(xyz));
+        const DWORD color = 0xff286dc5u + i * 0x001d0a07u;
+        if (fvf == 0x142)
+            std::memcpy(data.data() + i * stride + 12, &color, sizeof(color));
+    }
+    using Pixels = std::array<DWORD, 32 * 32>;
+    auto render = [&](bool immediate, Pixels &pixels) {
+        if (FAILED(d->SetStreamSource(0, fan, 0, stride)) ||
+            FAILED(d->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff0c202a, 1, 0)) || FAILED(d->BeginScene()))
+            return false;
+        const auto hr = immediate ? d->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, data.data(), stride)
+                                  : d->DrawPrimitive(D3DPT_TRIANGLEFAN, 0, 2);
+        const auto end = d->EndScene();
+        if (FAILED(hr) || FAILED(end) || (!immediate && !bound(fan)) ||
+            FAILED(d->GetRenderTargetData(target, read)))
+            return false;
+        D3DLOCKED_RECT lock{};
+        if (FAILED(read->LockRect(&lock, nullptr, D3DLOCK_READONLY)))
+            return false;
+        for (UINT y = 0; y < 32; y++)
+            std::memcpy(pixels.data() + 32 * y, static_cast<BYTE *>(lock.pBits) + y * lock.Pitch,
+                        32 * sizeof(DWORD));
+        return SUCCEEDED(read->UnlockRect());
+    };
+    Pixels initial{}, reference{}, actual{};
+    for (bool partial : {false, true}) {
+        if (partial) {
+            const float moved = .45f;
+            std::memcpy(data.data(), &moved, sizeof(moved));
+        }
+        const UINT bytes = partial ? sizeof(float) : 4 * stride;
+        void *write = nullptr;
+        if (FAILED(fan->Lock(0, bytes, &write, 0)))
+            return false;
+        std::memcpy(write, data.data(), bytes);
+        if (FAILED(fan->Unlock()) || !render(true, reference) || !render(false, actual) ||
+            reference != actual || (actual[16 * 32 + 16] & 0xffffffu) == 0x0c202a)
+            return false;
+        if (partial && actual == initial)
+            return false;
+        initial = actual;
+    }
+    // Restore a complete upload, then ensure our internal stream restore is
+    // never recorded into the client's custom state block.
+    void *write = nullptr;
+    if (FAILED(fan->Lock(0, 0, &write, 0)))
+        return false;
+    std::memcpy(write, data.data(), 4 * stride);
+    if (FAILED(fan->Unlock()) || FAILED(d->BeginScene()) || FAILED(d->BeginStateBlock()))
+        return false;
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, 0xff8a919c);
+    const HRESULT recordedDraw = d->DrawPrimitive(D3DPT_TRIANGLEFAN, 0, 2);
+    Com<IDirect3DStateBlock9> block;
+    const HRESULT recorded = d->EndStateBlock(block.out());
+    const HRESULT end = d->EndScene();
+    return SUCCEEDED(recordedDraw) && SUCCEEDED(recorded) && SUCCEEDED(end) &&
+           SUCCEEDED(d->SetStreamSource(0, other, 0, stride)) && SUCCEEDED(block->Apply()) && bound(other);
+}
 }
 int main(int argc,char** argv) {
     if(argc>1 && (!strcmp(argv[1],"--skate-preview") || !strcmp(argv[1],"--skate-capture")))
@@ -158,6 +267,8 @@ int main(int argc,char** argv) {
         Check(mirrored,"native SFX fan upload mirrored through proxy without readback");
         if(mirrored){fan->Lock(0,20,&upload,0);memset(upload,0,20);fan->Unlock();size=sizeof(snapshot);Check(FAILED(fan->GetPrivateData(particle_buffer::Tag,&snapshot,&size)),"partial SFX fan mutation invalidates stale geometry");}
     }
+    Check(ParticleFanSubmission(dev,0x102),"system-memory 80-byte particle fan matches immediate RGB and preserves bindings and state blocks");
+    Check(ParticleFanSubmission(dev,0x142),"system-memory 96-byte colored fan matches immediate RGB after full and partial uploads");
     Com<IDirect3DSurface9> bb;dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,bb.out());
     Com<IDirect3DSwapChain9> chain;dev->GetSwapChain(0,chain.out());
     Com<IDirect3DDevice9> chainDevice;chain->GetDevice(chainDevice.out());Check(chainDevice.p==dev.p,"swap-chain device identity");Drop(chainDevice.p);
