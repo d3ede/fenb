@@ -9,7 +9,7 @@ $version=$versionMatch.Groups[1].Value
 
 $staging=Join-Path $PSScriptRoot ('build/release-'+[guid]::NewGuid().ToString('N'))
 & './build.ps1' -Tests -OutputDirectory $staging
-node tools/verify-binary.mjs (Join-Path $staging 'd3d9.dll')
+node tools/verify-binary.mjs (Join-Path $staging 'FENB.dll')
 if($LASTEXITCODE){throw 'Release binary verification failed'}
 if((Get-Content -LiteralPath 'src/version.hpp' -Raw) -notmatch ('FENBVersion\[\]\s*=\s*"'+[regex]::Escape($version)+'"')){
     throw 'Version changed during the build; run release.ps1 again'
@@ -21,7 +21,9 @@ node tools/prepare-distribution.mjs $staging
 if($LASTEXITCODE){throw 'Release documentation generation failed'}
 
 # Never archive dist wholesale: it can contain logs, tests and personal profiles.
-$files=@('d3d9.dll','FENB.ini','INSTALL.txt','LICENSES.txt')
+New-Item -ItemType Directory -Force -Path (Join-Path $staging 'mods') | Out-Null
+Copy-Item -LiteralPath (Join-Path $staging 'FENB.dll') -Destination (Join-Path $staging 'mods/FENB.dll')
+$files=@('mods/FENB.dll','FENB.ini','INSTALL.txt','LICENSES.txt')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $temporary=Join-Path $staging 'release.zip'

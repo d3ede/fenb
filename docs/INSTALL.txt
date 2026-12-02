@@ -1,142 +1,61 @@
-FENB - Installation / Установка
+FENB — flyff-modloader installation / Установка
 
 ENGLISH
 -------
+Current source build; this change has not been published as a new release.
+FENB is a graphics mod for Flyff, inspired by ENBSeries. Requires Windows and
+an x86 DirectX 9 Flyff client. Homesickness is the current target; other clients
+and live coexistence with other mods still require verification. Depth effects
+need a supported NVIDIA depth-copy path; unsupported effects remain inactive.
 
-FENB is a graphics mod for Flyff, inspired by ENBSeries.
+1. Close the game. Install the separate flyff-modloader's d3d9.dll beside Neuz.exe.
+2. Put this build's FENB.dll in mods/. Keep FENB's LICENSES.txt in the game root.
+3. For a new installation copy the shipped FENB.ini to the game root. Preserve
+   an existing FENB.ini and FENB-presets/ there: the mod continues using them.
+4. Launch normally. Shift + Enter opens the panel; either Shift key works.
+   Right Shift + F12 toggles image effects. Ctrl + S saves with the panel open.
+5. Choose English, Русский, Español or Português (Brasil). English is the default.
+   Settings save automatically. Built-in profiles, shaders and fonts are embedded.
 
-Requirements and compatibility
-------------------------------
-Windows and a compatible 32-bit DirectX 9 Flyff client (Neuz.exe) are
-required. FENB currently targets Homesickness Flyff; other clients have
-not been verified. Depth-based effects require a supported NVIDIA driver
-depth-copy path. Unsupported effects fall back or remain inactive.
+Migration from older proxy releases: with the game closed, replace only the
+old FENB-owned root d3d9.dll with the modloader and add mods/FENB.dll. Do not
+rename the old proxy into mods/ or overwrite another tool's files. Keep settings
+and custom profiles. Compatible FTools builds may also be placed in mods/.
 
-Installation
-------------
-1. Close the game and extract the ZIP archive.
-2. If the game folder already contains d3d9.dll, back it up first.
-   Loading multiple graphics proxies together is not currently supported.
-3. Copy d3d9.dll and FENB.ini beside Neuz.exe in the game folder.
-   Keep LICENSES.txt with the installed files; INSTALL.txt is this guide.
-4. Launch the game normally. Press Shift + Enter to open the FENB panel.
-5. Choose English, Русский, Español or Português (Brasil) in the language
-   dropdown. English is the default. Select a built-in profile or adjust
-   the effects yourself.
+Updates: version checking remains available. Automatic installation and rollback
+are disabled in modloader builds because legacy archives replace root d3d9.dll.
+Close the game and replace only mods/FENB.dll and its license notices manually,
+using a compatible build. Do not overwrite your configuration. Keep the loader.
 
-No installer, separate shaders or font files are needed. All five built-in
-profiles are included in the DLL. FENB-presets stores your custom profiles;
-it is not included in the archive and is created when needed.
-
-Controls
---------
-Shift + Enter: open or close the panel.
-Right Shift + F12: toggle all FENB image effects.
-Changes save automatically; Ctrl + S saves immediately.
-
-Run in background is an independent footer switch beside Unlock FPS.
-It is off by default. Enable it to keep supported native world updates
-and existing attacks active while the game is inactive or minimized.
-
-Updating
---------
-Upgrading from 0.4a or earlier requires a manual DLL replacement once;
-the panel updater is first included in 0.5a.
-
-Local development builds numbered 1.1 through 1.3 must install 1.0a manually
-once, keeping their configuration and custom profiles. The updater treats
-those development version numbers as newer than 1.0a.
-
-Open the panel for a new-version notice, or select FENB updates in the ...
-menu. Download the update, close the game when prompted, wait for the
-completion message, then launch normally. Windows PowerShell, Internet
-access and write access to the game folder are required. Settings and
-profiles stay in place. Restore previous version schedules a rollback
-after exit. The FENB-update folder stores the single rollback snapshot.
-
-Manual update:
-Close the game before replacing d3d9.dll. Keep your existing FENB.ini and
-FENB-presets folder to retain settings and custom profiles. Do not overwrite
-your configuration with the archive's default FENB.ini. Replace LICENSES.txt
-with the new copy. Restart the game to load the new DLL.
-
-Uninstalling
-------------
-Close the game and remove FENB's d3d9.dll. Restore the original DLL if you
-backed one up. You may keep FENB.ini and FENB-presets for later.
-
-Project and support: https://github.com/d3ede/fenb
-License texts and copyright notices: LICENSES.txt
-
+Uninstall: close the game and remove mods/FENB.dll. Configuration and profiles
+may remain. Preserve the modloader while other mods use it.
 
 РУССКИЙ
 -------
+Текущая сборка исходников; изменение ещё не опубликовано как новый релиз.
+FENB — графический мод для Flyff, вдохновлённый ENBSeries. Требуются Windows и
+x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; другие клиенты и
+совместная работа модов в игре ещё требуют проверки. Эффектам глубины нужен
+поддерживаемый путь копирования NVIDIA; неподдерживаемые эффекты не включаются.
 
-FENB — графический мод для Flyff, вдохновлённый ENBSeries.
+1. Закройте игру. Положите d3d9.dll отдельного flyff-modloader рядом с Neuz.exe.
+2. Положите FENB.dll этой сборки в mods/. LICENSES.txt FENB сохраните в корне игры.
+3. Для новой установки скопируйте стандартный FENB.ini в корень игры. Существующие
+   FENB.ini и FENB-presets/ сохраняйте: мод продолжает использовать их там же.
+4. Запустите игру. Shift + Enter открывает панель; работают обе клавиши Shift.
+   Правый Shift + F12 переключает эффекты. Ctrl + S сохраняет при открытой панели.
+5. Выберите English, Русский, Español или Português (Brasil). По умолчанию English.
+   Настройки сохраняются автоматически. Профили, шейдеры и шрифты встроены.
 
-Требования и совместимость
--------------------------
-Нужны Windows и совместимый 32-битный клиент Flyff на DirectX 9 (Neuz.exe).
-Сейчас FENB ориентирован на Homesickness Flyff; другие клиенты не проверены.
-Эффекты, использующие глубину сцены, требуют поддерживаемого механизма
-копирования глубины в драйвере NVIDIA. При отсутствии поддержки применяются
-упрощённые варианты эффектов либо эффекты остаются неактивными.
+Переход со старого прокси: при закрытой игре замените только принадлежавший
+FENB корневой d3d9.dll загрузчиком и добавьте mods/FENB.dll. Не переименовывайте
+старый прокси для помещения в mods/ и не заменяйте чужие файлы. Сохраните настройки
+и свои профили. Совместимую сборку FTools также можно положить в mods/.
 
-Установка
----------
-1. Закройте игру и распакуйте ZIP-архив.
-2. Если в папке игры уже есть d3d9.dll, сначала сделайте его резервную копию.
-   Одновременная загрузка нескольких графических прокси пока не поддерживается.
-3. Скопируйте d3d9.dll и FENB.ini в папку игры, рядом с Neuz.exe.
-   Сохраните LICENSES.txt рядом с установленными файлами; INSTALL.txt —
-   эта инструкция.
-4. Запустите игру обычным способом. Нажмите Shift + Enter, чтобы открыть
-   панель FENB.
-5. Выберите English, Русский, Español или Português (Brasil) в списке языков.
-   По умолчанию выбран английский. Выберите встроенный профиль или настройте
-   эффекты вручную.
+Обновления: проверка версий работает. Автоустановка и откат в сборках modloader
+отключены, поскольку старые архивы заменяют корневой d3d9.dll. Закройте игру и
+вручную замените только mods/FENB.dll и его лицензии совместимой сборкой.
+Не заменяйте свою конфигурацию. Загрузчик сохраните.
 
-Установщик, отдельные шейдеры и файлы шрифтов не нужны. Все пять встроенных
-профилей находятся в DLL. Папка FENB-presets хранит ваши собственные профили;
-она не входит в архив и создаётся при необходимости.
-
-Управление
-----------
-Shift + Enter: открыть или закрыть панель.
-Правый Shift + F12: включить или выключить все графические эффекты FENB.
-Изменения сохраняются автоматически; Ctrl + S сохраняет их сразу.
-
-«Игра в фоне» — отдельный переключатель внизу панели рядом со снятием лимита FPS.
-По умолчанию он выключен. Включите его, чтобы поддерживаемый клиент продолжал
-обновлять мир и выполнять текущие атаки в неактивном или свёрнутом окне.
-
-Обновление
-----------
-При переходе с 0.4a или более ранней версии один раз замените DLL вручную:
-обновление из панели впервые включено в 0.5a.
-
-Локальные тестовые сборки с номерами от 1.1 до 1.3 нужно один раз заменить
-на 1.0a вручную, сохранив настройки и собственные профили. Для обновлятора
-номера этих тестовых сборок считаются новее 1.0a.
-
-Откройте панель для уведомления о новой версии или выберите «Обновления
-FENB» в меню «...». Скачайте обновление, закройте игру по предложению,
-дождитесь сообщения о завершении и запустите игру обычным способом.
-Нужны Windows PowerShell, Интернет и доступ на запись к папке игры.
-Настройки и профили сохраняются. «Вернуть предыдущую версию» назначает
-откат после выхода. FENB-update хранит одну копию для отката.
-
-Обновление вручную:
-Перед заменой d3d9.dll закройте игру. Сохраните существующие FENB.ini и папку
-FENB-presets, чтобы не потерять настройки и собственные профили. Не заменяйте
-ваш конфигурационный файл стандартным FENB.ini из архива. Обновите LICENSES.txt
-копией из нового архива. Перезапустите игру, чтобы загрузить новую DLL.
-
-Удаление
---------
-Закройте игру и удалите d3d9.dll, установленный FENB. Если вы сохраняли
-исходную DLL, верните её на место. FENB.ini и FENB-presets можно оставить
-на будущее.
-
-Проект и поддержка: https://github.com/d3ede/fenb
-Тексты лицензий и сведения об авторских правах: LICENSES.txt
+Удаление: закройте игру и удалите mods/FENB.dll. Настройки и профили можно оставить.
+Сохраняйте modloader, пока он используется другими модами.

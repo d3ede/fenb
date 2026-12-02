@@ -203,6 +203,10 @@ int main(){
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"FENBHudTest";RegisterClassW(&wc);
     HWND window=CreateWindowW(wc.lpszClassName,L"HUD test",WS_OVERLAPPEDWINDOW,0,0,320,240,nullptr,nullptr,wc.hInstance,nullptr);
     Com<IDirect3D9> root;root.p=Direct3DCreate9(D3D_SDK_VERSION);CHECK(root.p);
+    const auto mod=LoadLibraryW((Directory()+L"FENB.dll").c_str());CHECK(mod);
+    using Wrap=void(WINAPI*)(IDirect3D9**);
+    const auto wrap=reinterpret_cast<Wrap>(GetProcAddress(mod,"FlyffMod_WrapDirect3D9"));CHECK(wrap);
+    wrap(&root.p);
     for(int msaa:{0,8}){
         DWORD quality=0;if(msaa&&FAILED(root->CheckDeviceMultiSampleType(0,D3DDEVTYPE_HAL,D3DFMT_X8R8G8B8,TRUE,D3DMULTISAMPLE_TYPE(msaa),&quality))){puts("SKIP: 8x MSAA unavailable");continue;}
         D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=msaa?D3DSWAPEFFECT_DISCARD:D3DSWAPEFFECT_COPY;pp.hDeviceWindow=window;pp.BackBufferWidth=320;pp.BackBufferHeight=240;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.MultiSampleType=D3DMULTISAMPLE_TYPE(msaa);pp.EnableAutoDepthStencil=TRUE;pp.AutoDepthStencilFormat=D3DFMT_D24X8;

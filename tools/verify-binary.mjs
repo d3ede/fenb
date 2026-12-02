@@ -10,8 +10,9 @@ function pe(path) {
  const imports=[];let p=rva(u32(dir+8));if(p)while(u32(p+12)){imports.push(str(rva(u32(p+12))));p+=20;}
  return{machine:u16(offset+4),bytes:b.length,exports,imports};
 }
-const binary=pe(process.argv[2] ?? 'dist/d3d9.dll'),system=pe('C:/Windows/SysWOW64/d3d9.dll');
+const binary=pe(process.argv[2] ?? 'dist/FENB.dll');
 if(binary.machine!==0x14c)throw Error('DLL is not x86');
-if(JSON.stringify(binary.exports)!==JSON.stringify(system.exports))throw Error('Export names / ordinals differ from system d3d9.dll');
+const filters=['FlyffMod_WrapDirect3D9','FlyffMod_WrapDirect3D9Ex'];
+if(JSON.stringify(binary.exports)!==JSON.stringify(filters.map((name,index)=>({name,ordinal:index+1}))))throw Error('Expected only the two modloader factory-filter exports');
 if(binary.imports.some(x=>/libc\+\+|libwinpthread|libgcc|msvcp|vcruntime|d3dcompiler|mscoree/i.test(x)))throw Error('Unexpected runtime dependency');
 console.log(JSON.stringify({status:'PASS',architecture:'x86',bytes:binary.bytes,exports:binary.exports.length,imports:binary.imports},null,2));

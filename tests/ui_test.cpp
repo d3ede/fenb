@@ -86,6 +86,7 @@ bool Screenshot(IDirect3DDevice9 *d, const wchar_t *path) {
     return ok;
 }
 struct UpdateTestAccess {
+    static void mod(Updater& updater) { updater.status_.modLayout=true; }
     static void set(Updater &updater, UpdateState state, const char *version = "", bool rollback = false) {
         updater.status_ = {state, version, rollback};
     }
@@ -615,6 +616,16 @@ int main() {
         path=std::wstring(L"build/ui-integrated/")+(locale+L"-update-rollback.png");
         CHECK(Screenshot(d,path.c_str()));
         activate(modal,later.c_str());
+        UpdateTestAccess::set(r.updater,UpdateState::Idle);
+        UpdateTestAccess::set(r.updater,UpdateState::Available,"0.4c",true);
+        UpdateTestAccess::mod(r.updater);r.updateDialog=true;frame();frame();
+        CHECK(modal->WasActive);
+        path=std::wstring(L"build/ui-integrated/")+(locale+L"-update-modloader.png");
+        CHECK(Screenshot(d,path.c_str()));
+        const auto installId="###text-"+std::to_string(static_cast<int>(UiText::UpdateInstall));
+        activate(modal,installId.c_str());frame();
+        CHECK(r.updater.status().state==UpdateState::Available);
+        activate(modal,later.c_str());frame();
         UpdateTestAccess::set(r.updater,UpdateState::Idle);
     }
     ImGui_ImplDX9_Shutdown();ImGui::DestroyContext();DestroyWindow(window);DeleteFileW(r.configPath.c_str());

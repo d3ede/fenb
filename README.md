@@ -48,7 +48,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 | **Optimization** | A bounded resource-lookup cache reduces proxy overhead without changing rendering. Optional shop-sign and native effect filters, plus separate visibility switches and camera draw distances for other players, monsters and pets. Native visibility is the default; your character and peaceful NPCs stay visible, and gameplay keeps running. |
 | **Profiles** | Five translated built-in profiles, ordered Default, High-end PC, Mid-range PC, Low-end PC and Potato. High-end PC enables local lighting, detailed grass, particle processing, paving reflections, full-resolution 48-step water SSR and subtle caustics. Mid-range PC keeps SSAO enabled and adds simple grass. Both enable surface appearance (strength 0.85, snow 0.9) and microcontrast (detail 0.45, texture contrast 0.65). Low-end PC disables SSAO; Potato uses FXAA and disables costly water and scene effects. Save your own profiles alongside them. Settings save automatically. |
 | **In-game controls** | Grouped navigation and a dedicated settings pane in English, Russian, Spanish and Brazilian Portuguese. Inactive effect names stay readable, with status indicators, individual switches, numeric inputs and parameter resets. Small windows use a section dropdown. Tahoma typography, muted violet accents and the optional compact cursor are retained. FPS unlock and background activity stay together in the footer and remain independent between running clients. Processing preserves the game HUD. |
-| **Panel updates** | New-version notice when opening the panel, verified downloads and a restart prompt. Settings and profiles stay in place; the previous DLL is kept for rollback. No separate updater executable. |
+| **Panel updates** | Version checks in the panel. Modloader builds are updated manually while the game is closed; older proxy releases retain their legacy installer. Settings and profiles stay in place. |
 
 ## Effects in action
 
@@ -123,9 +123,30 @@ Three water configurations in the same scene, showing different surface color an
 
 ## Installation
 
+### Current source: flyff-modloader (unreleased)
+
+Builds now produce **`FENB.dll`** for the separate **flyff-modloader**. Put the
+loader's `d3d9.dll` beside `Neuz.exe` and FENB in **`mods/FENB.dll`**. Keep
+`FENB.ini`, `FENB-presets/` and FENB's `LICENSES.txt` in the game root. The DLL
+continues using those settings and profiles automatically; copy the shipped
+configuration only for a new installation. Shift + Enter and all other controls
+are unchanged. Other compatible mods, including the adapted FTools DLL, share
+`mods/`. The loader loads them alphabetically and passes DX9/Ex factories through
+optional filters before the game receives them.
+
+For migration, close the game, replace only the old FENB-owned root `d3d9.dll`
+with the loader, then add `mods/FENB.dll`. Keep another tool's files intact.
+Published 1.0a packages still use the legacy installation below; this source
+change is not a new published release. Modloader builds retain version checks,
+but disable automatic installation/rollback because legacy updates replace the
+root graphics DLL. Update `mods/FENB.dll` manually while the game is closed.
+In-game coexistence still needs verification on the target client.
+
+### Previously published proxy packages
+
 **Requirements:** Windows and a compatible **32-bit DirectX 9 Flyff client** (`Neuz.exe`). No installer is needed.
 
-1. Close the game. Download and extract **`FENB-<version>-win32.zip`** from the [latest release](https://github.com/d3ede/fenb/releases/latest), or use the `dist/` output of a local build.
+1. Close the game. Download and extract **`FENB-<version>-win32.zip`** from the [latest release](https://github.com/d3ede/fenb/releases/latest).
 2. Copy **`d3d9.dll`** and **`FENB.ini`** into the game folder, beside **`Neuz.exe`**, and keep **`LICENSES.txt`** with them. The archive's **`INSTALL.txt`** contains English instructions followed by Russian instructions. Built-in profiles are embedded in the DLL; `FENB-presets/` is created for your own profiles when needed.
 3. Launch the game normally and press **Shift + Enter** to open the panel.
 4. Choose a profile or adjust the effects to your liking. Changes save automatically.

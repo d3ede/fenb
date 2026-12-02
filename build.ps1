@@ -1,14 +1,19 @@
-param([switch]$Tests,[switch]$Diagnostics,[string]$OutputDirectory,[string]$NativeTestImage,[string]$NativePresentationTestImage)
+param([switch]$Tests,[switch]$Diagnostics,[string]$OutputDirectory,[string]$NativeTestImage,[string]$NativePresentationTestImage,[string]$Compiler)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
-$toolchain=Get-ChildItem -LiteralPath '.tools' -Directory -Filter 'llvm-mingw-*-ucrt-x86_64' | Sort-Object Name -Descending | Select-Object -First 1
-if (-not $toolchain) { throw 'Portable LLVM-MinGW is missing from .tools. See BUILD.txt.' }
-$cxx=Join-Path $toolchain.FullName 'bin\i686-w64-mingw32-clang++.exe'
+if($Compiler) { $cxx=$Compiler }
+else {
+    $toolchain=Get-ChildItem -LiteralPath '.tools' -Directory -Filter 'llvm-mingw-*-ucrt-x86_64' | Sort-Object Name -Descending | Select-Object -First 1
+    if(-not $toolchain){throw 'Portable LLVM-MinGW is missing. Pass -Compiler or see docs/RENDERING.md.'}
+    $cxx=Join-Path $toolchain.FullName 'bin/i686-w64-mingw32-clang++.exe'
+}
 $nativeAsmOptions=@('-fms-extensions','-fasm-blocks','-DFENB_CLANG_ASM_BLOCKS')
 if(-not $OutputDirectory){$OutputDirectory=if($Diagnostics){'dist-diagnostics'}else{'dist'}}
 New-Item -ItemType Directory -Force -Path 'build',$outputDirectory,'src/generated' | Out-Null
 node tools/embed-cursor.mjs src/generated/ui_cursor.hpp
 if ($LASTEXITCODE) { throw 'Cursor embedding failed' }
+node tools/generate-mod-exports.mjs
+if($LASTEXITCODE){throw 'Modloader exports generation failed'}
 node tools/embed-font.mjs
 if ($LASTEXITCODE) { throw 'Font embedding failed' }
 node tools/embed-logo.mjs
@@ -98,18 +103,24 @@ if($LASTEXITCODE){throw 'SnowDriftVS compilation failed'}
 & './build/shaderc.exe' 'shaders/grass_model.hlsl' 'src/generated/snow_drift_ps.hpp' 'SnowDriftPS' 'ps_3_0'
 if($LASTEXITCODE){throw 'SnowDriftPS compilation failed'}
 $imgui='vendor/imgui-1.92.9b'
-$sources=@('src/exports.cpp','src/generated/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/settings.cpp','src/runtime.cpp','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
+$sources=@('src/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/settings.cpp','src/runtime.cpp','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
     "$imgui/imgui.cpp","$imgui/imgui_draw.cpp","$imgui/imgui_tables.cpp","$imgui/imgui_widgets.cpp","$imgui/backends/imgui_impl_win32.cpp","$imgui/backends/imgui_impl_dx9.cpp")
 $options=@('-std=c++20','-Os','-static','-shared','-fno-rtti','-ffunction-sections','-fdata-sections','-DIMGUI_DISABLE_DEMO_WINDOWS','-DIMGUI_DISABLE_DEBUG_TOOLS','-DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD','-DIMGUI_USE_BGRA_PACKED_COLOR',"-I$imgui",'-Isrc','-Wall','-Wextra','-Wno-unused-parameter')
 $options+=$nativeAsmOptions
 if($Diagnostics){$options+='-DFENB_DIAGNOSTICS';$sources+='src/pipeline_probe.cpp'}
-& $cxx @options @sources 'src/d3d9.def' '-Wl,--gc-sections,--kill-at,--exclude-all-symbols' '-s' '-ld3d9' '-ldxguid' '-lcomctl32' '-ldwmapi' '-lgdi32' '-limm32' '-lbcrypt' '-lwinmm' '-o' "$outputDirectory/d3d9.dll"
+& $cxx @options @sources 'src/fenb.def' '-Wl,--gc-sections,--kill-at,--exclude-all-symbols' '-s' '-ld3d9' '-ldxguid' '-lcomctl32' '-ldwmapi' '-lgdi32' '-limm32' '-lbcrypt' '-lwinmm' '-o' "$outputDirectory/FENB.dll"
 if ($LASTEXITCODE) { throw 'FENB build failed' }
 Copy-Item -LiteralPath 'config/FENB.ini' -Destination "$outputDirectory/FENB.ini" -Force
 node tools/prepare-distribution.mjs $outputDirectory
 if ($LASTEXITCODE) { throw 'Distribution documentation generation failed' }
-Get-Item -LiteralPath "$outputDirectory/d3d9.dll" | Select-Object FullName,Length
+Get-Item -LiteralPath "$outputDirectory/FENB.dll" | Select-Object FullName,Length
 if ($Tests) {
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/mod_layout_test.cpp' '-o' 'build/mod-layout-test.exe'
+    if($LASTEXITCODE){throw 'Mod layout test build failed'}
+    & './build/mod-layout-test.exe'
+    if($LASTEXITCODE){throw 'Mod layout test failed'}
+    & './tests/mod_update_policy_test.ps1'
+    if($LASTEXITCODE){throw 'Modloader updater policy test failed'}
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/tree_test.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/tree-test.exe'
     if($LASTEXITCODE){throw 'Tree replacement test build failed'}
     & './build/tree-test.exe'
@@ -278,7 +289,7 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'UI test build failed'}
     & '.\build\ui-test.exe'
     if($LASTEXITCODE){throw 'UI interaction tests failed'}
-    & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File './tests/updater_test.ps1' -Binary (Join-Path $outputDirectory 'd3d9.dll')
+    & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File './tests/updater_test.ps1' -Binary (Join-Path $outputDirectory 'FENB.dll')
     if($LASTEXITCODE){throw 'Updater transaction tests failed'}
 
 }

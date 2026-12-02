@@ -84,7 +84,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.h
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" scene
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/smaa.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp" smaa
   DEPENDS shaderc shaders/scene.hlsl shaders/smaa.hlsl vendor/smaa/SMAA.hlsl)
-add_library(d3d9 SHARED src/exports.cpp src/generated/exports.cpp src/proxy.cpp src/generated/proxies.cpp
+add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp src/generated/proxies.cpp
   src/settings.cpp src/runtime.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp"
@@ -112,7 +112,7 @@ target_sources(d3d9 PRIVATE ${FENB_MATERIAL_SHADERS})
 target_include_directories(d3d9 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src "${IMGUI}")
 target_compile_definitions(d3d9 PRIVATE IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD IMGUI_USE_BGRA_PACKED_COLOR)
 target_link_libraries(d3d9 PRIVATE dxguid comctl32 dwmapi gdi32 imm32 bcrypt winmm)
-set_target_properties(d3d9 PROPERTIES PREFIX "")
+set_target_properties(d3d9 PROPERTIES PREFIX "" OUTPUT_NAME "FENB")
 if(FENB_DIAGNOSTICS)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/probe_depth.hpp"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
@@ -132,11 +132,11 @@ if(FENB_DIAGNOSTICS)
   target_link_libraries(d3d9 PRIVATE bcrypt)
 endif()
 if(MSVC)
-  target_sources(d3d9 PRIVATE src/d3d9-msvc.def)
+  target_sources(d3d9 PRIVATE src/fenb-msvc.def)
   target_compile_options(d3d9 PRIVATE /W4 /utf-8 /Gy /Gw)
   target_link_options(d3d9 PRIVATE /OPT:REF /OPT:ICF)
 else()
-  target_sources(d3d9 PRIVATE src/d3d9.def)
+  target_sources(d3d9 PRIVATE src/fenb.def)
   target_compile_options(d3d9 PRIVATE -Os -ffunction-sections -fdata-sections)
   target_link_options(d3d9 PRIVATE -static -Wl,--gc-sections,--kill-at,--exclude-all-symbols)
 endif()
@@ -181,6 +181,18 @@ target_sources(d3d9 PRIVATE src/grass.cpp "${FENB_GRASS_CATALOG}" ${FENB_GRASS_S
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(mod-layout-test tests/mod_layout_test.cpp)
+  target_include_directories(mod-layout-test PRIVATE src)
+  if(MSVC)
+    target_compile_options(mod-layout-test PRIVATE /UNDEBUG)
+  else()
+    target_link_options(mod-layout-test PRIVATE -static)
+  endif()
+  add_test(NAME mod-layout COMMAND mod-layout-test)
+  find_program(FENB_TEST_POWERSHELL NAMES pwsh powershell)
+  if(FENB_TEST_POWERSHELL)
+    add_test(NAME mod-update-policy COMMAND "${FENB_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/mod_update_policy_test.ps1")
+  endif()
   add_test(NAME grass-model-source COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/grass_model_test.mjs")
   set_tests_properties(grass-model-source PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_executable(tree-test tests/tree_test.cpp "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/trees.hpp")
@@ -402,7 +414,8 @@ if(BUILD_TESTING)
   add_test(NAME msaa-live-recovery COMMAND FENB-preview --aa-test)
   add_executable(hud-test tests/hud_test.cpp src/settings.cpp)
   target_include_directories(hud-test PRIVATE src)
-  target_link_libraries(hud-test PRIVATE d3d9 dxguid)
+  target_link_libraries(hud-test PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>" dxguid)
+  add_dependencies(hud-test d3d9)
   add_test(NAME hud-preservation COMMAND hud-test)
   add_executable(runtime-test tests/runtime_test.cpp src/runtime.cpp src/settings.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/grass.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"

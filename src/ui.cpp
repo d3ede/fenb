@@ -521,7 +521,7 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
         if (!update.version.empty() && update.state != UpdateState::Installed)
             ImGui::Text("%s  >  %s", FENBVersion, update.version.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Muted));
-        ImGui::TextWrapped("%s", Tr(UiText::UpdateSettingsSafe));
+        ImGui::TextWrapped("%s", Tr(update.modLayout ? UiText::ModUpdateHint : UiText::UpdateSettingsSafe));
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
         const float buttonWidth = width-40;
@@ -532,11 +532,11 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.32f,.26f,.40f,1));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.42f,.33f,.52f,1));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.49f,.39f,.60f,1));
-        if (update.state == UpdateState::Available) {
+        if (update.state == UpdateState::Available && !update.modLayout) {
             if (ImGui::Button(Label(UiText::UpdateInstall).c_str(), {buttonWidth,30})) {
                 if (flushSettings()) r.updater.install(r.settings.language);
             }
-        } else if (ready) {
+        } else if (ready && !update.modLayout) {
             if (ImGui::Button(Label(update.state == UpdateState::RollbackReady ? UiText::RollbackCloseGame : UiText::UpdateCloseGame).c_str(), {buttonWidth,30})) {
                 if (flushSettings()) r.closeForUpdate();
             }
@@ -544,7 +544,7 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
             if (ImGui::Button(Label(UiText::UpdateCheck).c_str(), {buttonWidth,30})) r.updater.check(r.settings.language);
         }
         ImGui::PopStyleColor(3);
-        if (update.rollback && !r.updater.busy()) {
+        if (update.rollback && !update.modLayout && !r.updater.busy()) {
             if (ImGui::Button(Label(UiText::UpdateRollback).c_str(), {buttonWidth,30})) {
                 if (flushSettings()) r.updater.rollback(r.settings.language);
             }

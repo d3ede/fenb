@@ -1,6 +1,6 @@
-# FENB 0.8b
+# FENB rendering and integration
 
-FENB is a graphics mod for Flyff, inspired by ENBSeries. It uses a Windows x86 Direct3D 9 proxy, C++20, precompiled shaders and a native Dear ImGui settings panel.
+FENB is a graphics mod for Flyff, inspired by ENBSeries. It uses a Windows x86 Direct3D 9 mod for flyff-modloader, C++20, precompiled shaders and a native Dear ImGui settings panel.
 
 ## Controls and profiles
 
@@ -310,7 +310,7 @@ then runs `node tools/verify-binary.mjs <built-dll>` before creating
 It does not publish a GitHub release or install files into a game directory.
 For publication, run it from the source revision being released.
 
-The ZIP contains exactly four files at its root: `d3d9.dll`, the shipped
+The current-source ZIP contains exactly four files: `mods/FENB.dll`, the shipped
 `FENB.ini`, `INSTALL.txt` (English first, then Russian) and `LICENSES.txt`.
 The packager verifies each archived payload against its source with SHA-256.
 It never includes the rest of `dist/`, so preview/test executables, logs,
@@ -343,3 +343,9 @@ The existing bounded surface replay recognizes paving/stone identities and exact
 Pools share the existing SSR pass and captured sky environment. Off-screen or occluded objects cannot be reconstructed. A separate bounded pass distorts the reflected image into rain rings in smooth pool interiors, validating the original receiver plane and destination depth before sampling. It reuses the two surface/composite targets and keeps both shaders within the DX9 Shader Model 3 instruction budget. Puddle reflections use the existing surface ray distance and detailed-quality controls. Native render state and HUD boundaries remain guarded.
 
 Diagnostic grass capture is opt-in and compiled only with `FENB_DIAGNOSTICS`. Create `FENB-grass.request` beside the diagnostic DLL to record three frames of the main perspective pass, exact texture identities and cached grass classifications, native alpha arguments, and bounded before/after color crops. Each frame includes a central crop of the FP32 ground/coverage and R32F contact maps. The existing 64 MiB payload limit applies, and water replay is skipped in this mode. `grass-frame.status` packs started, failed, winter, player-centered and enabled flags as bits 0–4. A frame with no grass initialization still records its status, allowing missing terrain recognition to be distinguished from an empty coverage map. Run `node tools/inspect-grass-capture.mjs <capture-directory> <ignored-output-directory>` to export native color BMPs, a coverage view and a JSON summary. This does not establish live-client correctness until a capture from the affected location has been inspected.
+
+## Modloader builds
+
+Default builds produce FENB.dll for mods/, with FlyffMod_WrapDirect3D9 and FlyffMod_WrapDirect3D9Ex filters (void WINAPI, owned interface pointer-to-pointer). The separate flyff-modloader owns game-root d3d9.dll and waits for mod discovery before filtering the first factory. FENB reuses its COM wrappers without runtime detours. DllMain only records the module handle. The module exports exactly the two filters; system DX9 exports belong only to the loader. Developer previews explicitly load the module and apply its filters to system factories. Game-root settings/profiles stay in place. The old updater's install/rollback operations are blocked in modloader builds; checking versions remains available. Migration from published proxy releases is manual. No game files are modified by a build.
+
+An explicit local compiler may be passed with `./build.ps1 -Tests -Compiler '<toolchain>/bin/i686-w64-mingw32-clang++.exe'`, which also supports isolated source snapshots. Modloader version checks use FENB-mod-update/ and a check-only worker; they never read legacy transaction/recovery state from FENB-update/ or replace the root DLL.

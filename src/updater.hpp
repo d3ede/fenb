@@ -9,6 +9,7 @@ struct UpdateStatus {
     UpdateState state = UpdateState::Idle;
     std::string version;
     bool rollback = false;
+    bool modLayout = false;
 };
 // Only local process creation / bounded status reads happen here. Network and file
 // transactions run in the embedded PowerShell worker, outside the rendering thread.

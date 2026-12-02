@@ -7,9 +7,11 @@ param(
     [long]$OwnerStart,
     [string]$InstalledMessage,
     [string]$RestoredMessage,
-    [string]$FailureMessage
+    [string]$FailureMessage,
+    [switch]$CheckOnly
 )
 $ErrorActionPreference='Stop'
+if($CheckOnly -and $Mode -notin @('Check','Library')) { throw 'Modloader updates are check-only' }
 
 function Version-Number([string]$Value) {
     if($Value -cnotmatch '^\d\.\d[a-h]$'){throw 'Invalid version'}
@@ -188,7 +190,7 @@ if($Mode -eq 'Library'){return}
 
 # The caller supplies its own DLL directory, not a remotely supplied filesystem path.
 $Root=[IO.Path]::GetFullPath($Root)
-$Work=Join-Path $Root 'FENB-update'
+$Work=Join-Path $Root $(if($CheckOnly){'FENB-mod-update'}else{'FENB-update'})
 [IO.Directory]::CreateDirectory($Work) | Out-Null
 $lock=$null
 try {
@@ -197,7 +199,7 @@ try {
 } catch { exit 3 }
 try {
     if($Mode -eq 'Check') {
-        if(Test-Path -LiteralPath (Join-Path $Work 'transaction.txt')) {
+        if(-not $CheckOnly -and (Test-Path -LiteralPath (Join-Path $Work 'transaction.txt'))) {
             Write-State 'RollbackReady'
             Wait-Owner
             $gameExited=$true
@@ -254,6 +256,6 @@ try {
     }
     exit 1
 } finally {
-    Clean-Temporary
+    if(-not $CheckOnly){Clean-Temporary}
     if($lock){$lock.Dispose()}
 }

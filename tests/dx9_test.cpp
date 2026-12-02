@@ -105,16 +105,16 @@ int main(int argc,char** argv) {
     auto dir=Directory(); auto config=dir+L"FENB.ini";
     Settings saved;saved.load(config);
     Settings test; test.openOnStart=!aaTest;test.exposure=.12f;test.save(config);
-    HMODULE dll=LoadLibraryW((dir+L"d3d9.dll").c_str());
+    HMODULE dll=LoadLibraryW((dir+L"FENB.dll").c_str());
     if(!Check(dll!=nullptr,"load local proxy"))return 2;
-    // Invoke a tail-jump forwarding export BEFORE creating a device (lazy loader / stdcall ABI).
-    using Begin=int(WINAPI*)(D3DCOLOR,LPCWSTR);using End=int(WINAPI*)();
-    auto begin=reinterpret_cast<Begin>(GetProcAddress(dll,"D3DPERF_BeginEvent"));
-    auto end=reinterpret_cast<End>(GetProcAddress(dll,"D3DPERF_EndEvent"));
-    if(Check(begin&&end,"performance exports")){begin(0,L"FENB smoke test");end();Check(true,"lazy export forwarding ABI");}
     using Create=IDirect3D9*(WINAPI*)(UINT);
-    auto create=reinterpret_cast<Create>(GetProcAddress(dll,"Direct3DCreate9"));
-    Com<IDirect3D9> d3d;d3d.p=create(D3D_SDK_VERSION);
+    wchar_t system[MAX_PATH]{};GetSystemDirectoryW(system,MAX_PATH);wcscat_s(system,L"\\d3d9.dll");
+    const auto native=LoadLibraryExW(system,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto create=reinterpret_cast<Create>(GetProcAddress(native,"Direct3DCreate9"));
+    using Wrap=void(WINAPI*)(IDirect3D9**);
+    const auto wrap=reinterpret_cast<Wrap>(GetProcAddress(dll,"FlyffMod_WrapDirect3D9"));
+    if(!Check(wrap!=nullptr,"modloader factory filter")) return 3;
+    Com<IDirect3D9> d3d;d3d.p=create(D3D_SDK_VERSION);wrap(&d3d.p);
     if(!Check(d3d.p!=nullptr,"Direct3DCreate9"))return 3;
     IUnknown* identity=nullptr;d3d->QueryInterface(IID_IUnknown,(void**)&identity);
     Check(identity==d3d.p,"root COM identity");Drop(identity);
@@ -270,9 +270,13 @@ int main(int argc,char** argv) {
     Drop(texture.p);Drop(dev.p);
     Check(true,"device and UI teardown completed");
     using CreateEx=HRESULT(WINAPI*)(UINT,IDirect3D9Ex**);
-    auto createEx=reinterpret_cast<CreateEx>(GetProcAddress(dll,"Direct3DCreate9Ex"));
+    auto createEx=reinterpret_cast<CreateEx>(GetProcAddress(native,"Direct3DCreate9Ex"));
+    using WrapEx=void(WINAPI*)(IDirect3D9Ex**);
+    const auto wrapEx=reinterpret_cast<WrapEx>(GetProcAddress(dll,"FlyffMod_WrapDirect3D9Ex"));
+    Check(wrapEx!=nullptr,"modloader Ex factory filter");
     Com<IDirect3D9Ex> ex;
     if(createEx&&SUCCEEDED(createEx(D3D_SDK_VERSION,ex.out()))){
+        if(wrapEx) wrapEx(&ex.p);
         Com<IDirect3DDevice9Ex> dx;
         hr=ex->CreateDeviceEx(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,nullptr,dx.out());
         if(Check(SUCCEEDED(hr),"CreateDeviceEx")){
