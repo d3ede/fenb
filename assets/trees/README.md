@@ -8,8 +8,8 @@ and snow coverage where applicable. The rounded, autumn and tall Flaris
 tree families use the more defined painted bark. Other ordinary Flaris
 trees use painted plates blended with the grain of their stock textures.
 
-The 69 DDS inputs contain complete mip chains. Opaque bark uses DXT1 and the
-cutout branch, leaf and vine atlases use DXT5. They total 5,166,016 bytes
+The 91 DDS inputs contain complete mip chains. Opaque bark uses DXT1 and the
+cutout branch, leaf and vine atlases use DXT5. They total 6,785,880 bytes
 including DDS headers. The thirteen ordinary bark atlases retain distinct
 patterns and color grades. The new leaf artwork keeps the tree families'
 green, olive, bronze and copper palettes. Leaf masks keep the denser inner
@@ -19,10 +19,13 @@ coverage through minification.
 The catalog lists a second pattern
 for four shared bark replacements and one shared leaf replacement. The object's world
 position selects the pattern in those cases.
-The optional Alternate style switch selects the two `flaris-01-style`
-textures for MaCoPrTr01 in Flaris. The catalog matches the native material
-identity and draw range, since MaCoPrTr02 shares the same original bark atlas.
-The area check excludes a dungeon model with identical material draw ranges.
+The optional Alternate style switch covers all 12 tree models placed in Flaris,
+including willow vines, exposed roots and deadwood. It retains the original
+leaf masks at every mip level. Each catalog style lists its draw ranges across
+the model's LODs, so shared native atlases can select a model-specific
+replacement. The two conifers with identical bark draws share their style
+bark atlas and have separate needle palettes. Winter foliage takes priority.
+The area check excludes trees elsewhere, including a dungeon copy.
 `tools/trees.json` maps exact original compressed and ARGB8 upload identities to
 these assets. `node tools/embed-trees.mjs` regenerates the tracked embedded
 data and identity catalog. Production has no D3DX, image decoder or external

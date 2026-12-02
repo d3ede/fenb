@@ -79,12 +79,13 @@ class TreeFX {
     IDirect3DTexture9 *styleTexture(unsigned index, const SurfaceDraw &draw) {
         if (!draw.indexed || draw.type != D3DPT_TRIANGLELIST || draw.baseVertex || draw.minVertex)
             return nullptr;
-        // The native bark upload is shared by MaCoPrTr01 and MaCoPrTr02.
-        // Match the material draw range for MaCoPrTr01 at all three LODs.
-        for (const auto &style : TreeStyles)
-            if (style.source == index && style.vertices == draw.vertices &&
-                style.firstIndex == draw.first && style.triangles == draw.primitives)
-                return replacement(style.replacement);
+        // Shared native atlases can have different replacements by model and LOD.
+        auto style = std::lower_bound(std::begin(TreeStyles), std::end(TreeStyles), index,
+            [](const TreeStyle &entry, unsigned source) { return entry.source < source; });
+        for (; style != std::end(TreeStyles) && style->source == index; ++style)
+            if (style->vertices == draw.vertices && style->firstIndex == draw.first &&
+                style->triangles == draw.primitives)
+                return replacement(style->replacement);
         return nullptr;
     }
   public:
