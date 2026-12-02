@@ -56,6 +56,7 @@ struct Settings {
     bool hideDecorativeEffects = false, hideSkillEffects = false, hidePetEffects = false;
     bool renderPlayers = true, renderMonsters = true, renderPets = true;
     float playerDrawDistance = 0, monsterDrawDistance = 0, petDrawDistance = 0;
+    float playerDrawPercent = 100, monsterDrawPercent = 100, petDrawPercent = 100;
     float shopSignDistance = 40;
     bool timeOverride = false, freezeTime = true, weatherOverride = false;
     float timeMinutes = 720, weatherIntensity = 100;

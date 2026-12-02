@@ -150,6 +150,7 @@ void Theme() {
     s.Colors[ImGuiCol_ModalWindowDimBg] = {.03f, .03f, .04f, .45f};
 }
 void Tip(const char *text, ImGuiHoveredFlags flags = ImGuiHoveredFlags_None) {
+    if(!text || !*text)return;
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | flags)) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(300);

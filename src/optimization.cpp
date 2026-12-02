@@ -101,7 +101,7 @@ Owner owner(const void *object) {
     const auto ai=field<DWORD>(actor,0x18c);
     return ai==5 || ai==9 ? Owner::Pet : Owner::Other;
 }
-bool hideSfx(const EffectsBinding &binding,const Settings &settings,void *effect,void *player=nullptr,bool actors=false) {
+bool hideSfx(const EffectsBinding &binding,const Settings &settings,void *effect,void *player=nullptr,bool actors=false,const float *ranges=nullptr,int quality=-1) {
     if(!effect || !binding.owners() || field<DWORD>(effect,0x170)!=3)return false;
     if(!settings.hidePetEffects && !settings.hideDecorativeEffects && !settings.hideSkillEffects &&
        !(actors&&actor_visibility::changed(settings)))return false;
@@ -109,7 +109,7 @@ bool hideSfx(const EffectsBinding &binding,const Settings &settings,void *effect
     // Detached/retargeted effects can retain a destination after their source
     // is unavailable. A valid monster source must not become a player effect.
     if(!actor)actor=resolveActor(binding,field<uint32_t>(effect,0x5fc));
-    if(actors && !actor_visibility::visible(settings,actor,player))return true;
+    if(actors && !actor_visibility::visible(settings,actor,player,ranges,quality))return true;
     const auto kind=owner(actor);
     if(kind==Owner::Pet)return settings.hidePetEffects;
     if(kind!=Owner::Player)return false;
@@ -120,17 +120,19 @@ struct EffectContext {
     const Settings &settings;
     void *player=nullptr;
     bool actors=false;
+    const float *ranges=nullptr;
+    int quality=-1;
 };
 thread_local const EffectContext *effectContext=nullptr;
 struct OwnerScope {
     const EffectContext *previous=effectContext;
     EffectContext context;
-    OwnerScope(const EffectsBinding &binding,const Settings &settings,void *player=nullptr,bool actors=false):
-        context{binding,settings,player,actors} { effectContext=&context; }
+    OwnerScope(const EffectsBinding &binding,const Settings &settings,void *player=nullptr,bool actors=false,const float *ranges=nullptr,int quality=-1):
+        context{binding,settings,player,actors,ranges,quality} { effectContext=&context; }
     ~OwnerScope(){effectContext=previous;}
 };
 void __fastcall sfxRenderHook(void *effect,void *,void *device) {
-    if(effectContext && hideSfx(effectContext->binding,effectContext->settings,effect,effectContext->player,effectContext->actors))return;
+    if(effectContext && hideSfx(effectContext->binding,effectContext->settings,effect,effectContext->player,effectContext->actors,effectContext->ranges,effectContext->quality))return;
     auto *table=field<void **>(effect,0);
     reinterpret_cast<Render>(table[9])(effect,device);
 }
@@ -153,7 +155,9 @@ struct ActorBinding {
     void **data=nullptr,**player=nullptr;
     int *size=nullptr;
     const float *distances=nullptr;
-    explicit operator bool() const { return sortCall&&sort&&compare&&data&&player&&size&&distances; }
+    unsigned char *distanceCompare=nullptr;
+    const int *distanceQuality=nullptr;
+    explicit operator bool() const { return sortCall&&sort&&compare&&data&&player&&size&&distances&&distanceCompare&&distanceQuality; }
     float maximum() const { return distances?*std::max_element(distances,distances+12):400.f; }
 };
 DWORD findInside(const client_detail::Image &scan,DWORD start,DWORD length,const char *pattern) {
@@ -170,6 +174,7 @@ DWORD findInside(const client_detail::Image &scan,DWORD start,DWORD length,const
     return result;
 }
 ActorBinding discoverActors(const EffectsBinding &effects) {
+    if(!FENB_NATIVE_X86_ASM)return {};
     if(!effects.owners())return {};
     const auto module=native_patch::image();auto *base=reinterpret_cast<unsigned char *>(module);
     client_detail::Image scan(module);
@@ -181,9 +186,15 @@ ActorBinding discoverActors(const EffectsBinding &effects) {
     const DWORD peaceful=scan.find("33 C0 83 B9 E8 06 00 00 01 0F 94 C0 C3 CC CC CC");
     const DWORD distanceCheck=findInside(scan,render,8192,"D1 E9 83 E1 03 8D 04 81 0F 2F 04 85 ?? ?? ?? ?? 0F 86");
     const DWORD distances=distanceCheck?scan.relative(scan.value(distanceCheck+12)):0;
+    const DWORD quality=distanceCheck?scan.relative(scan.value(distanceCheck-4)):0;
+    // At this exact instruction ESI is the object, EAX the 3x4 table index,
+    // and XMM0 the camera distance just published to CObj::m_fDist.
+    if(!distanceCheck || !scan.bytes(distanceCheck-58,"F3 0F 11 86 CC 02 00 00") ||
+       !scan.bytes(distanceCheck-24,"8B 86 78 01 00 00 8B 80 90 00 00 00 0F B6 88 81 00 00 00 A1"))return {};
     if(sort<render || sort-render>8192 || !limit || limit<render || limit>=sort || sort-limit>512 ||
        !peaceful || !scan.bytes(sort-5,"68") || publish<=sort || publish-sort>64 ||
-       !distances || !scan.section(distances,12*sizeof(float),IMAGE_SCN_MEM_READ,IMAGE_SCN_MEM_EXECUTE))return {};
+       !distances || !scan.section(distances,12*sizeof(float),IMAGE_SCN_MEM_READ,IMAGE_SCN_MEM_EXECUTE) ||
+       !quality || !scan.section(quality,sizeof(int),IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE))return {};
     std::array<float,12> ranges{};
     if(!scan.read(distances,ranges.data(),sizeof(ranges)) ||
        std::any_of(ranges.begin(),ranges.end(),[](float value){return !std::isfinite(value)||value<1||value>1000;}))return {};
@@ -198,14 +209,14 @@ ActorBinding discoverActors(const EffectsBinding &effects) {
        !scan.bytes(target,"8B FF 55 8B EC 81 EC 18 01 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 45 08"))return {};
     return {base+sort+13,reinterpret_cast<Sort>(base+target),reinterpret_cast<Compare>(base+compare),
         reinterpret_cast<void **>(base+data),reinterpret_cast<void **>(native_binding::cached.address(0x842168)),
-        reinterpret_cast<int *>(base+count),reinterpret_cast<const float *>(base+distances)};
+        reinterpret_cast<int *>(base+count),reinterpret_cast<const float *>(base+distances),base+distanceCheck+8,reinterpret_cast<const int *>(base+quality)};
 }
 struct Filter {
     Binding binding;
     void **original=nullptr;
     int count=0;
     std::array<void *,4096> visible{};
-    Filter(Binding b,const Settings &s,bool actors=false):binding(b) {
+    Filter(Binding b,const Settings &s,bool actors=false,const float *ranges=nullptr,int quality=-1):binding(b) {
         if(!b || (!s.limitShopSigns&&!(actors&&actor_visibility::changed(s))) ||
            !*b.player || *b.size<0 || *b.size>4096 || (*b.size&&!*b.data))return;
         auto *player=*b.player;
@@ -218,7 +229,7 @@ struct Filter {
             auto *object=text?field<void *>(text,0x78):nullptr;
             bool keep=true;
             if(object && object!=player) {
-                if(actors)keep=actor_visibility::visible(s,object,player);
+                if(actors)keep=actor_visibility::visible(s,object,player,ranges,quality);
                 if(range&&keep) {
                 const auto *p=reinterpret_cast<const float *>(static_cast<unsigned char *>(object)+0x160);
                 const double x=double(p[0])-eye[0],y=double(p[1])-eye[1],z=double(p[2])-eye[2];
@@ -248,19 +259,76 @@ State &state() { static State value;return value; }
 Settings combined(const std::map<const Optimization *,Settings> &owners) {
     Settings result;
     const auto distance=[](float &value,float next){if(next>0)value=value>0?std::min(value,next):next;};
+    const auto percent=[](float &value,float next){if(next!=100)value=value!=100?std::min(value,next):next;};
     for(const auto &[key,s]:owners) {
         if(s.limitShopSigns){result.shopSignDistance=result.limitShopSigns?std::min(result.shopSignDistance,s.shopSignDistance):s.shopSignDistance;result.limitShopSigns=true;}
         result.hideDecorativeEffects|=s.hideDecorativeEffects;result.hideSkillEffects|=s.hideSkillEffects;result.hidePetEffects|=s.hidePetEffects;
         result.renderPlayers&=s.renderPlayers;result.renderMonsters&=s.renderMonsters;result.renderPets&=s.renderPets;
         distance(result.playerDrawDistance,s.playerDrawDistance);distance(result.monsterDrawDistance,s.monsterDrawDistance);distance(result.petDrawDistance,s.petDrawDistance);
+        percent(result.playerDrawPercent,s.playerDrawPercent);percent(result.monsterDrawPercent,s.monsterDrawPercent);percent(result.petDrawPercent,s.petDrawPercent);
     }
     return result;
+}
+uint32_t __fastcall actorDistanceHook(void *object,unsigned index) {
+    const float native=state().actors.distances[index];
+    const float limit=effectContext&&effectContext->actors ?
+        actor_visibility::cullDistance(effectContext->settings,object,effectContext->player,native):native;
+    uint32_t bits;std::memcpy(&bits,&limit,sizeof(bits));return bits;
+}
+#if FENB_NATIVE_X86_ASM
+// Replace the complete eight-byte COMISS. Retain all live integer/SSE
+// registers and reproduce its flags for the untouched native JBE.
+__declspec(naked) void actorDistanceThunk() {
+    __asm {
+        pushad
+        mov ebp,esp
+        and esp,-16
+        sub esp,144
+        movups [esp],xmm0
+        movups [esp+16],xmm1
+        movups [esp+32],xmm2
+        movups [esp+48],xmm3
+        movups [esp+64],xmm4
+        movups [esp+80],xmm5
+        movups [esp+96],xmm6
+        movups [esp+112],xmm7
+        mov ecx,esi
+        mov edx,eax
+        call actorDistanceHook
+        mov [esp+128],eax
+        movups xmm0,[esp]
+        movups xmm1,[esp+16]
+        movups xmm2,[esp+32]
+        movups xmm3,[esp+48]
+        movups xmm4,[esp+64]
+        movups xmm5,[esp+80]
+        movups xmm6,[esp+96]
+        movups xmm7,[esp+112]
+        comiss xmm0,[esp+128]
+        mov esp,ebp
+        popad
+        ret
+    }
+}
+#endif
+bool patchActorDistance(native_patch::Set &patches,const ActorBinding &actors) {
+#if FENB_NATIVE_X86_ASM
+    unsigned char expected[8]={0x0f,0x2f,0x04,0x85};
+    const auto table=reinterpret_cast<uintptr_t>(actors.distances);
+    std::memcpy(expected+4,&table,4);
+    unsigned char replacement[8]={0xe8,0,0,0,0,0x90,0x90,0x90};
+    const uint32_t offset=uint32_t(reinterpret_cast<uintptr_t>(&actorDistanceThunk)-reinterpret_cast<uintptr_t>(actors.distanceCompare)-5);
+    std::memcpy(replacement+1,&offset,4);
+    return patches.add(actors.distanceCompare,expected,replacement,sizeof(expected));
+#else
+    return false;
+#endif
 }
 void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare compare) {
     const auto &binding=state().actors;
     if(effectContext&&effectContext->actors&&objects==binding.data&&stride==sizeof(void *)&&
        count<=5000&&*binding.size==int(count)&&compare==binding.compare) {
-        count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player);
+        count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player,effectContext->ranges,effectContext->quality);
         *binding.size=int(count);
     }
     binding.sort(objects,count,stride,compare);
@@ -277,7 +345,7 @@ void __fastcall renderHook(void *dialog,void *,void *render2D) {
         if(filter)shared.rendering=true;
     }
     if(filter) {
-        { Filter scope(shared.binding,settings,bool(shared.actors));shared.binding.render(dialog,render2D); }
+        { Filter scope(shared.binding,settings,bool(shared.actors),shared.actors.distances,shared.actors?*shared.actors.distanceQuality:-1);shared.binding.render(dialog,render2D); }
         std::lock_guard lock(shared.mutex);shared.rendering=false;
     } else shared.binding.render(dialog,render2D);
 }
@@ -292,7 +360,7 @@ void __fastcall effectsHook(void *world,void *,void *font) {
     }
     if(apply) {
         {EffectsScope scope(shared.effects,settings);OwnerScope owners(shared.effects,settings,
-            shared.actors?*shared.actors.player:nullptr,bool(shared.actors));shared.effects.render(world,font);}
+            shared.actors?*shared.actors.player:nullptr,bool(shared.actors),shared.actors.distances,shared.actors?*shared.actors.distanceQuality:-1);shared.effects.render(world,font);}
         std::lock_guard lock(shared.mutex);shared.effectsRendering=false;
     } else shared.effects.render(world,font);
 }
@@ -341,7 +409,8 @@ void Optimization::update(const Settings &settings) {
             unsigned char expected[5];std::memcpy(expected,s.actors.sortCall,5);
             int32_t displacement=0;std::memcpy(&displacement,expected+1,4);
             valid=expected[0]==0xe8&&reinterpret_cast<uintptr_t>(s.actors.sortCall)+5+displacement==reinterpret_cast<uintptr_t>(s.actors.sort)&&
-                s.effectPatches.call(s.actors.sortCall,expected,reinterpret_cast<void *>(&optimization_detail::actorSortHook));
+                s.effectPatches.call(s.actors.sortCall,expected,reinterpret_cast<void *>(&optimization_detail::actorSortHook))&&
+                optimization_detail::patchActorDistance(s.effectPatches,s.actors);
         }
         if(valid&&s.effectPatches.apply()){s.effectsInstalled=true;s.thread=GetCurrentThreadId();}
         else s.effectPatches.clear();

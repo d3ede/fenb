@@ -133,20 +133,29 @@ int main() {
         CHECK(!opt.limitShopSigns&&opt.shopSignDistance==40);
         CHECK(!opt.hideDecorativeEffects&&!opt.hideSkillEffects&&!opt.hidePetEffects);
         CHECK(opt.renderPlayers&&opt.renderMonsters&&opt.renderPets&&opt.playerDrawDistance==0&&opt.monsterDrawDistance==0&&opt.petDrawDistance==0);
+        CHECK(opt.playerDrawPercent==100&&opt.monsterDrawPercent==100&&opt.petDrawPercent==100);
         opt.renderPlayers=opt.renderMonsters=opt.renderPets=false;
         opt.playerDrawDistance=125;opt.monsterDrawDistance=250;opt.petDrawDistance=35;
+        opt.playerDrawPercent=200;opt.monsterDrawPercent=150;opt.petDrawPercent=50;
         opt.hideDecorativeEffects=opt.hideSkillEffects=opt.hidePetEffects=true;
         opt.limitShopSigns=true;opt.shopSignDistance=25;opt.language=Language::Portuguese;
         for(int i=0;i<BuiltInPresetCount;++i){opt.preset(i);CHECK(opt.limitShopSigns&&opt.shopSignDistance==25&&opt.language==Language::Portuguese&&opt.hideDecorativeEffects&&opt.hideSkillEffects&&opt.hidePetEffects);}
         CHECK(!opt.renderPlayers&&!opt.renderMonsters&&!opt.renderPets&&opt.playerDrawDistance==125&&opt.monsterDrawDistance==250&&opt.petDrawDistance==35);
+        CHECK(opt.playerDrawPercent==200&&opt.monsterDrawPercent==150&&opt.petDrawPercent==50);
         CHECK(opt.save(L"build/optimization-settings.ini"));
         Settings restored;CHECK(restored.load(L"build/optimization-settings.ini"));
         CHECK(restored==opt);
+        opt.playerDrawPercent=std::numeric_limits<float>::quiet_NaN();opt.monsterDrawPercent=-5;opt.petDrawPercent=500;
+        opt.sanitize();CHECK(opt.playerDrawPercent==100&&opt.monsterDrawPercent==1&&opt.petDrawPercent==200);
         opt.playerDrawDistance=std::numeric_limits<float>::infinity();opt.monsterDrawDistance=-1;opt.petDrawDistance=2000;
         opt.sanitize();CHECK(opt.playerDrawDistance==0&&opt.monsterDrawDistance==0&&opt.petDrawDistance==1000);
         opt.shopSignDistance=std::numeric_limits<float>::quiet_NaN();opt.sanitize();CHECK(opt.shopSignDistance==40);
         opt.shopSignDistance=200;opt.sanitize();CHECK(opt.shopSignDistance==100);
         opt.shopSignDistance=-5;opt.sanitize();CHECK(opt.shopSignDistance==5);
+        FILE *legacy=_wfopen(L"build/optimization-settings.ini",L"wb");CHECK(legacy);
+        CHECK(fputs("[Optimization]\nplayer_draw_distance=125\nmonster_draw_distance=250\npet_draw_distance=35\n",legacy)>=0&&fclose(legacy)==0);
+        CHECK(restored.load(L"build/optimization-settings.ini")&&restored.playerDrawDistance==125&&restored.monsterDrawDistance==250&&restored.petDrawDistance==35);
+        CHECK(restored.playerDrawPercent==100&&restored.monsterDrawPercent==100&&restored.petDrawPercent==100);
         DeleteFileW(L"build/optimization-settings.ini");
     }
     {

@@ -34,6 +34,7 @@ int wmain(int argc,wchar_t **argv) {
     if(!actors){puts("FAIL: actor render-list ABI discovery");return 7;}
     if(!std::isfinite(actors.maximum())||actors.maximum()<1||actors.maximum()>1000){puts("FAIL: native actor-distance maximum");return 8;}
     printf("Native actor draw-distance maximum: %.0f\n",actors.maximum());
+    std::array<float,12> nativeRanges{};std::memcpy(nativeRanges.data(),actors.distances,sizeof(nativeRanges));
     std::array<std::array<unsigned char,5>,2> calls{};
     bool effectsInstalled=true;
     for(size_t i=0;i<2;++i){std::memcpy(calls[i].data(),effects.calls[i],5);effectsInstalled&=patches.call(effects.calls[i],calls[i].data(),reinterpret_cast<void *>(&optimization_detail::effectsHook));}
@@ -46,6 +47,11 @@ int wmain(int argc,wchar_t **argv) {
     const bool actorInstalled=patches.call(actors.sortCall,sortCall,reinterpret_cast<void *>(&optimization_detail::actorSortHook))&&patches.apply();
     patches.clear();
     const bool actorRestored=!std::memcmp(sortCall,actors.sortCall,5);
+    std::array<unsigned char,8> distanceCompare{};std::memcpy(distanceCompare.data(),actors.distanceCompare,8);
+    const bool distanceInstalled=optimization_detail::patchActorDistance(patches,actors)&&patches.apply();
+    patches.clear();
+    const bool distanceRestored=!std::memcmp(distanceCompare.data(),actors.distanceCompare,8);
+    printf("Actor distance comparison: installed=%d restored=%d. Native range table unchanged.\n",distanceInstalled,distanceRestored);
     bool effectsRestored=true;
     for(size_t i=0;i<2;++i)effectsRestored&=!std::memcmp(calls[i].data(),effects.calls[i],5);
     effectsRestored&=!std::memcmp(sfxCall,effects.sfxCall,5);
@@ -109,11 +115,17 @@ int wmain(int argc,wchar_t **argv) {
         pets=Settings{};option.update(pets);
         coexist=coexist&&!optimization_detail::state().effectsInstalled&&!optimization_detail::state().installed&&
             !std::memcmp(sortCall,actors.sortCall,5)&&native_hybrid::installed&&native_background::installed;
+        pets.monsterDrawPercent=200;option.update(pets);
+        coexist=coexist&&optimization_detail::state().effectsInstalled&&actors.distanceCompare[0]==0xe8&&
+            !std::memcmp(actors.distances,nativeRanges.data(),sizeof(nativeRanges));
+        pets=Settings{};option.update(pets);
+        coexist=coexist&&!optimization_detail::state().effectsInstalled&&!optimization_detail::state().installed&&
+            !std::memcmp(distanceCompare.data(),actors.distanceCompare,8);
     }
     native_background::uninstall();native_hybrid::uninstall();
     printf("Pet filters with native FPS/background hooks: installed and removed independently=%d.\n",coexist);
     printf("Native effects ABI: install=%d restored=%d changed-skill-field-rejected=%d unknown-stack-rejected=%d. No game callback executed.\n",effectsInstalled,effectsRestored,effectsRejected,stackRejected);
     native_patch::imageOverride=nullptr;FreeLibrary(image);
     printf("Shop-sign ABI: install=%d restored=%d changed-layout-rejected=%d restored-layout-accepted=%d. No game callback executed.\n",installed,restored,rejected,acceptedAgain);
-    return installed&&restored&&rejected&&acceptedAgain&&effectsInstalled&&effectsRestored&&effectsRejected&&stackRejected&&ownerGuardRejected&&coexist&&actorInstalled&&actorRestored&&actorGuardRejected&&rangeGuardRejected?0:1;
+    return installed&&restored&&rejected&&acceptedAgain&&effectsInstalled&&effectsRestored&&effectsRejected&&stackRejected&&ownerGuardRejected&&coexist&&actorInstalled&&actorRestored&&actorGuardRejected&&rangeGuardRejected&&distanceInstalled&&distanceRestored?0:1;
 }

@@ -84,6 +84,9 @@ void Settings::sanitize() {
     range(playerDrawDistance,0,1000,0);
     range(monsterDrawDistance,0,1000,0);
     range(petDrawDistance,0,1000,0);
+    range(playerDrawPercent,1,200,100);
+    range(monsterDrawPercent,1,200,100);
+    range(petDrawPercent,1,200,100);
     weatherType = std::clamp(weatherType, 0, 2);
     range(threshold, 0, 1, .72f);
     range(knee, .001f, .5f, .15f);
@@ -192,6 +195,9 @@ bool Settings::load(const std::wstring &path) {
         READ_FLOAT("player_draw_distance", playerDrawDistance)
         READ_FLOAT("monster_draw_distance", monsterDrawDistance)
         READ_FLOAT("pet_draw_distance", petDrawDistance)
+        READ_FLOAT("player_draw_percent", playerDrawPercent)
+        READ_FLOAT("monster_draw_percent", monsterDrawPercent)
+        READ_FLOAT("pet_draw_percent", petDrawPercent)
         READ_FLOAT("shop_sign_distance", shopSignDistance)
         READ_BOOL("custom_cursor", customCursor)
         READ_BOOL("interface_motion", interfaceMotion)
@@ -299,6 +305,8 @@ bool Settings::save(const std::wstring &path) const {
     if(fprintf(file,"render_players=%d\nrender_monsters=%d\nrender_pets=%d\n"
         "player_draw_distance=%.6f\nmonster_draw_distance=%.6f\npet_draw_distance=%.6f\n",
         renderPlayers,renderMonsters,renderPets,playerDrawDistance,monsterDrawDistance,petDrawDistance)<0)ok=false;
+    if(fprintf(file,"player_draw_percent=%.6f\nmonster_draw_percent=%.6f\npet_draw_percent=%.6f\n",
+        playerDrawPercent,monsterDrawPercent,petDrawPercent)<0)ok=false;
     if (fprintf(file, "\n[Interface]\ncustom_cursor=%d\ninterface_motion=%d\n",
                 customCursor, interfaceMotion) < 0)
         ok = false;
@@ -338,6 +346,7 @@ void Settings::preserveControls(const Settings &source) {
     KEEP(hideDecorativeEffects) KEEP(hideSkillEffects) KEEP(hidePetEffects)
     KEEP(renderPlayers) KEEP(renderMonsters) KEEP(renderPets)
     KEEP(playerDrawDistance) KEEP(monsterDrawDistance) KEEP(petDrawDistance)
+    KEEP(playerDrawPercent) KEEP(monsterDrawPercent) KEEP(petDrawPercent)
     KEEP(openOnStart) KEEP(unlockFps) KEEP(backgroundActivity) KEEP(preciseWaterDepth) KEEP(msaaSamples) KEEP(panelPage) KEEP(language)
         KEEP(timeOverride) KEEP(timeMinutes) KEEP(freezeTime) KEEP(weatherOverride) KEEP(weatherType)
             KEEP(weatherIntensity)
