@@ -73,6 +73,7 @@ HRESULT __fastcall MoveHook(void *application, void *) {
     float *elapsed = nullptr;
     bool resetPresentation=false;
     bool nativeFrame=false;
+    bool fallbackFrame=false;
     int64_t nativeNow=0;
     {
         std::lock_guard lock(hookMutex);
@@ -95,6 +96,7 @@ HRESULT __fastcall MoveHook(void *application, void *) {
                 } else if(s->nativeHybrid && native_hybrid::installed) {
                     nativeFrame=true;nativeNow=now;elapsed=s->binding.frameElapsed;
                 } else {
+                    fallbackFrame=true;nativeNow=now;
                     steps = s->scheduler.advance(now, s->frequency);
                     visual_animation::renderPhase = s->scheduler.fraction(s->frequency);
                     presentation_clock::sample(now,s->frequency,visual_animation::renderPhase,s->scheduler.discontinuous());
@@ -111,6 +113,7 @@ HRESULT __fastcall MoveHook(void *application, void *) {
         }
     }
     if(resetPresentation) {
+        native_layer_time::reset();
         visual_camera::resetTimeline();
         visual_animation::resetTimeline();
     }
@@ -127,6 +130,7 @@ HRESULT __fastcall MoveHook(void *application, void *) {
         return native_hybrid::run(application,elapsed,nativeNow,s->frequency,original,
             [&]() { return hookedState.load()==s; },native_background::pumping);
     }
+    if(fallbackFrame)native_layer_time::advanceFallback(nativeNow,s->frequency);
     // No lock across game code: FrameMove can receive packets and recreate DX9 devices.
     const float renderElapsed = *elapsed;
     HRESULT result = S_OK;
@@ -246,7 +250,10 @@ void FpsLimiter::update(bool unlock,bool background) {
             if(!s.owners) {
                 s.originalFlag=*b.enabled;s.scheduler.reset();presentation_clock::reset();
                 s.nativeHybrid=native_hybrid::install();
-                if(!s.nativeHybrid) { visual_animation::install();visual_camera::install(); }
+                if(!s.nativeHybrid) {
+                    visual_animation::install();visual_camera::install();
+                    if(!native_layer_time::install())Log("FPS fallback: cloud-layer timing ABI guard rejected; native cloud rendering retained.");
+                }
                 Log(s.nativeHybrid ? "FPS unlock: native hybrid delta-time loop installed; render limiter released."
                     : "FPS unlock: native hybrid unavailable; fixed 16 ms simulation with native actor positions installed.");
             }
@@ -254,6 +261,7 @@ void FpsLimiter::update(bool unlock,bool background) {
         } else if(!--s.owners) {
             visual_camera::uninstall();visual_animation::uninstall();
             if(s.nativeHybrid) { native_hybrid::uninstall();s.nativeHybrid=false; }
+            else native_layer_time::uninstall();
             *b.lastTick=timeGetTime();*b.elapsed=0;InterlockedExchange(b.enabled,s.originalFlag);
             s.scheduler.reset();presentation_clock::reset();
             Log("FPS unlock: native simulation and render pacing restored.");

@@ -23,6 +23,20 @@ int main() {
         time.ticks=1;offsets[0]=.1f;native_layer_time::beginFrame(time);assert(std::abs(offsets[0]-.1002f)<1e-7);
         native_layer_time::uninstall();assert(offsets[0]>.1f);
     }
+    for(int fps:{30,60,144,240,500,1000}) {
+        for(size_t i=0;i<6;++i) {
+            offsets[i]=i%2?-.5f:.25f;
+            native_layer_time::offsets[i]=offsets+i;native_layer_time::increments[i]=increment+i;
+        }
+        native_layer_time::installed=true;native_layer_time::reset();
+        for(int frame=0;frame<=2*fps;++frame) {
+            const auto now=int64_t(frame)*1000000/fps;
+            native_layer_time::advanceFallback(now,1000000);
+            native_layer_time::advanceFallback(now,1000000); // Zero elapsed time cannot advance a repeated pass.
+        }
+        for(size_t i=0;i<6;++i)assert(std::abs(offsets[i]-((i%2?-.5:.25)+126.0*increment[i]))<1e-7);
+        native_layer_time::uninstall();
+    }
     assert(!native_layer_time::install());
     puts("Native cloud-layer timing: elapsed-time drift at 30..1000 FPS, repeated passes, phase continuity, reset and inactive/thread guards passed.");
 }

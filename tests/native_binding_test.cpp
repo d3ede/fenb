@@ -8,12 +8,14 @@
 #include "native_hybrid.hpp"
 #include "visual_camera.hpp"
 #include "fps_limiter.hpp"
+#include "environment.hpp"
 #if __has_include("native_sfx_follow.hpp")
 #include "native_sfx_follow.hpp"
 #define FENB_BINDING_SFX 1
 #endif
 #include <cstdio>
 #include <vector>
+#include <bit>
 
 void Log(const char *message) { std::printf("%s\n",message); }
 namespace {
@@ -124,6 +126,9 @@ bool rejectionAndMutableData(HMODULE image) {
     const auto ownedEffectCall=native_binding::cached.rva(0x33763f)+1;
     const auto cloudStore=native_binding::cached.rva(0x3897ef)+4;
     const auto terrainCloudStore=native_binding::cached.rva(0x2f8d94)+4;
+    const auto selectedMember=native_binding::cached.rva(0x1409f3)+7;
+    const auto rollMember=native_binding::cached.rva(0x151a08)-6;
+    const auto targetCheckCall=native_binding::cached.rva(0x140972)+1;
     const auto messageImport=native_binding::cached.rva(0xebab3)+2;
     const auto renderPermission=native_binding::cached.rva(0xec186)+1;
     const auto entryMessage=native_binding::cached.rva(0xe2f61)+2;
@@ -139,6 +144,9 @@ bool rejectionAndMutableData(HMODULE image) {
        !rejectMutation(image,ownedEffectCall,"RTTI-owned SFX CALL target") ||
        !rejectMutation(image,cloudStore,"cloud-layer offset store") ||
        !rejectMutation(image,terrainCloudStore,"terrain cloud-layer offset store") ||
+       !rejectMutation(image,selectedMember,"window selected-command member") ||
+       !rejectMutation(image,rollMember,"window flight-roll member") ||
+       !rejectMutation(image,targetCheckCall,"native target-permission callee") ||
        !rejectMutation(image,messageImport,"inactive GetMessage import") ||
        !rejectMutation(image,renderPermission,"background render-permission CALL target") ||
        !rejectMutation(image,entryMessage,"WinMain inactive GetMessage import") ||
@@ -199,6 +207,9 @@ bool fpsAndBackgroundRoundTrip(HMODULE image) {
     *singleton=reinterpret_cast<unsigned char *>(image)+table;
     auto binding=fps_detail::InspectImage(image);
     if(!binding){*singleton=previous;return false;}
+    const auto environment=environment_detail::InspectImage(image);
+    if(!environment){*singleton=previous;std::fprintf(stderr,"Native environment ABI rejected\n");return false;}
+    std::puts("Native environment: clock, sky, weather, player and render binding accepted.");
     const auto tick=*binding.lastTick;
     const auto elapsed=*binding.elapsed;
     const auto flag=*binding.enabled;
@@ -237,10 +248,93 @@ bool fpsAndBackgroundRoundTrip(HMODULE image) {
     *singleton=previous;
     return ok;
 }
+int64_t fallbackNow=0;
+unsigned fallbackMoves=0;
+bool fallbackBadDelta=false;
+int64_t fallbackCounter() { return fallbackNow; }
+HRESULT __fastcall fallbackMove(void *application,void *) {
+    ++fallbackMoves;
+    fallbackBadDelta|=std::abs(*reinterpret_cast<float *>(static_cast<unsigned char *>(application)+0xf4)-.016f)>1e-7;
+    return S_OK;
+}
+bool cloudFallbackRoundTrip(HMODULE image) {
+    // The updated actor ABI must stay rejected. Cloud probes can still resolve
+    // independently, without trusting any changed CMover field offsets.
+    native_binding::cached={};
+    if(native_binding::prepare(image))return false;
+    native_layer_time::Binding layers;
+    if(!layers.discover(image))return false;
+    client_detail::Image scan(image);
+    const auto &appProbe=*std::lower_bound(std::begin(native_binding::catalog::specs),std::end(native_binding::catalog::specs),0xe2fc0u,
+        [](const auto &s,DWORD ref) { return s.reference<ref; });
+    const auto appAnchor=scan.find(appProbe.probe);
+    const auto app=appAnchor?scan.relative(scan.value(appAnchor+appProbe.offset+1)):0;
+    const auto type=scan.string(".?AVCNeuzApp@@");
+    const auto table=type>=8?scan.typeTable(type-8):0;
+    if(!app || !table)return false;
+    auto **singleton=reinterpret_cast<void **>(reinterpret_cast<unsigned char *>(image)+app);
+    auto *previous=*singleton;*singleton=reinterpret_cast<unsigned char *>(image)+table;
+    auto binding=fps_detail::InspectImage(image);
+    if(!binding){*singleton=previous;return false;}
+    const auto nativeMove=*binding.frameMove;
+    auto replace=[&](fps_detail::FrameMove move) {
+        DWORD protection=0,ignored=0;
+        if(!VirtualProtect(binding.frameMove,4,PAGE_READWRITE,&protection))return false;
+        *binding.frameMove=move;
+        return VirtualProtect(binding.frameMove,4,protection,&ignored)!=FALSE;
+    };
+    binding.originalMove=std::bit_cast<fps_detail::FrameMove>(&fallbackMove);
+    if(!replace(binding.originalMove)){*singleton=previous;return false;}
+    auto &active=*reinterpret_cast<unsigned char *>(static_cast<char *>(binding.application)+0xa8);
+    const auto previousActive=active;
+    const auto previousTick=*binding.lastTick;
+    const auto previousElapsed=*binding.elapsed;
+    const auto previousRenderElapsed=*binding.frameElapsed;
+    active=1;
+    float phases[6]{};
+    for(size_t i=0;i<6;++i)phases[i]=*reinterpret_cast<float *>(layers.address(native_layer_time::References[8+i]));
+    fps_detail::State state(binding);state.frequency=1000000;state.counter=&fallbackCounter;
+    bool ok=true;
+    {
+        FpsLimiter first(state),second(state);first.update(true);second.update(true);
+        ok=first.active() && !state.nativeHybrid && native_layer_time::installed && state.owners==2;
+        for(int fps:{30,60,144,240,500,1000}) {
+            state.scheduler.reset();native_layer_time::reset();fallbackMoves=0;fallbackBadDelta=false;
+            if(!native_layer_time::installed){ok=false;break;}
+            for(size_t i=0;i<6;++i)*native_layer_time::offsets[i]=i%2?-.5f:.25f;
+            for(int frame=0;frame<=2*fps;++frame) {
+                fallbackNow=int64_t(frame)*1000000/fps;*binding.frameElapsed=1.f/fps;
+                ok=SUCCEEDED((*binding.frameMove)(binding.application)) && ok;
+                ok=(*binding.frameElapsed==1.f/fps) && ok;
+            }
+            for(size_t i=0;i<6;++i)
+                ok=(std::abs(*native_layer_time::offsets[i]-((i%2?-.5:.25)+126.0*(*native_layer_time::increments[i])))<1e-7) && ok;
+            ok=fallbackMoves==126 && !fallbackBadDelta && ok;
+            std::printf("Updated-client fallback clouds at %d FPS: cumulative=%d, native ticks=%u\n",fps,ok,fallbackMoves);
+        }
+        first.update(false);ok=native_layer_time::installed && state.owners==1 && ok;
+        second.update(false);ok=!native_layer_time::installed && !state.owners && *binding.frameMove==binding.originalMove && ok;
+    }
+    for(size_t i=0;i<6;++i)*reinterpret_cast<float *>(layers.address(native_layer_time::References[8+i]))=phases[i];
+    active=previousActive;*binding.lastTick=previousTick;*binding.elapsed=previousElapsed;*binding.frameElapsed=previousRenderElapsed;
+    ok=replace(nativeMove) && ok;*singleton=previous;
+    // A changed cloud store must fail before applying any partial patch.
+    auto *store=layers.address(0x2f8d94)+4;
+    DWORD protection=0,ignored=0;
+    if(!VirtualProtect(store,1,PAGE_EXECUTE_READWRITE,&protection))return false;
+    const auto operand=*store;*store^=8;
+    const auto corrupted=snapshot(image);
+    const bool rejected=!native_layer_time::install();native_layer_time::uninstall();
+    ok=rejected && identical(corrupted) && ok;*store=operand;
+    ok=VirtualProtect(store,1,protection,&ignored) && ok;
+    std::printf("Cloud fallback: independent discovery, shared owners, exact restoration, changed-store rejection=%d\n",ok);
+    return ok;
+}
 }
 int wmain(int argc,wchar_t **argv) {
     const bool presentationOnly=argc==3 && !wcscmp(argv[2],L"--presentation");
-    if(argc!=2 && !presentationOnly) { std::fprintf(stderr,"Usage: native-binding-test.exe <Homesickness PE copy> [--presentation]\n");return 2; }
+    const bool cloudFallback=argc==3 && !wcscmp(argv[2],L"--cloud-fallback");
+    if(argc!=2 && !presentationOnly && !cloudFallback) { std::fprintf(stderr,"Usage: native-binding-test.exe <Homesickness PE copy> [--presentation|--cloud-fallback]\n");return 2; }
     auto image=LoadLibraryExW(argv[1],nullptr,DONT_RESOLVE_DLL_REFERENCES);
     if(!image) { std::fprintf(stderr,"Could not map supplied PE: Windows error %lu\n",GetLastError());return 3; }
     native_patch::imageOverride=image;
@@ -251,6 +345,22 @@ int wmain(int argc,wchar_t **argv) {
     if(!materializeWritablePages(image) || snapshot(image).empty()) { std::fprintf(stderr,"Could not materialize mapped PE\n");native_patch::imageOverride=nullptr;FreeLibrary(image);return 4; }
     const auto before=snapshot(image);
     if(before.empty()) { std::fprintf(stderr,"Could not snapshot mapped PE\n");native_patch::imageOverride=nullptr;FreeLibrary(image);return 4; }
+    if(cloudFallback) {
+        // Force a future unrelated actor ABI mismatch on the otherwise supported
+        // updated PE, so the real production fallback and cloud patch coexist.
+        if(!native_binding::prepare(image))return 1;
+        auto *actor=native_binding::cached.address(0x368500);
+        DWORD protection=0,ignored=0;
+        if(!VirtualProtect(actor,1,PAGE_EXECUTE_READWRITE,&protection))return 1;
+        const auto opcode=*actor;*actor^=8;
+        const auto incompatible=snapshot(image);
+        bool ok=cloudFallbackRoundTrip(image) && identical(incompatible);
+        *actor=opcode;ok=VirtualProtect(actor,1,protection,&ignored) && ok;
+        ok=identical(before) && ok;
+        native_patch::imageOverride=nullptr;FreeLibrary(image);
+        if(ok)std::puts("PASS: updated-client FPS fallback preserves elapsed-time clouds at 30..1000 FPS; all PE bytes/protections restored; no game callback executed.");
+        return ok?0:1;
+    }
     if(presentationOnly) {
         const bool ok=presentationRoundTrip(image) && identical(before);
         native_patch::imageOverride=nullptr;FreeLibrary(image);

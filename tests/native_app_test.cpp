@@ -92,17 +92,21 @@ int main() {
       }
     previewPatch.restore();assert(std::memcmp(flowBytes,originalFlow,sizeof(originalFlow))==0);VirtualFree(flowBytes,0,MEM_RELEASE);
 #endif
+    for(DWORD shift:{0u,32u}) {
+    native_window_layout::current={0x1090+shift,0x164c+shift,0x2000+shift,0x1148+shift,0x2008+shift};
+    controls=timeouts=targetChecks=targetRequests=0;
+    const auto &layout=native_window_layout::current;
     alignas(16) unsigned char window[0x2300]{},actor[0x1400]{},world[512]{},action[128]{};
-    void *timerTable[3]{};timerTable[2]=reinterpret_cast<void *>(&timeout);field<void **>(window,0x1148)=timerTable;
-    field<void *>(actor,0x16c)=world;field<void *>(actor,0x324)=action;field<DWORD>(window,0x164c)=UINT32_MAX;
+    void *timerTable[3]{};timerTable[2]=reinterpret_cast<void *>(&timeout);field<void **>(window,layout.timer)=timerTable;
+    field<void *>(actor,0x16c)=world;field<void *>(actor,0x324)=action;field<DWORD>(window,layout.command)=UINT32_MAX;
     assert(permitsHeldInput(window,actor,world));
-    field<DWORD>(window,0x164c)=0x7fffffff;assert(!permitsHeldInput(window,actor,world));field<DWORD>(window,0x164c)=UINT32_MAX;
+    field<DWORD>(window,layout.command)=0x7fffffff;assert(!permitsHeldInput(window,actor,world));field<DWORD>(window,layout.command)=UINT32_MAX;
     field<unsigned char>(window,0x45)=1;assert(!permitsHeldInput(window,actor,world));
-    field<DWORD>(window,0x1090)=1;expired=false;assert(!permitsHeldInput(window,actor,world));expired=true;
+    field<DWORD>(window,layout.selected)=1;expired=false;assert(!permitsHeldInput(window,actor,world));expired=true;
     assert(permitsHeldInput(window,actor,world));field<void *>(world,0x20)=actor;assert(!permitsHeldInput(window,actor,world));
-    field<DWORD>(window,0x2000)=1;const int checks=timeouts;assert(!permitsHeldInput(window,actor,world) && timeouts==checks);
+    field<DWORD>(window,layout.autoAttack)=1;const int checks=timeouts;assert(!permitsHeldInput(window,actor,world) && timeouts==checks);
     field<void *>(world,0x20)=nullptr;assert(permitsHeldInput(window,actor,world));
-    field<DWORD>(action,8)=8;assert(!permitsHeldInput(window,actor,world));field<DWORD>(window,0x1090)=0;assert(permitsHeldInput(window,actor,world));
+    field<DWORD>(action,8)=8;assert(!permitsHeldInput(window,actor,world));field<DWORD>(window,layout.selected)=0;assert(permitsHeldInput(window,actor,world));
     field<int>(window,0xa8)=123;field<int>(window,0xac)=456;
     void *wnd=window,*map=world;player=actor;native_world::wndWorldSlot=&wnd;native_world::worldSlot=&map;
     expectedWindow=window;originalControl=reinterpret_cast<Control>(&control);
@@ -130,8 +134,8 @@ int main() {
     auto completion=[&]() { field<DWORD>(action,4)=0x6000a;auto before=captureAutoAttack();assert(before.player);field<DWORD>(action,4)=0xa;return before; };
     const int requests=targetRequests;
     for(DWORD goal:{1u,2u,3u,5u,6u}) { const auto before=completion();field<DWORD>(actor,0x1180)=goal;continueAutoAttack(before);field<DWORD>(actor,0x1180)=0; }
-    for(DWORD command:{0u,123u,0x7fffffffu}) { const auto before=completion();field<DWORD>(window,0x164c)=command;continueAutoAttack(before);field<DWORD>(window,0x164c)=UINT32_MAX; }
-    { const auto before=completion();field<DWORD>(window,0x2000)=0;continueAutoAttack(before);field<DWORD>(window,0x2000)=1; }
+    for(DWORD command:{0u,123u,0x7fffffffu}) { const auto before=completion();field<DWORD>(window,layout.command)=command;continueAutoAttack(before);field<DWORD>(window,layout.command)=UINT32_MAX; }
+    { const auto before=completion();field<DWORD>(window,layout.autoAttack)=0;continueAutoAttack(before);field<DWORD>(window,layout.autoAttack)=1; }
     { const auto before=completion();field<DWORD>(target,0x2d4)=9876;continueAutoAttack(before);field<DWORD>(target,0x2d4)=1234; }
     { const auto before=completion();field<DWORD>(target,4)=1;continueAutoAttack(before);field<DWORD>(target,4)=0; }
     { const auto before=completion();field<DWORD>(actor,4)=1;continueAutoAttack(before);field<DWORD>(actor,4)=0; }
@@ -148,6 +152,8 @@ int main() {
     { const auto before=completion();targetAllowed=false;continueAutoAttack(before);targetAllowed=true; }
     assert(targetRequests==requests && targetChecks==requests+1);
     player=nullptr;heldInput();assert(controls==1);
-    puts("Native hybrid app checks passed: once-per-frame packet receive, wall clocks, original preview JE/CMP flow for null/non-null model/player, RET8 stack balance, legacy suppression and skill/attack/flight input predicates.");
+    }
+    native_window_layout::current={};
+    puts("Native hybrid app checks passed for original and updated window layouts: once-per-frame packet receive, wall clocks, original preview JE/CMP flow for null/non-null model/player, RET8 stack balance, legacy suppression and skill/attack/flight input predicates.");
     return 0;
 }

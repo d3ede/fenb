@@ -19,6 +19,13 @@ const old=pe(referenceFile),cur=pe(candidateFile);
 const compatible=compatibilityFiles.map(pe);
 const mask=new Uint8Array(old.size),xref=new Map();
 for(const rva of old.reloc){mask.fill(1,rva,rva+4);const target=old.value(rva)-old.base;if(old.section(rva)?.flags&0x20000000){if(!xref.has(target))xref.set(target,[]);xref.get(target).push(rva);}}
+// Only CWndWorld's verified member displacements vary between these layouts.
+// native_window_layout::discover checks every member and all roll accesses as
+// one complete original/+32 layout before camera/application hooks can install.
+for(const at of [0x1409fa,0x151a02,0x151a1f,0x151a27,0x151a7e,0x151a86,0x151ad0,0x151aec,0x151af4]) {
+ if(old.value(at)!==(at===0x1409fa?0x1090:0x2008))throw Error('Unexpected reference CWndWorld member at '+at.toString(16));
+ mask[at]=1;
+}
 const disasm=disassemble(referenceFile,'reference');const branches=[];
 for(const m of disasm.matchAll(/^\s*([0-9a-f]+): ((?:[0-9a-f]{2} )+)\s+\t(?:call|j\w+)\s+0x([0-9a-f]+)/gm)){
  const address=parseInt(m[1],16)-old.base,bytes=m[2].trim().split(' ');if(bytes.length===5&&['e8','e9'].includes(bytes[0])){mask.fill(1,address+1,address+5);branches.push({site:address,operand:1,target:parseInt(m[3],16)-old.base});}else if(bytes.length===6&&bytes[0]==='0f'&&/^8/.test(bytes[1])){mask.fill(1,address+2,address+6);branches.push({site:address,operand:2,target:parseInt(m[3],16)-old.base});}
@@ -30,22 +37,22 @@ function find(image,pat){let best=[],bestAt=0,run=[];for(let i=0;i<=pat.length;i
 }
 function codeProbe(point,operand=null){for(const n of [128,96,64,48,32])for(const back of [16,8,0]){const start=point-back,p=pattern(start,n);if(!p)continue;const a=find(old,p);if(a.length!==1||a[0]!==start)continue;const b=find(cur,p);if(b.length!==1||compatible.some(image=>find(image,p).length!==1))continue;const value=operand===null?b[0]+back:cur.value(b[0]+back)-cur.base;
  return{rva:value,probe:{start,pattern:p.map(v=>v<0?'??':v.toString(16).padStart(2,'0')).join(' '),offset:back,follow:operand!==null}};}}
-const roots=new Set();for(const f of ['native_animation.hpp','native_app.hpp','native_background.hpp','native_camera.hpp','native_layer_time.hpp','native_mover.hpp','native_mover_legacy.hpp','native_mover_services.hpp','native_sfx_follow.hpp','native_sfx_time.hpp','native_world.hpp']){for(const m of fs.readFileSync('src/'+f,'utf8').split('inline bool install()')[1].matchAll(/\b0x[0-9a-f]{5,}\b/gi)){const rva=Number(m[0]);if(old.section(rva))roots.add(rva);}}
+const roots=new Set();for(const f of ['native_animation.hpp','native_app.hpp','native_background.hpp','native_camera.hpp','native_layer_time.hpp','native_mover.hpp','native_mover_legacy.hpp','native_mover_services.hpp','native_sfx_follow.hpp','native_sfx_time.hpp','native_world.hpp']){for(const m of (f==='native_layer_time.hpp'?fs.readFileSync('src/'+f,'utf8'):fs.readFileSync('src/'+f,'utf8').split('inline bool install()')[1]).matchAll(/\b0x[0-9a-f]{5,}\b/gi)){const rva=Number(m[0]);if(old.section(rva))roots.add(rva);}}
 // One existing world adapter owns this call's loop/reset semantics. All other
 // native CSfxModel::Process calls share the model clock, including Render paths.
 const sfxProcessCalls=branches.filter(b=>b.operand===1&&b.target===0x352380&&old.b[old.offset(b.site)]===0xe8&&b.site!==0x32d5fd).map(b=>b.site);
 if(!sfxProcessCalls.length)throw Error('No SFX process callers found');
 for(const site of sfxProcessCalls)roots.add(site);
 const sfx=new Map();
-for(const m of fs.readFileSync('src/native_sfx_follow.hpp','utf8').matchAll(/{"([^"\n]+)",(0x[0-9a-f]+),(0x[0-9a-f]+),(0x[0-9a-f]+)/g)) {
- const [,name,table,type,process]=m;const nameBytes=Buffer.from(name+'\0'),pos=cur.b.indexOf(nameBytes);if(pos<0)throw Error('Missing RTTI '+name);
+for(const m of fs.readFileSync('src/native_sfx_follow.hpp','utf8').matchAll(/{"([^"\n]+)",(0x[0-9a-f]+),(0x[0-9a-f]+),(0x[0-9a-f]+),Kind::(\w+)/g)) {
+ const [,name,table,type,process,kind]=m;const nameBytes=Buffer.from(name+'\0'),pos=cur.b.indexOf(nameBytes);if(pos<0)throw Error('Missing RTTI '+name);
  const cs=cur.sections.find(s=>pos>=s.raw&&pos<s.raw+s.rawSize),typeRva=cs.rva+pos-cs.raw-8;
  const locators=cur.reloc.filter(r=>cur.value(r)===cur.base+typeRva).map(r=>r-12).filter(r=>cur.section(r)?.name==='.rdata'&&cur.value(r)===0&&cur.value(r+4)===0&&cur.value(r+8)===0);
  const tables=cur.reloc.filter(r=>locators.includes(cur.value(r)-cur.base)).map(r=>r+4).filter(r=>cur.section(cur.value(r+24)-cur.base)?.flags&0x20000000);
  if(tables.length!==1)throw Error('Ambiguous RTTI table '+name+' '+tables.length);
  const tr=Number(table),pr=Number(process);roots.add(tr);roots.add(Number(type));roots.add(pr);sfx.set(tr,{rva:tables[0],probe:{tableType:Number(type)}});
- const target=cur.value(tables[0]+24)-cur.base;if(sfx.has(pr)&&sfx.get(pr).rva!==target)throw Error('Shared process mismatch');
- sfx.set(pr,{rva:target,probe:{methodTable:tr,slot:6}});
+ const target=cur.value(tables[0]+24)-cur.base,previous=sfx.get(pr);if(previous&&previous.rva!==target)throw Error('Shared process mismatch');
+ sfx.set(pr,{rva:target,probe:{methodTable:tr,slot:6,noOp:kind==='NoOp'&&(!previous||previous.probe.noOp)}});
 }
 const records=[],unresolved=[];
 function extent(image,ref) {
@@ -82,13 +89,17 @@ for(const r of records){
  let kind='Code',source=0,offset=r.offset||0,probe=r.pattern||r.name||'';
  if(r.name){kind='Name';offset=r.nameOffset??8;}
  else if(r.tableType){kind='Table';source=indices.get(r.tableType);offset=0;}
- else if(r.methodTable){kind='Method';source=indices.get(r.methodTable);offset=r.slot*4;probe=pattern(r.reference,128).map(v=>v<0?'??':v.toString(16).padStart(2,'0')).join(' ');
-   const cp=cur.offset(r.current),tokens=probe.split(' ');if(!tokens.every((v,i)=>v==='??'||parseInt(v,16)===cur.b[cp+i]))throw Error('Changed SFX method ABI: '+r.reference.toString(16));}
+ else if(r.methodTable){kind='Method';source=indices.get(r.methodTable);offset=r.slot*4;
+   // NoOp followers execute no reconstructed subclass logic. Their RTTI-owned
+   // method can retain a 96-byte prefix when later register allocation changes.
+   const cp=cur.offset(r.current),prefix=(r.noOp?[128,96]:[128]).map(n=>pattern(r.reference,n)).find(p=>p.every((v,i)=>v<0||v===cur.b[cp+i]));
+   if(!prefix)throw Error('Changed SFX method ABI: '+r.reference.toString(16));
+   probe=prefix.map(v=>v<0?'??':v.toString(16).padStart(2,'0')).join(' ');}
  else if(r.within){kind='Offset';source=indices.get(r.within);}
  else if(r.follow)kind='Operand';
  specs.push({reference:r.reference,kind,source,offset,probe,access:(old.section(r.reference).flags&0xe0000000)>>>0});
  const start=r.pattern?r.start:r.methodTable?r.reference:null;
- const length=r.pattern?r.pattern.split(' ').length:r.methodTable?128:0;
+ const length=r.pattern?r.pattern.split(' ').length:r.methodTable?probe.split(' ').length:0;
  if(start!==null){
    for(const at of old.reloc)if(at>=start&&at+4<=start+length&&indices.has(old.value(at)-old.base))checks.push({source:specs.length-1,offset:at-start,target:indices.get(old.value(at)-old.base),relative:false});
    for(const b of branches)if(b.site+b.operand>=start&&b.site+b.operand+4<=start+length&&indices.has(b.target))checks.push({source:specs.length-1,offset:b.site+b.operand-start,target:indices.get(b.target),relative:true});

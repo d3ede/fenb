@@ -4,6 +4,7 @@
 #include "native_patch.hpp"
 #include "hybrid_time.hpp"
 #include "native_world.hpp"
+#include "native_window_layout.hpp"
 #include <ctime>
 #include <mmsystem.h>
 
@@ -67,14 +68,15 @@ inline bool permitsHeldInput(void *window,void *player,void *world) {
     if(!window || !player || !world || (field<DWORD>(player,4)&1u) || field<void *>(player,0x16c)!=world) return false;
     auto *action=field<void *>(player,0x324);
     if(!action) return false;
-    const bool left=field<unsigned char>(window,0x45)!=0,selected=field<DWORD>(window,0x1090)!=0;
+    const auto &layout=native_window_layout::current;
+    const bool left=field<unsigned char>(window,0x45)!=0,selected=field<DWORD>(window,layout.selected)!=0;
     if(field<DWORD>(action,8)&0x108u) return !(left && selected);
-    if(field<DWORD>(window,0x164c)!=UINT32_MAX) return false;
-    const bool autoAttack=field<DWORD>(window,0x2000)!=0;
+    if(field<DWORD>(window,layout.command)!=UINT32_MAX) return false;
+    const bool autoAttack=field<DWORD>(window,layout.autoAttack)!=0;
     if((left || autoAttack) && field<DWORD>(player,0x1180)!=5) {
         bool expired=false;
         if(selected && !autoAttack) {
-            void *timer=static_cast<char *>(window)+0x1148;
+            void *timer=static_cast<char *>(window)+layout.timer;
             auto timeout=reinterpret_cast<TimerExpired>(field<void **>(timer,0)[2]);
             expired=timeout(timer)==TRUE;
         }
@@ -104,8 +106,8 @@ inline bool ordinaryAttack(DWORD state) {
     return attack>=0x10000u && attack<=0x80000u;
 }
 inline bool autoAttackContext(void *window,void *player,void *world) {
-    if(!window || !player || !world || !field<DWORD>(window,0x2000) ||
-       field<DWORD>(window,0x164c)!=UINT32_MAX || (field<DWORD>(player,4)&1u) ||
+    if(!window || !player || !world || !field<DWORD>(window,native_window_layout::current.autoAttack) ||
+       field<DWORD>(window,native_window_layout::current.command)!=UINT32_MAX || (field<DWORD>(player,4)&1u) ||
        field<void *>(player,0x16c)!=world || field<DWORD>(player,0x1180)!=0) return false;
     auto action=field<void *>(player,0x324);
     return action && !(field<DWORD>(action,8)&0x108u);
@@ -138,6 +140,18 @@ inline void continueAutoAttack(const AutoAttack &before) {
     hybrid_time::Scope input(hybrid_time::Stage::Input);
     if(canTarget(before.player,target)) requestTarget(before.window,target);
 }
+inline TargetCheck targetCheck(HMODULE image,const unsigned char *call) {
+    client_detail::Image scan(image);
+    const DWORD site=scan.relative(DWORD(reinterpret_cast<uintptr_t>(call)));
+    if(!site || !scan.bytes(site,"E8 ?? ?? ?? ??"))return nullptr;
+    const DWORD target=DWORD(site+5+int32_t(scan.value(site+1)));
+    // Both inspected implementations retain ECX=this, one stack argument and
+    // the native target-permission checks; the new build realigns its stack.
+    const DWORD old=scan.find("55 8B EC 83 EC 08 53 8B D9 56 57 6A 51 8D 8B 70 03 00 00 89 5D FC E8 ?? ?? ?? ?? 85 C0 75 2C 8B 7D 08 33 F6 8B 83 6C 01 00 00");
+    const DWORD updated=scan.find("53 8B DC 83 EC 08 83 E4 F8 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 83 EC 08 56 57 8B F9 6A 51 89 7D FC 8D 8F 70 03 00 00 E8 ?? ?? ?? ?? 85 C0 75 2F 8B 87 6C 01 00 00 33 F6 8B 7B 08");
+    if(!target || (target!=old && target!=updated))return nullptr;
+    return reinterpret_cast<TargetCheck>(reinterpret_cast<unsigned char *>(image)+target);
+}
 inline bool install() {
     if(active) return true;
 #if !FENB_NATIVE_X86_ASM
@@ -147,10 +161,13 @@ inline bool install() {
     if(!scan.bytes(0x3c3510,"55 8B EC 83 EC 08 53 8B D9 83 7B 04 00 75 07") ||
        !scan.bytes(0x1506c0,"55 8B EC 83 E4 F8 56 8B 35 ?? ?? ?? ?? 57 8B F9 85 F6") ||
        !scan.bytes(0x13d340,"55 8B EC 83 E4 F0 83 EC 28 A1 ?? ?? ?? ?? 33 C4") ||
-       !scan.bytes(0x30c7c0,"55 8B EC 83 EC 08 53 8B D9 56 57 6A 51") ||
-       !scan.calls(0x140972,0x30c7c0) || !scan.calls(0x140982,0x13d340)) return false;
+       !scan.calls(0x140982,0x13d340)) return false;
+    native_window_layout::Layout windowLayout;
+    const auto check=targetCheck(image,scan.address(0x140972));
+    if(!check || !native_window_layout::discover(image,windowLayout))return false;
+    native_window_layout::current=windowLayout;
     originalReceive=reinterpret_cast<Receive>(scan.address(0x3c3510));originalControl=reinterpret_cast<Control>(scan.address(0x1506c0));
-    canTarget=reinterpret_cast<TargetCheck>(scan.address(0x30c7c0));requestTarget=reinterpret_cast<TargetRequest>(scan.address(0x13d340));
+    canTarget=check;requestTarget=reinterpret_cast<TargetRequest>(scan.address(0x13d340));
     networkClients[0]=scan.address(0x868f90);networkClients[1]=scan.address(0x82cc70);networkClients[2]=scan.address(0x82a620);
     nativeMilliseconds=reinterpret_cast<DWORD *>(scan.address(0x841cd0));nativeSeconds=reinterpret_cast<DWORD *>(scan.address(0x841cd4));
     processCounter=reinterpret_cast<DWORD *>(scan.address(0x841d04));

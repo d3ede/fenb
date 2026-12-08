@@ -151,7 +151,7 @@ if ($Tests) {
         $nativeOptions=@()
         if($nativeTest -eq 'native_binding'){$nativeOptions+='-municode'}
         $nativeSources=@("tests/${nativeTest}_test.cpp")
-        if($nativeTest -eq 'native_binding'){$nativeSources+='src/fps_limiter.cpp'}
+        if($nativeTest -eq 'native_binding'){$nativeSources+=@('src/fps_limiter.cpp','src/environment.cpp')}
         & $cxx '-std=c++20' '-O2' '-static' '-Isrc' @nativeAsmOptions @nativeOptions @nativeSources '-lwinmm' '-luser32' '-o' $testBinary
         if($LASTEXITCODE){throw "$nativeTest test build failed"}
         if($nativeTest -eq 'native_binding') {

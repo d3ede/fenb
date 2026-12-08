@@ -2,6 +2,7 @@
 #include "native_binding.hpp"
 #include "hybrid_time.hpp"
 #include "native_patch.hpp"
+#include "native_window_layout.hpp"
 #include <limits>
 
 // Native camera integration for the verified Homesickness x86 ABI. Camera state
@@ -163,6 +164,8 @@ inline void uninstall() {
 inline bool install() {
     if(installed) return true;
     HMODULE module=native_patch::image();native_binding::Image scan(module);
+    native_window_layout::Layout windowLayout;
+    if(!native_window_layout::discover(module,windowLayout))return false;
     if(!scan.bytes(0x386050,"55 8B EC 83 E4 F0 81 EC 98 00 00 00 A1 ?? ?? ?? ?? 33 C4") ||
        !scan.bytes(0x385cb0,"55 8B EC 83 EC 2C A1 ?? ?? ?? ?? 33 C5 89 45 FC 53 8B D9 56 8B 75 08 57") ||
        !scan.bytes(0x151330,"55 8B EC 83 E4 F8 83 EC 50 A1 ?? ?? ?? ?? 33 C4") ||
