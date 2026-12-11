@@ -83,5 +83,9 @@ out+='};\nstruct TreeIdentity { unsigned char hash[32]; unsigned asset; };\ninli
 for(const [hash,asset]of[...identities].sort((a,b)=>a[0].localeCompare(b[0])))out+=`{{${hash.match(/../g).map(v=>'0x'+v).join(',')}},${asset}},\n`;
 out+='};\ninline constexpr unsigned char TreeTextureData[] = {\n';
 for(let i=0;i<data.length;i+=32)out+=data.slice(i,i+32).map(v=>'0x'+v.toString(16).padStart(2,'0')).join(',')+',\n';
-out+='};\n';fs.writeFileSync('src/generated/trees.hpp',out);
+out+='};\n';
+const output='src/generated/trees.hpp';
+// Keep unchanged, large headers available to concurrent readers and avoid
+// unnecessary compiler/antivirus invalidation during a module-only rebuild.
+if(!fs.existsSync(output)||fs.readFileSync(output,'utf8')!==out)fs.writeFileSync(output,out);
 console.log(`Embedded ${assets.length} tree textures (${data.length} bytes), ${identities.size} source identities.`);
