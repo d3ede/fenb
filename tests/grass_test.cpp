@@ -816,7 +816,9 @@ int main(int argc,char **argv){
         Com<IDirect3DTexture9> savedDirt;std::swap(savedDirt.p,dirt.p);nativeLeaf=true;leafProp=false;
         for(const char *name:{"Obj_MaCoPrGr07.dds","Obj_MaCoPrGr1.dds","Obj_MaCoPrGr2.dds","Obj_MaCoPrGr3-01.dds",
                              "Obj_MaCoPrGr04.dds","Obj_MaCoPrGr06.dds","Obj_MaCoPrFl02-01.dds","Obj_MaCoPrFl03-2.dds",
-                             "Obj_MaSaPuGrass01.DDS","Obj_NewFlbush01.dds","Obj_MaCoPrTr02-01.dds","Obj_AzriaTree01-2.dds"}){
+                             "Obj_MaSaPuGrass01.DDS","Obj_NewFlbush01.dds","Obj_MaCoPrTr02-01.dds","Obj_AzriaTree01-2.dds",
+                             "flaris_winter_tree01.dds","flaris_winter_tree02.dds","flaris_winter_tree03.dds",
+                             "flaris_winter_arch.dds","flaris_winter_bush.dds"}){
             const std::string file=std::string(assets)+"/Model/Texture/"+name;const std::wstring wide(file.begin(),file.end());
             for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
                 CHECK(SUCCEEDED(load(d,wide.c_str(),UINT(-1),UINT(-1),1,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,dirt.out())));
@@ -828,6 +830,15 @@ int main(int argc,char **argv){
                     CHECK(render(true).size()==on.size()&&GrassFXFixture::contact(grass,0,8)==0);
                     CHECK(SUCCEEDED(dirt->FreePrivateData(GrassTag)));
                     propHeight=5;
+                }
+                if(strstr(name,"flaris_winter")) {
+                    // Seasonal leaf cards also arrive with terrain's two-UV FVF.
+                    // They must not erase the receiver or install a false height.
+                    roadProp=false;roadWrite=roadTest=true;
+                    CHECK(render(true).size()==on.size()&&!GrassFXFixture::failed(grass));
+                    const auto receiver=GrassFXFixture::surface(grass,0,8);
+                    CHECK(receiver[1]>.99f&&std::abs(receiver[0]-Ground(0,8))<.03f);
+                    roadProp=true;
                 }
                 for(bool faded:{false,true}){
                     propBlend=faded;roadWrite=!faded;roadTest=!faded;

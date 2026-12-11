@@ -158,7 +158,7 @@ endif()
 set(FENB_GRASS_CATALOG "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/grass_catalog.hpp")
 add_custom_command(OUTPUT "${FENB_GRASS_CATALOG}"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/grass-catalog.mjs"
-  DEPENDS tools/grass-catalog.mjs tools/grass-materials.json
+  DEPENDS tools/grass-catalog.mjs tools/grass-materials.json tools/trees.json tools/summer-materials.json
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_capture_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_capture_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_blade_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_blade_adapted_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_blade_ps.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"

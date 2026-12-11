@@ -436,3 +436,7 @@ Native summer restoration is restricted to the verified Flaris boundary and eigh
 ### Frozen water
 
 World → Environment → Snow includes independent Ice on water and Remove native winter in Flaris switches. Ice only wraps exactly recognized native water draws, retaining native vertices, depth, cutout coverage and alpha blending. Swimming, collision and precipitation remain unchanged. The separate SM3 pixel shader samples an authored 512 × 512 BC1 ice atlas with ten mip levels: angular blue crystals, frozen streaks, small snow patches and restrained sky reflections. Two static world-space mirrored layers soften repetition. See [source artwork and generation prompt](../assets/ice/README.md). It uses native directional/ambient lighting and fog, with no refraction, caustics or water SSR targets. The authored artwork is embedded in the DLL. DDS uploads are bounded, mipmapped SYSTEMMEM-to-DEFAULT transfers; no production D3DX dependency or packaged game artwork is introduced. Captured state is restored after every draw, and resources are released on reset or when ice is disabled.
+
+### Seasonal canopy receivers
+
+Grass receiver identities now include all foliage sources and supported upload variants from the tree catalog, together with the seasonal hedge atlases. Their geometry neither erases terrain coverage nor becomes a false ground/contact surface for snow banks. The native client files remain unchanged.
