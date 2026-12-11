@@ -112,11 +112,12 @@ float4 Composite(float2 uv : TEXCOORD0) : COLOR0 {
         float2 p=uv*float2(Frost.y,1)*2.8;
         float lod=max(0,log2(512*2.8/max(1,Frost.w)));
         float3 ice=tex2Dlod(FrostArt,float4(p,0,lod)).rgb;
-        float crystal=smoothstep(.57,.91,dot(ice,float3(.22,.62,.16)));
+        float crystal=smoothstep(.56,.88,dot(ice,float3(.22,.62,.16)));
         float rim=1-smoothstep(.005,.085+crystal*.025,edge);
         float corner=pow(abs(uv.x-.5)*abs(uv.y-.5)*4,2);
-        float alpha=rim*(.065+.18*crystal+.035*corner);
-        rgb=lerp(rgb,lerp(float3(.65,.83,.94),float3(.93,.975,1),crystal),alpha);
+        // Keep the translucent gaps faint so the blue-white crystals read separately.
+        float alpha=rim*(.025+.26*crystal+.025*corner);
+        rgb=lerp(rgb,lerp(float3(.42,.70,.94),float3(.80,.93,1),crystal),alpha);
     }
     return float4(saturate(rgb), source.a);
 }
