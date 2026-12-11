@@ -270,7 +270,7 @@ int main() {
         environment.weatherOverride = true;
         environment.freezeTime = false;
         environment.timeMinutes = 1110;
-        environment.weatherType = 2;
+        environment.weatherType = 3;
         environment.weatherIntensity = 37;
         environment.language = Language::Russian;
         CHECK(environment.save(L"build/environment-settings.ini"));

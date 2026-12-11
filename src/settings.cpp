@@ -87,7 +87,7 @@ void Settings::sanitize() {
     range(playerDrawPercent,1,200,100);
     range(monsterDrawPercent,1,200,100);
     range(petDrawPercent,1,200,100);
-    weatherType = std::clamp(weatherType, 0, 2);
+    weatherType = std::clamp(weatherType, 0, 3);
     range(threshold, 0, 1, .72f);
     range(knee, .001f, .5f, .15f);
     range(radius, .5f, 4, 1.6f);
@@ -208,7 +208,7 @@ bool Settings::load(const std::wstring &path) {
         READ_FLOAT("time_minutes", timeMinutes)
         READ_FLOAT("weather_intensity", weatherIntensity)
         if (!strcmp(key, "weather_type"))
-            next.weatherType = int(std::clamp(number, 0.f, 2.f));
+            next.weatherType = int(std::clamp(number, 0.f, 3.f));
         if (!strcmp(key, "msaa_samples"))
             next.msaaSamples = (number == -1 || number == 2 || number == 4 || number == 8) ? int(number) : 0;
         READ_BOOL("bloom", bloom)

@@ -29,6 +29,7 @@ UI_TEXT(TimeOfDayHelp, "Drag to change the sky and lighting immediately, in one-
 UI_TEXT(FreezeTime, "Freeze time", "Остановить время", "Detener el tiempo", "Parar o tempo")
 UI_TEXT(FreezeTimeHelp, "Hold the selected time of day. Movement, animations and gameplay continue normally.", "Зафиксировать выбранное время суток. Движение, анимации и игровой процесс продолжаются как обычно.", "Mantiene la hora del día seleccionada. El movimiento, las animaciones y la partida continúan con normalidad.", "Mantém a hora do dia selecionada. O movimento, as animações e a jogabilidade continuam normalmente.")
 UI_TEXT(WeatherOverride, "Weather", "Погода", "Clima", "Clima")
+UI_TEXT(WeatherOvercast, "Overcast", "Пасмурно", "Nublado", "Encoberto")
 UI_TEXT(WeatherClear, "Clear", "Ясно", "Despejado", "Céu limpo")
 UI_TEXT(WeatherRain, "Rain", "Дождь", "Lluvia", "Chuva")
 UI_TEXT(WeatherSnow, "Snow", "Снег", "Nieve", "Neve")

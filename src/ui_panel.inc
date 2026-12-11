@@ -786,12 +786,12 @@ void PanelParameters(Runtime &r, int item) {
             ImGui::EndDisabled();
         } else if(item==WorldWeatherItem) {
             const char *names[] = {Tr(UiText::WeatherClear), Tr(UiText::WeatherRain),
-                                   Tr(UiText::WeatherSnow)};
+                                   Tr(UiText::WeatherSnow), Tr(UiText::WeatherOvercast)};
             ImGui::BeginDisabled(!s.enabled || !s.weatherOverride);
-            PanelCombo(UiText::WeatherOverride, "weather-type", s.weatherType, names, 3);
+            PanelCombo(UiText::WeatherOverride, "weather-type", s.weatherType, names, 4);
             ImGui::EndDisabled();
             bool disabled = uiParameterDisabled;
-            uiParameterDisabled = disabled || s.weatherType == 0;
+            uiParameterDisabled = disabled || s.weatherType == 0 || s.weatherType == 3;
             SR(WeatherIntensity, WeatherIntensityHelp, weatherIntensity, 0, 100, "%.0f%%", 1);
             uiParameterDisabled = disabled;
         }

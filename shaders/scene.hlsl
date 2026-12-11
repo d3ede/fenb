@@ -384,6 +384,14 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     float3 nativeRGB=SkyOperation(SkyColorStage.x,SkyArgument(SkyColorStage.y,texel,color),SkyArgument(SkyColorStage.z,texel,color)).rgb;
     float nativeAlpha=SkyColorStage.w<1.5?color.a:SkyOperation(SkyColorStage.w,SkyArgument(SkyAlphaStage.x,texel,color),SkyArgument(SkyAlphaStage.y,texel,color)).a;
     float4 source=float4(nativeRGB,nativeAlpha);
+    if(Viewport.z>.5){
+        float lum=dot(source.rgb,float3(.2126,.7152,.0722));
+        float cover=(.43+lum*.22)*lerp(1,.12,saturate(Viewport.y));
+        float3 cloudy=cover*float3(.88,.94,1.0);
+        if(Viewport.x<.5)return float4(cloudy,source.a);
+        if(Viewport.x>1.5)return float4(0,0,0,0);
+        return float4(cloudy,source.a*.3);
+    }
     if(Viewport.x>.5){
         if(Viewport.x<1.5)source.rgb=saturate((source.rgb-.5)*Camera.z+.5);
         return source;

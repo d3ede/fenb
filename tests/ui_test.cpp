@@ -556,6 +556,7 @@ int main() {
         ImGui::ActivateItemByID(numeric("microcontrast",r.settings.textureContrast));frame();input("0.9");CHECK(r.settings.textureContrast==.9f);
         control("microcontrast","reset-section");CHECK(r.settings.sharpening&&r.settings.sharpeningStrength==Settings{}.sharpeningStrength&&r.settings.textureContrast==Settings{}.textureContrast&&r.settings.language==static_cast<Language>(language));
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-microcontrast.png").c_str()));control("microcontrast","enabled");CHECK(!r.settings.sharpening);
+        r.settings.weatherOverride=true;r.settings.weatherType=3;
         struct View{int page,item;const wchar_t *name;};
         const View views[]={{0,4,L"tone"},{0,7,L"bloom"},{1,0,L"water"},{1,6,L"reflections"},{1,7,L"trace"},{2,0,L"scene"},{3,0,L"antialiasing"},{4,0,L"time"},{4,1,L"weather"},{5,2,L"interface"},{7,0,L"optimization-shops"},{7,1,L"optimization-decorative"},{7,2,L"optimization-skills"},{7,3,L"optimization-pets"},{7,4,L"visible-players"},{7,5,L"visible-monsters"},{7,6,L"visible-pets"}};
         for(const auto &view:views){r.editorPage=view.page;r.editorSelection[view.page]=view.item;r.sceneSelection=0;frame();frame();CHECK(inspector());CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-"+view.name+L".png").c_str()));}

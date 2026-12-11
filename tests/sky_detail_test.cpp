@@ -141,7 +141,7 @@ int main(int argc, char **) {
     projection._34 = 1;
     projection._43 = -.1f;
     auto render = [&](float detail, float stars, bool night, bool cloud = false, float yaw = 0,
-                      bool native = false) {
+                      bool native = false, bool overcast = false) {
         D3DMATRIX view = id;
         view._11 = view._33 = std::cos(yaw);
         view._13 = std::sin(yaw);
@@ -181,6 +181,7 @@ int main(int argc, char **) {
         c[0][2] = 1;
         c[1][0] = cloud ? 1.f : 0;
         c[1][1] = night ? 1.f : 0;
+        c[1][2] = overcast ? 1.f : 0;
         c[11][1] = 1;
         c[20][0] = 2;
         c[20][1] = D3DTA_TEXTURE;
@@ -247,6 +248,12 @@ int main(int argc, char **) {
     auto opaqueClouds = Read(d);
     CHECK(render(1, 1, true));
     CHECK(Difference(opaqueClouds, Read(d)) == 0);
-    puts("PASS: neutral sky parity, daylight/cloud isolation, fine stars and camera round trip");
+    CHECK(render(1,1,false,false,0,false,true));
+    auto overcast=Read(d);
+    CHECK(Difference(day,overcast)>10);
+    CHECK(render(1,1,true,false,0,false,true));
+    auto darkOvercast=Read(d);
+    CHECK(Difference(overcast,darkOvercast)>40);
+    puts("PASS: neutral sky parity, daylight/cloud isolation, fine stars, overcast and camera round trip");
     return 0;
 }

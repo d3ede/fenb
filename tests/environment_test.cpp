@@ -199,7 +199,7 @@ int main() {
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c));
     failTexture = false;
     s.timeOverride = false;
-    s.weatherType = 0;
+    s.weatherType = 3;
     {
         FrameScope scope(binding, frame, s, 2048);
         CHECK(clock.hour == 21 && mode == 0 && count == 0);

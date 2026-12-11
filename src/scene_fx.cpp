@@ -693,7 +693,8 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
     return (tag & 1) != 0;
 }
 void SceneFX::beginFlare(const Settings &s) {
-    if (!s.sky || skyState_)
+    const bool overcast = s.weatherOverride && s.weatherType == 3;
+    if ((!s.sky && !overcast) || skyState_)
         return;
     DWORD z = 1, write = 1, blend = 0, src = 0, dst = 0, fvf = 0;
     device_->GetFVF(&fvf);
@@ -718,7 +719,7 @@ void SceneFX::beginFlare(const Settings &s) {
     if (FAILED(texture->GetPrivateData(EmitterTag, &tag, &size)) || !(tag & (8|128)) || !programs())
         return;
     const bool disc=(tag&128)!=0;
-    if ((!disc && z) || (disc && s.sunHalo<=0)) return;
+    if ((!disc && z) || (disc && s.sunHalo<=0 && !overcast)) return;
     D3DMATRIX matrices[3]{};
     if (FAILED(device_->GetTransform(D3DTS_WORLD, &matrices[0])) ||
         FAILED(device_->GetTransform(D3DTS_VIEW, &matrices[1])) ||
@@ -728,6 +729,11 @@ void SceneFX::beginFlare(const Settings &s) {
     if (!guard->valid())
         return;
     skyState_ = std::move(guard);
+    if (overcast) {
+        device_->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
+        device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        return;
+    }
     // A real sun disc gets a bright core; screen-centred lens ghosts remain subtle.
     // Never turn every native lens element into a second visible sun.
     float control[] = {disc ? s.sunHalo : s.sunHalo * .12f, disc ? 1.f : 0.f, 0, 0};
@@ -1312,7 +1318,7 @@ IDirect3DTexture9 *SceneFX::exposure(IDirect3DTexture9 *input, const Settings &s
                         : nullptr;
 }
 bool SceneFX::beginSky(const Settings &s, DWORD tag) {
-    if (!s.sky || (tag != 3 && tag != 4 && tag != 5) || skyState_ || !programs())
+    if ((!s.sky && !(s.weatherOverride && s.weatherType == 3)) || (tag != 3 && tag != 4 && tag != 5) || skyState_ || !programs())
         return false;
     D3DMATRIX m[3]{};
     if (FAILED(device_->GetTransform(D3DTS_WORLD, m)) || FAILED(device_->GetTransform(D3DTS_VIEW, m + 1)) ||
@@ -1367,7 +1373,7 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
     device_->GetRenderState(D3DRS_FOGCOLOR, &fog);
     float options[] = {s.skyStrength, s.skyHorizon, s.cloudContrast, s.sunHalo},
           kind[] = {tag == 5 ? 2.f : tag == 4 ? 1.f : 0.f,
-                    lit ? 1.f-Daylight(light.Diffuse) : 0.f, 0, 0};
+                    lit ? 1.f-Daylight(light.Diffuse) : 0.f, s.weatherOverride && s.weatherType == 3 ? 1.f : 0.f, 0};
     Com<IDirect3DBaseTexture9> skyTexture;
     D3DSURFACE_DESC textureDescription{};
     if (FAILED(device_->GetTexture(0, skyTexture.out())) || !skyTexture.p ||

@@ -60,7 +60,7 @@ struct Settings {
     float shopSignDistance = 40;
     bool timeOverride = false, freezeTime = true, weatherOverride = false;
     float timeMinutes = 720, weatherIntensity = 100;
-    int weatherType = 0; // 0 clear, 1 rain, 2 snow; independent of server weather.
+    int weatherType = 0; // 0 clear, 1 rain, 2 snow, 3 overcast; independent of server weather.
     int panelPage = 0;
     Language language = Language::English;
     bool customCursor = true, interfaceMotion = true;

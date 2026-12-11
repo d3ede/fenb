@@ -400,7 +400,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
 }
 void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
     if (lost_ || hudStarted_ || !settings.enabled ||
-        (!(settings.water && settings.waterSky > 0) && !settings.sky && !settings.fog && !settings.surfaceReflections && !settings.puddles) || compare || vertexShaderActive_ ||
+        (!(settings.water && settings.waterSky > 0) && !settings.sky && !(settings.weatherOverride && settings.weatherType == 3) && !settings.fog && !settings.surfaceReflections && !settings.puddles) || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x142 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return;
     if ((settings.water && settings.waterSky > 0) || settings.fog || settings.surfaceReflections || settings.puddles) {
