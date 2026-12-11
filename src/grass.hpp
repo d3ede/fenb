@@ -35,6 +35,11 @@ class GrassFX {
     };
     std::array<Band,3> bands_;
     Band snow_;
+    unsigned snowSegments_=0;
+    struct SnowImprint {float x=0,z=0,y=0;uint64_t stamp=0;};
+    std::array<SnowImprint,8> snowImprints_{};
+    SnowImprint snowAnchor_{};
+    unsigned snowImprintCount_=0;
     Com<IDirect3DVertexShader9> snowVS_;
     Com<IDirect3DPixelShader9> snowPS_;
     Com<IDirect3DVertexDeclaration9> snowDeclaration_;
@@ -96,6 +101,7 @@ class GrassFX {
     bool geometry();
     bool snowAllowed(const Settings &) const;
     bool prepareSnow();
+    void updateSnowImprints(uint64_t now);
     bool drawSnow(const float (&parameters)[17][4]);
     void prepareBushVarieties(IDirect3DTexture9 *baseArt);
     bool prepareUnderstory(const Settings &);

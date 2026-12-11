@@ -221,6 +221,17 @@ conversion. Additional snow geometry does not receive native projected
 terrain shadows or introduce point lights. It can cover a character's boots;
 movement and collision remain native.
 
+Flaris banks compress under the verified local player's feet. A bounded
+history stores the current position and at most seven recent world-space
+marks, spaced approximately 0.75 units apart. Marks fade over 3.5 seconds;
+world changes, missing player coordinates, disabling snow, and large horizontal
+jumps clear the trail. The shader rejects marks more than 0.65 units above or
+below the receiving ground, so flight does not dig into terrain below.
+Compression lowers actual snow vertices and updates nearby surface lighting;
+the client position, movement and collision are untouched. Flaris uses a
+32-segment patch for the soft depression, while Azria retains 16 segments.
+No trail texture, terrain readback or additional snow draw pass is added.
+
 Winter grass in Flaris automatically samples the recognized ground texture's
 palette, snow coverage and luminance through the existing packed receiver
 channel. Snowier patches have sparser blades, with dry stems and

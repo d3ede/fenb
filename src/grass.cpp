@@ -79,6 +79,7 @@ void GrassFX::invalidate(){
     for(auto &b:bands_){b.mesh.out();b.instances.out();b.indices.out();b.count=b.vertices=b.triangles=0;}
     snow_.mesh.out();snow_.instances.out();snow_.indices.out();
     snow_.count=snow_.vertices=snow_.triangles=0;
+    snowSegments_=snowImprintCount_=0;
     snowVS_.out();snowPS_.out();snowDeclaration_.out();snowFrame_=snowRendered_=snowFailed_=false;
     for(auto &plant:plants_){
         plant.art.out();plant.vertices.out();plant.indices.out();plant.motion.clear();
@@ -97,9 +98,10 @@ void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool
     if(!enabled&&enabled_)invalidate();
     enabled_=enabled;
     contactClear_=true;contactTarget_=false;
-    if(!worldKey||worldKey!=worldKey_)winter_=false;
+    if(!worldKey||worldKey!=worldKey_){winter_=false;snowImprintCount_=0;}
     worldKey_=worldKey;
     centered_=player&&std::isfinite(player[0])&&std::isfinite(player[1])&&std::isfinite(player[2]);
+    if(!enabled||!flaris||!centered_||!worldKey)snowImprintCount_=0;
     if(centered_)memcpy(center_,player,3*sizeof(float));
 }
 unsigned GrassFX::classify(IDirect3DTexture9 *texture){
@@ -337,7 +339,8 @@ bool GrassFX::snowAllowed(const Settings &s) const {
 }
 
 bool GrassFX::prepareSnow() {
-    if(snow_.count)return true;
+    const unsigned segments=flaris_?32u:16u,stride=segments+1;
+    if(snow_.count&&snowSegments_==segments)return true;
     const D3DVERTEXELEMENT9 elements[]={
         {0,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},
         {1,0,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,2},D3DDECL_END()};
@@ -345,12 +348,11 @@ bool GrassFX::prepareSnow() {
        FAILED(device_->CreatePixelShader(ShaderSnowDriftPS,snowPS_.out()))||
        FAILED(device_->CreateVertexDeclaration(elements,snowDeclaration_.out())))return false;
 
-    constexpr int segments=16,stride=segments+1;
-    std::array<Cell,stride*stride> patch{};
-    std::array<WORD,segments*segments*6> indices{};
-    for(int z=0;z<stride;++z)for(int x=0;x<stride;++x)
+    std::vector<Cell> patch(stride*stride);
+    std::vector<WORD> indices(segments*segments*6);
+    for(unsigned z=0;z<stride;++z)for(unsigned x=0;x<stride;++x)
         patch[z*stride+x]={(2.f*x/segments-1)*1.15f,(2.f*z/segments-1)*1.15f};
-    for(int z=0;z<segments;++z)for(int x=0;x<segments;++x){
+    for(unsigned z=0;z<segments;++z)for(unsigned x=0;x<segments;++x){
         const WORD a=WORD(z*stride+x),b=a+1,c=a+stride,d=c+1;
         const WORD quad[]={a,c,b,b,c,d};
         std::copy(std::begin(quad),std::end(quad),indices.begin()+6*(z*segments+x));
@@ -361,8 +363,9 @@ bool GrassFX::prepareSnow() {
         if(x*x+z*z<=cells*cells)roots.push_back({float(x),float(z)});
     const UINT instanceBytes=UINT(roots.size()*sizeof(Cell));
     Band buffers;
-    if(FAILED(device_->CreateVertexBuffer(sizeof(patch),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,buffers.mesh.out(),nullptr))||
-       FAILED(device_->CreateIndexBuffer(sizeof(indices),D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,buffers.indices.out(),nullptr))||
+    const UINT patchBytes=UINT(patch.size()*sizeof(Cell)),indexBytes=UINT(indices.size()*sizeof(WORD));
+    if(FAILED(device_->CreateVertexBuffer(patchBytes,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,buffers.mesh.out(),nullptr))||
+       FAILED(device_->CreateIndexBuffer(indexBytes,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,buffers.indices.out(),nullptr))||
        FAILED(device_->CreateVertexBuffer(instanceBytes,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,buffers.instances.out(),nullptr)))return false;
     auto upload=[](auto *buffer,const void *src,UINT size){
         void *data=nullptr;
@@ -370,7 +373,7 @@ bool GrassFX::prepareSnow() {
         memcpy(data,src,size);
         return SUCCEEDED(buffer->Unlock());
     };
-    if(!upload(buffers.mesh.p,patch.data(),sizeof(patch))||!upload(buffers.indices.p,indices.data(),sizeof(indices))||
+    if(!upload(buffers.mesh.p,patch.data(),patchBytes)||!upload(buffers.indices.p,indices.data(),indexBytes)||
        !upload(buffers.instances.p,roots.data(),instanceBytes))return false;
     std::swap(snow_.mesh.p,buffers.mesh.p);
     std::swap(snow_.indices.p,buffers.indices.p);
@@ -378,13 +381,33 @@ bool GrassFX::prepareSnow() {
     snow_.vertices=UINT(patch.size());
     snow_.triangles=UINT(indices.size()/3);
     snow_.count=UINT(roots.size());
+    snowSegments_=segments;
     return true;
+}
+
+void GrassFX::updateSnowImprints(uint64_t now){
+    if(!flaris_||!centered_){snowImprintCount_=0;return;}
+    auto distance=[&](const SnowImprint &p){const float x=p.x-center_[0],z=p.z-center_[2];return x*x+z*z;};
+    if(snowImprintCount_&&distance(snowImprints_[0])>144.f)snowImprintCount_=0;
+    if(!snowImprintCount_){snowAnchor_={center_[0],center_[2],center_[1],now};snowImprintCount_=1;}
+    unsigned retained=1;
+    for(unsigned i=1;i<snowImprintCount_;++i)
+        if(now-snowImprints_[i].stamp<3500&&distance(snowImprints_[i])<144.f)snowImprints_[retained++]=snowImprints_[i];
+    snowImprintCount_=retained;
+    if(distance(snowAnchor_)>.75f*.75f){
+        for(unsigned i=std::min(snowImprintCount_,7u);i>1;--i)snowImprints_[i]=snowImprints_[i-1];
+        snowImprints_[1]=snowAnchor_;snowImprints_[1].stamp=now;
+        snowImprintCount_=std::min(8u,snowImprintCount_+1);
+        snowAnchor_={center_[0],center_[2],center_[1],now};
+    }
+    snowImprints_[0]={center_[0],center_[2],center_[1],now};
 }
 
 bool GrassFX::initialize(const Settings &s){
     if(failed_||!supported())return false;
     VertexProcessing hardware(device_);
     frame_=s;
+    if(!s.snowDrifts)snowImprintCount_=0;
     frame_.grassGroundTint=(s.grassGroundTint&&s.grassStyle<.5f)||
                            (flaris_&&((s.grassSnow&&(winter_||s.winterGround))||snowAllowed(s)));
     understoryFrame_=uint32_t(worldKey_)!=understory::AzriaWorldId&&
@@ -716,6 +739,7 @@ bool GrassFX::drawUnderstory(float (&p)[17][4]) {
 }
 
 bool GrassFX::drawSnow(const float (&p)[17][4]) {
+    updateSnowImprints(GetTickCount64());
     device_->SetVertexDeclaration(snowDeclaration_);
     device_->SetVertexShader(snowVS_);
     device_->SetPixelShader(snowPS_);
@@ -725,7 +749,24 @@ bool GrassFX::drawSnow(const float (&p)[17][4]) {
     device_->SetVertexShaderConstantF(0,p[0],17);
     device_->SetVertexShaderConstantF(17,center_,1);
     device_->SetVertexShaderConstantF(27,grid,1);
+    const uint64_t now=GetTickCount64();
+    float imprints[8][4]{},bounds[]={1e20f,1e20f,-1e20f,-1e20f};
+    for(unsigned i=0;i<snowImprintCount_;++i){
+        const auto &mark=snowImprints_[i];
+        imprints[i][0]=mark.x;imprints[i][1]=mark.z;imprints[i][2]=mark.y;
+        const float age=std::min(1.f,float(now-mark.stamp)/3500.f);
+        imprints[i][3]=i?1-age*age*(3-2*age):1.f;
+        bounds[0]=std::min(bounds[0],mark.x-1.6f);bounds[1]=std::min(bounds[1],mark.z-1.6f);
+        bounds[2]=std::max(bounds[2],mark.x+1.6f);bounds[3]=std::max(bounds[3],mark.z+1.6f);
+    }
+    const float pressure[]={float(snowImprintCount_),1/(1.6f*1.6f),.92f,0};
+    device_->SetVertexShaderConstantF(30,pressure,1);
+    device_->SetVertexShaderConstantF(31,bounds,1);
+    device_->SetVertexShaderConstantF(32,imprints[0],8);
     device_->SetPixelShaderConstantF(5,p[5],1);
+    device_->SetPixelShaderConstantF(9,sunDirection_,1);
+    device_->SetPixelShaderConstantF(10,sunColor_,1);
+    device_->SetPixelShaderConstantF(29,groundAmbient_,1);
     device_->SetPixelShaderConstantF(17,center_,1);
     device_->SetTexture(1,contacts_);
     for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})device_->SetSamplerState(1,state,D3DTEXF_POINT);

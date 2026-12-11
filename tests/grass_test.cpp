@@ -53,6 +53,9 @@ struct GrassFXFixture {
     }
     static float plantAmbient(const GrassFX &g){return g.plantAmbient_[0];}
     static float groundAmbient(const GrassFX &g){return g.groundAmbient_[0];}
+    static unsigned imprintCount(const GrassFX &g){return g.snowImprintCount_;}
+    static void updateImprints(GrassFX &g,uint64_t now){g.updateSnowImprints(now);}
+    static std::array<float,3> imprint(const GrassFX &g,unsigned i){const auto &p=g.snowImprints_[i];return {p.x,p.y,p.z};}
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
     static size_t queued(const GrassFX &g){return g.pending_.size();}
     static float contact(GrassFX &g,float x,float z){
@@ -135,6 +138,21 @@ int main(int argc,char **argv){
         CHECK(!grass_bounds::outside(prop,0,40,0,7,world,map));
         CHECK(SUCCEEDED(prop->Lock(0,32,&upload,0)));rigid.begin(prop,0,32,upload,0,true);
         rigid.finish(prop);prop->Unlock();CHECK(!grass_bounds::outside(prop,0,32,0,7,world,map));}
+    {
+        GrassFX trail(d);float feet[]={0,0,0};
+        trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1000);
+        CHECK(GrassFXFixture::imprintCount(trail)==1);
+        feet[0]=.5f;trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1016);
+        CHECK(GrassFXFixture::imprintCount(trail)==1&&GrassFXFixture::imprint(trail,0)[0]==.5f);
+        for(int i=1;i<20;++i){feet[0]=float(i);trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1016+i*16);}
+        CHECK(GrassFXFixture::imprintCount(trail)==8);
+        GrassFXFixture::updateImprints(trail,6000);CHECK(GrassFXFixture::imprintCount(trail)==1);
+        feet[0]+=30;trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,6016);
+        CHECK(GrassFXFixture::imprintCount(trail)==1);
+        trail.beginFrame(true,feet,2,true);CHECK(!GrassFXFixture::imprintCount(trail));
+        trail.beginFrame(true,nullptr,1,true);GrassFXFixture::updateImprints(trail,6032);
+        CHECK(!GrassFXFixture::imprintCount(trail));
+    }
     Com<IDirect3DTexture9> art,terrainCloud,nativeTallGrass;
     if(assets){
         auto module=LoadLibraryExW(L"d3dx9_43.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -943,6 +961,9 @@ int main(int argc,char **argv){
     grass.beginFrame(false,nullptr,0,false);
     const auto drifts=render(true);
     CHECK(GrassFXFixture::drifts(grass)&&GrassFXFixture::count(grass)==0&&Delta(drifts,bare)>30);
+    player[1]+=4;const auto airborneDrifts=render(true);player[1]-=4;
+    printf("Snow compression versus flying: RGB delta=%u\n",Delta(drifts,airborneDrifts));
+    CHECK(Delta(drifts,airborneDrifts)>8);
     const auto repeatedDrifts=render(true);
     CHECK(repeatedDrifts.size()==drifts.size());
     size_t driftChanges=0;

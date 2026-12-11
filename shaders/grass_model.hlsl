@@ -26,6 +26,9 @@ float4 Lod:register(c18);
 float4 CardControl:register(c19);
 float4 GroundControl:register(c28); // packed terrain color, Flaris
 float4 GroundAmbient:register(c29);
+float4 SnowPressure:register(c30); // count, inverse radius squared, compression
+float4 SnowPressureBounds:register(c31);
+float4 SnowImprints[8]:register(c32); // world xz, feet height, remaining strength
 struct Input {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 anchor:TEXCOORD1;float2 cell:TEXCOORD2;};
 struct Output {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;float4 terrain:TEXCOORD2;};
 float Hash(float2 p){float3 v=frac(float3(p.x,p.y,p.x)*.1031);v+=dot(v,v.yzx+33.33);return frac((v.x+v.y)*v.z);}
@@ -249,8 +252,8 @@ struct DriftInput {
 struct DriftOutput {
     float4 position:POSITION;
     float3 world:TEXCOORD0;
-    float3 shape:TEXCOORD1; // height, distance fade, fog factor
-    float3 light:COLOR0;
+    float4 shape:TEXCOORD1; // height, distance fade, fog factor, compression
+    float3 normal:TEXCOORD2;
 };
 
 float2 DriftUV(float2 p) {
@@ -269,6 +272,19 @@ float3 DriftProfile(float2 p,float seed){
     float2 slope=-2*q*(6*k*(1-k)/.65*lift+.4*rim)*ridge+
                  rim*lift*float2(.494*cx,.385*cy);
     return float3(rim*lift*ridge,slope);
+}
+
+float DriftPressure(float2 p,float ground){
+    float result=0;
+    if(any(p<SnowPressureBounds.xy)||any(p>SnowPressureBounds.zw))return result;
+    [loop] for(int mark=0;mark<SnowPressure.x;++mark){
+        float4 imprint=SnowImprints[mark];float2 delta=p-imprint.xy;
+        float reach=saturate(1-dot(delta,delta)*SnowPressure.y);
+        float contact=step(abs(imprint.z-ground),.65);
+        float strength=imprint.w*contact,value=reach*reach*strength;
+        result+=value;
+    }
+    return saturate(result);
 }
 
 float DriftReceiver(float4 surface,float contact,float depth) {
@@ -310,32 +326,21 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float2 world=origin+local.x*width+local.y*lengthwise;
     float2 uv=DriftUV(world);
     float4 surface=Surface(uv);
-    float signedLuma;
-    float4 groundColor=FilterGrassGroundColor(root.aaaa,float4(1,0,0,0),signedLuma);
     float seed=size*17.3;
     float peak=lerp(.17+.78*size,.13+.47*size,GroundControl.y);
     float fade=1-smoothstep(DriftGrid.y*.78,DriftGrid.y,distance);
     float3 profile=DriftProfile(i.position,seed);
     float depth=peak*profile.x*fade;
     depth*=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
+    float pressure=DriftPressure(world,surface.r);
+    depth*=1-SnowPressure.z*pressure;
     float floorY=surface.b>.76&&abs(surface.r-root.r)<4.5?surface.r:root.r;
     o.world=float3(world.x,floorY+.018+depth,world.y);
     o.position=mul(float4(o.world,1),ViewProjection);
-    o.shape=float3(depth,fade,FogFactor(o.world));
+    o.shape=float4(depth,fade,FogFactor(o.world),pressure);
 
     float2 gradient=peak*profile.yz/axes;
-    float3 normal=normalize(float3(-gradient.x*cs+gradient.y*sn,1,-gradient.x*sn-gradient.y*cs));
-    float diffuse=saturate(dot(normal,SunDirection.xyz));
-    // Keep the native light's chroma and darkness, just as on snowy scenery.
-    // Neutralizing or flooring it makes snow look self-lit at night.
-    float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*(.25+.75*diffuse);
-    float3 snow=lerp(float3(.76,.82,.91),float3(.97,.981,1),diffuse);
-    if(GroundControl.y>.5&&GroundControl.x>.5){
-        float groundLight=max(.08,dot(groundColor.rgb,float3(.2126,.7152,.0722)));
-        float3 materialTint=clamp(groundColor.rgb/groundLight,.85,1.10);
-        snow*=lerp(1,materialTint,.40)*lerp(.78,1,saturate(groundLight));
-    }
-    o.light=snow*saturate(sceneLight);
+    o.normal=normalize(float3(-gradient.x*cs+gradient.y*sn,1,-gradient.x*sn-gradient.y*cs));
     return o;
 }
 
@@ -352,6 +357,18 @@ float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float grains=Hash(floor(i.world.xz*14))-.5;
     float softness=Hash(floor(i.world.xz*3.4))-.5;
     float grainFade=1-saturate(max(length(ddx(i.world.xz)),length(ddy(i.world.xz)))*12);
-    float3 snow=saturate(i.light*(.99+.027*softness+.039*grains*grainFade));
+    float3 face=cross(ddx(i.world),ddy(i.world));face=normalize(face)*sign(face.y);
+    float3 normal=normalize(lerp(normalize(i.normal),face,saturate(.25+2*i.shape.w)));
+    float diffuse=saturate(dot(normal,SunDirection.xyz));
+    float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*(.25+.75*diffuse);
+    float3 light=lerp(float3(.76,.82,.91),float3(.97,.981,1),diffuse)*saturate(sceneLight);
+    float3 snow=saturate(light*(.99+.027*softness+.039*grains*grainFade));
+    if(GroundControl.y>.5&&GroundControl.x>.5){
+        float signedLuma;
+        float4 groundColor=FilterGrassGroundColor(surface.aaaa,float4(1,0,0,0),signedLuma);
+        float groundLight=max(.08,dot(groundColor.rgb,float3(.2126,.7152,.0722)));
+        float3 materialTint=clamp(groundColor.rgb/groundLight,.85,1.10);
+        snow*=lerp(1,materialTint,.40)*lerp(.78,1,saturate(groundLight));
+    }
     return float4(lerp(FogColor.rgb,snow,i.shape.z),alpha);
 }
