@@ -303,6 +303,22 @@ float DriftReach(float2 world,float depth) {
     return lerp(.58,1,DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth));
 }
 
+float4 DriftSurface(float2 uv,out float2 terrainSlope) {
+    float2 p=uv*Map.w-.5,base=floor(p),f=frac(p),a=(base+.5)/Map.w,b=1/Map.w;
+    float4 v0=tex2Dlod(Ground,float4(a,0,0)),v1=tex2Dlod(Ground,float4(a+float2(b.x,0),0,0));
+    float4 v2=tex2Dlod(Ground,float4(a+float2(0,b.y),0,0)),v3=tex2Dlod(Ground,float4(a+b,0,0));
+    float4 value=lerp(lerp(v0,v1,f.x),lerp(v2,v3,f.x),f.y);
+    value.g=min(min(v0.g,v1.g),min(v2.g,v3.g));
+    // Let boundary vertices return to the ground before the pixel mask cuts
+    // missing terrain. The four height samples also supply its real slope.
+    value.b=min(min(v0.b,v1.b),min(v2.b,v3.b));
+    float high=max(max(v0.r,v1.r),max(v2.r,v3.r)),low=min(min(v0.r,v1.r),min(v2.r,v3.r));
+    if(high-low>max(.4,16*Map.z/Map.w))value.b=0;
+    terrainSlope=float2(lerp(v1.r-v0.r,v3.r-v2.r,f.y),lerp(v0.r-v2.r,v1.r-v3.r,f.x))*Map.w/(2*Map.z);
+    terrainSlope=clamp(terrainSlope,-2,2);
+    return value;
+}
+
 DriftOutput SnowDriftVS(DriftInput i) {
     DriftOutput o=(DriftOutput)0;
     o.position=float4(2,2,2,1);
@@ -313,7 +329,9 @@ DriftOutput SnowDriftVS(DriftInput i) {
     if(distance>=DriftGrid.y||Hash(cell+28.3)>lerp(.19+.35*Hash(floor(cell/3)+7.6),.58+.20*Hash(floor(cell/3)+7.6),GroundControl.y))return o;
     float2 rootUV=DriftUV(origin);
     float4 root=tex2Dlod(Ground,float4(rootUV,0,0));
-    if(DriftReceiver(root,tex2Dlod(Contacts,float4(rootUV,0,0)).r,.15)<.15)return o;
+    // A trunk at the origin must not remove the whole broad bank. Solid and
+    // water contacts are still applied at each vertex and fragment below.
+    if(root.b<.76||root.g<-.20)return o;
 
     float sn,cs;
     sincos(.7+(Hash(cell+32.6)-.5)*2.9,sn,cs);
@@ -325,28 +343,35 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float2 local=i.position*reach;
     float2 world=origin+local.x*width+local.y*lengthwise;
     float2 uv=DriftUV(world);
-    float4 surface=Surface(uv);
+    float2 terrainSlope;
+    float4 surface=DriftSurface(uv,terrainSlope);
     float seed=size*17.3;
-    float peak=lerp(.17+.78*size,.13+.47*size,GroundControl.y);
+    // Broad Flaris banks need enough relief to remain visible across their wider footprint.
+    float peak=lerp(.17+.78*size,.26+.82*size,GroundControl.y);
     float fade=1-smoothstep(DriftGrid.y*.78,DriftGrid.y,distance);
     float3 profile=DriftProfile(i.position,seed);
     float depth=peak*profile.x*fade;
     depth*=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
     float pressure=DriftPressure(world,surface.r);
     depth*=1-SnowPressure.z*pressure;
-    float floorY=surface.b>.76&&abs(surface.r-root.r)<4.5?surface.r:root.r;
+    // A wide bank can span more than 4.5 height units on an ordinary hillside.
+    // Local sample continuity above, rather than distance from the origin's
+    // height, decides whether the terrain is usable.
+    float floorY=surface.b>.76?surface.r:root.r;
     o.world=float3(world.x,floorY+.018+depth,world.y);
     o.position=mul(float4(o.world,1),ViewProjection);
     o.shape=float4(depth,fade,FogFactor(o.world),pressure);
 
     float2 gradient=peak*profile.yz/axes;
-    o.normal=normalize(float3(-gradient.x*cs+gradient.y*sn,1,-gradient.x*sn-gradient.y*cs));
+    o.normal=normalize(float3(-gradient.x*cs+gradient.y*sn-terrainSlope.x,1,
+                             -gradient.x*sn-gradient.y*cs-terrainSlope.y));
     return o;
 }
 
 float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float2 uv=DriftUV(i.world.xz);
-    float4 surface=tex2D(Ground,uv);
+    float4 groundColor;
+    float4 surface=Surface(uv,groundColor);
     float depth=i.shape.x;
     clip(min(uv,1-uv));
     // Discard fragments which interpolate across a discontinuity in the terrain map.
@@ -360,15 +385,13 @@ float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float3 face=cross(ddx(i.world),ddy(i.world));face=normalize(face)*sign(face.y);
     float3 normal=normalize(lerp(normalize(i.normal),face,saturate(.25+2*i.shape.w)));
     float diffuse=saturate(dot(normal,SunDirection.xyz));
-    float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*(.25+.75*diffuse);
-    float3 light=lerp(float3(.76,.82,.91),float3(.97,.981,1),diffuse)*saturate(sceneLight);
+    float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*diffuse;
+    float3 light=lerp(float3(.88,.90,.93),float3(.92,.935,.95),diffuse)*saturate(sceneLight);
     float3 snow=saturate(light*(.99+.027*softness+.039*grains*grainFade));
     if(GroundControl.y>.5&&GroundControl.x>.5){
-        float signedLuma;
-        float4 groundColor=FilterGrassGroundColor(surface.aaaa,float4(1,0,0,0),signedLuma);
         float groundLight=max(.08,dot(groundColor.rgb,float3(.2126,.7152,.0722)));
-        float3 materialTint=clamp(groundColor.rgb/groundLight,.85,1.10);
-        snow*=lerp(1,materialTint,.40)*lerp(.78,1,saturate(groundLight));
+        float3 materialTint=clamp(groundColor.rgb/groundLight,.88,1.12);
+        snow*=lerp(1,materialTint,.65)*lerp(.88,1,saturate(groundLight));
     }
     return float4(lerp(FogColor.rgb,snow,i.shape.z),alpha);
 }

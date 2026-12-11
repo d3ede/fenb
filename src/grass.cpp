@@ -127,9 +127,10 @@ unsigned GrassFX::classify(IDirect3DTexture9 *texture){
     if(!kind)for(const auto &leaf:FoliageHashes)if(!memcmp(leaf,digest,32)){kind=5;break;}
     if(!kind)for(const auto &leaf:MaterialIdentities)if(leaf.kind==7&&!memcmp(leaf.hash,digest,32)){kind=5;break;}
     if(!kind)for(const auto &surface:SurfaceIdentities)if(!memcmp(surface.hash,digest,32)){kind=surface.kind==3?7:6;break;}
-    // Exactly identified natural soil can receive Flaris snow without growing
+    // Exactly identified natural soil, rock and sand can receive Flaris snow without growing
     // grass. Paving identities above retain priority over natural materials.
-    if(!kind)for(const auto &soil:MaterialIdentities)if(soil.kind==5&&!memcmp(soil.hash,digest,32)){kind=9;break;}
+    if(!kind)for(const auto &soil:MaterialIdentities)
+        if((soil.kind==2||soil.kind==4||soil.kind==5)&&!memcmp(soil.hash,digest,32)){kind=9;break;}
     texture->SetPrivateData(GrassTag,&kind,4,0);return kind;
 }
 bool GrassFX::programs(){

@@ -206,18 +206,28 @@ The economical quality tier uses quarter-dimension spatial fields; detailed uses
 **Snowdrifts** in **World → Environment → Snow** are off by default and
 use the `snow_drifts` setting. Flaris and Azria share the GPU terrain
 height, coverage and contact maps used by grass. Flaris uses a wider 68-unit
-range and broad, low, asymmetric shelves instead of isolated radial heaps.
+range and broad, asymmetric shelves instead of isolated radial heaps.
 Flaris roots use a 12-unit grid rather than the 5.25-unit Azria grid, with
-roughly doubled footprints and the same restrained height. This produces
+roughly doubled footprints and 0.26–1.08-unit height scales before the irregular
+profile, receiver masks and distance fade. This restores visible relief across
+the wider banks while retaining broad shoulders. This produces
 fewer large banks instead of many separate pillows. The capture footprint
 includes their enlarged reach; Azria placement keeps its previous spacing.
-Suitable mixed soil and exactly identified natural ground can receive snow
+Suitable mixed soil and exactly identified natural soil, rock and sand can receive snow
 even where no grass grows. Natural soil supplies terrain height and slope
 without gaining grass coverage, including as the first and only receiver.
 This additional receiver is limited to Flaris with Snowdrifts enabled; paving,
 water, steep slopes and solid contacts remain masked. The native ambient
-and directional light colors apply without a minimum brightness or gray
-conversion. Additional snow geometry does not receive native projected
+and directional light colors apply without a minimum brightness, an added
+directional fill term or gray conversion. Surface normals combine the bank
+profile with the captured hillside slope, and the restrained snow albedo
+adapts to the local ground palette. Four neighboring terrain samples lower
+boundary vertices before missing ground is clipped. Valid banks follow local
+terrain even when it differs from their origin by more than 4.5 height units;
+the old origin-height cutoff could leave floating shelves on hillsides.
+Natural terrain receivers remain restricted to two-UV ground draws in Flaris;
+they do not add grass or turn similarly textured objects into terrain.
+Additional snow geometry does not receive native projected
 terrain shadows or introduce point lights. It can cover a character's boots;
 movement and collision remain native.
 

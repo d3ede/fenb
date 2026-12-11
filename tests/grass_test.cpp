@@ -1,6 +1,7 @@
 #include "grass.hpp"
 #include "grass_bounds.hpp"
 #include <gdiplus.h>
+#include <d3dcompiler.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -56,6 +57,7 @@ struct GrassFXFixture {
     static float plantAmbient(const GrassFX &g){return g.plantAmbient_[0];}
     static float groundAmbient(const GrassFX &g){return g.groundAmbient_[0];}
     static unsigned imprintCount(const GrassFX &g){return g.snowImprintCount_;}
+    static void swapSnowProgram(GrassFX &g,Com<IDirect3DPixelShader9> &program){std::swap(g.snowPS_.p,program.p);}
     static void updateImprints(GrassFX &g,uint64_t now){g.updateSnowImprints(now);}
     static std::array<float,3> imprint(const GrassFX &g,unsigned i){const auto &p=g.snowImprints_[i];return {p.x,p.y,p.z};}
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
@@ -205,7 +207,8 @@ int main(int argc,char **argv){
             CHECK(SUCCEEDED(load(d,native.c_str(),UINT(-1),UINT(-1),0,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,brick.out())));
             CHECK(GrassFXFixture::kind(grass,brick)==6);
         }
-        for(const char *name:{"ground_clay002.dds","ground_clay004.dds","ground_clay005.dds","ground_clay009.dds"})
+        for(const char *name:{"ground_clay002.dds","ground_clay004.dds","ground_clay005.dds","ground_clay009.dds",
+                              "rock-brown01.dds","rock_FlGray01.dds","Cisland_sand.dds"})
             for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
                 const auto file=std::filesystem::path(assets)/"World/Texture"/name;
                 Com<IDirect3DTexture9> soil;
@@ -1059,6 +1062,47 @@ int main(int argc,char **argv){
         CHECK(Delta(composited,incorrect)>12);
     }
     translucentEffect=0;earlyGrass=true;
+    // Measure the production vertex shader's base against captured terrain.
+    // A broad bank must follow a hillside far above/below its origin.
+    {
+        const char source[]=R"(
+            sampler2D Ground:register(s0);float4 Map:register(c5);
+            float4 main(float3 world:TEXCOORD0,float4 shape:TEXCOORD1):COLOR0 {
+                clip(shape.x-.16);
+                float2 uv=.5+(world.xz-Map.xy)*float2(1,-1)/(2*Map.z);
+                float4 surface=tex2D(Ground,uv);clip(surface.b-.8);
+                float error=abs(world.y-shape.x-.018-surface.r);
+                return error>.4?float4(1,0,1,1):float4(0,1,0,1);
+            })";
+        const auto compiler=LoadLibraryExW(L"d3dcompiler_47.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);CHECK(compiler);
+        const auto compile=reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(compiler,"D3DCompile"));CHECK(compile);
+        Com<ID3DBlob> code,errors;
+        CHECK(SUCCEEDED(compile(source,sizeof(source)-1,nullptr,nullptr,nullptr,"main","ps_3_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.out(),errors.out())));
+        Com<IDirect3DPixelShader9> probe;
+        CHECK(SUCCEEDED(d->CreatePixelShader(static_cast<const DWORD *>(code->GetBufferPointer()),probe.out())));
+        code.out();errors.out();FreeLibrary(compiler);
+        GrassFXFixture::swapSnowProgram(grass,probe);
+        for(float tilt:{.45f,-.45f}){
+            Tilt=tilt;
+            for(auto &v:vertices){v.y=Ground(v.x,v.z);const float nx=-.45f*.19f*std::cos(v.x*.19f)-Tilt,nz=.25f*.23f*std::sin(v.z*.23f);
+                const float length=std::sqrt(nx*nx+nz*nz+1);v.nx=nx/length;v.ny=1/length;v.nz=nz/length;}
+            CHECK(SUCCEEDED(vb->Lock(0,0,&data,0)));memcpy(data,vertices.data(),vertices.size()*sizeof(Vertex));CHECK(SUCCEEDED(vb->Unlock()));
+            cameraEye[1]=12;cameraEye[2]=-10;camera(.55f,0);player[1]=Ground(player[0],player[2]);
+            const auto measured=render(true);size_t valid=0,floating=0;
+            for(DWORD px:measured){const auto r=(px>>16)&255,g=(px>>8)&255,b=px&255;
+                valid+=g>200&&r<30&&b<30;floating+=r>200&&b>200&&g<30;}
+            printf("Broad snow hillside: tilt=%.2f grounded=%zu floating=%zu\n",tilt,valid,floating);
+            // The finite test field's outer triangle edge can interpolate across
+            // a cleared texel. Keep that fringe below 0.05% of the image.
+            if(floating>=measured.size()/2000)CHECK(Save(measured,L"artifacts/adaptive-snow/hillside-probe.png"));
+            CHECK(valid>1000&&floating<measured.size()/2000);
+        }
+        GrassFXFixture::swapSnowProgram(grass,probe);
+        Tilt=0;for(auto &v:vertices){v.y=Ground(v.x,v.z);const float nx=-.45f*.19f*std::cos(v.x*.19f),nz=.25f*.23f*std::sin(v.z*.23f);
+            const float length=std::sqrt(nx*nx+nz*nz+1);v.nx=nx/length;v.ny=1/length;v.nz=nz/length;}
+        CHECK(SUCCEEDED(vb->Lock(0,0,&data,0)));memcpy(data,vertices.data(),vertices.size()*sizeof(Vertex));CHECK(SUCCEEDED(vb->Unlock()));
+        cameraEye[1]=4.6f;cameraEye[2]=-5;camera(.26f,0);player[1]=Ground(player[0],player[2]);
+    }
     flaris=false;worldKey=3;
     CHECK(Delta(bare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
     worldKey=2;std::swap(art.p,snowy.p);
