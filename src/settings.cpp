@@ -87,7 +87,12 @@ void Settings::sanitize() {
     range(playerDrawPercent,1,200,100);
     range(monsterDrawPercent,1,200,100);
     range(petDrawPercent,1,200,100);
-    weatherType = std::clamp(weatherType, 0, 3);
+    if (weatherType == 3) {
+        snowOvercast = snowOvercast || weatherOverride;
+        weatherType = 0;
+        weatherOverride = false;
+    }
+    weatherType = std::clamp(weatherType, 0, 2);
     range(threshold, 0, 1, .72f);
     range(knee, .001f, .5f, .15f);
     range(radius, .5f, 4, 1.6f);
@@ -341,7 +346,7 @@ bool Settings::save(const std::wstring &path) const {
 void Settings::preserveControls(const Settings &source) {
 #define KEEP(member) member = source.member;
     KEEP(enabled) KEEP(customCursor) KEEP(interfaceMotion) KEEP(trees) KEEP(treeAlternativeStyle) KEEP(treeBark) KEEP(treeFoliage)
-    KEEP(treeWinterFoliage) KEEP(winterGround) KEEP(winterProps) KEEP(snowDrifts)
+    KEEP(treeWinterFoliage) KEEP(winterGround) KEEP(winterProps) KEEP(snowDrifts) KEEP(snowOvercast)
     KEEP(limitShopSigns) KEEP(shopSignDistance)
     KEEP(hideDecorativeEffects) KEEP(hideSkillEffects) KEEP(hidePetEffects)
     KEEP(renderPlayers) KEEP(renderMonsters) KEEP(renderPets)

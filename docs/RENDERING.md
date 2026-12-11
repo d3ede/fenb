@@ -212,6 +212,11 @@ into the world depth before the HUD, including when grass is disabled.
 The snow can cover a character's boots as they walk through it. Movement
 and collision use the native terrain.
 
+**Overcast** lives only in the Snow section and saves as `snow_overcast`.
+It changes the sky independently of the Clear/Rain/Snow precipitation
+selection. Legacy `weather_type=3` migrates to the independent overcast
+switch and releases the previous precipitation override.
+
 ## World particles and water footsteps
 
 The **Particle processing** section in Light and atmosphere controls intensity, saturation, material-local glow and texture-edge softness. Supported native particles retain their geometry, timing, UV animation, vertex fading, depth visibility and blend modes. In particular, native additive layers are no longer replaced with Screen composition or a per-layer energy shoulder, which changed bright layered buffs into faint translucent effects. Detailed effect quality now enables atlas-clamped nine-tap Catmull-Rom reconstruction for magnified particles and mild local detail contrast for luminous strokes; minified particles keep native mip selection, smoke avoids sharpening, and neutral style settings retain native parity even with detailed quality enabled. Reconstruction blends with the native sample to limit ringing. Glow remains material-local and does not expand alpha coverage. Style enhancement fades toward native values in crowded frames. The path adds no render target, texture or per-particle state block. Simple fixed-function RGB/alpha stages are reproduced before styling; complex stages, programmable materials, HUD quads, portraits and unknown textures remain native. The exactly recognized obj_skylighting/obj_skylighting02 environmental curtains also receive restrained UV flow, fine analytic filaments and blue/green color variation under the existing Particle glow control. Only this identified family may retain its native depth-disabled path; ordinary particles keep the depth-enabled guard. Geometry, native vertex fading and blend modes remain unchanged. This improves material rendering, not spell geometry, and native additive LDR overlap can still saturate.

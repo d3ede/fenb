@@ -199,12 +199,21 @@ int main() {
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c));
     failTexture = false;
     s.timeOverride = false;
-    s.weatherType = 3;
+    s.weatherType = 0;
+    s.snowOvercast = true;
     {
         FrameScope scope(binding, frame, s, 2048);
         CHECK(clock.hour == 21 && mode == 0 && count == 0);
     }
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c));
+    for(int weather:{1,2}){
+        s.weatherType=weather;s.weatherIntensity=25;
+        for(bool overcast:{false,true}){
+            s.snowOvercast=overcast;
+            FrameScope scope(binding,frame,s,2050);
+            CHECK(mode==(weather==1?2:3)&&count==100);
+        }
+    }
     s.enabled = false;
     s.timeOverride = true;s.timeMinutes = 90;s.freezeTime = true;
     {

@@ -270,12 +270,17 @@ int main() {
         environment.weatherOverride = true;
         environment.freezeTime = false;
         environment.timeMinutes = 1110;
-        environment.weatherType = 3;
+        environment.weatherType = 2;
+        environment.snowOvercast = true;
         environment.weatherIntensity = 37;
         environment.language = Language::Russian;
         CHECK(environment.save(L"build/environment-settings.ini"));
         Settings restored;
         CHECK(restored.load(L"build/environment-settings.ini") && restored == environment);
+        restored.weatherType=3;restored.snowOvercast=false;restored.sanitize();
+        CHECK(restored.snowOvercast&&!restored.weatherOverride&&restored.weatherType==0);
+        restored.weatherType=3;restored.snowOvercast=false;restored.sanitize();
+        CHECK(!restored.snowOvercast&&!restored.weatherOverride&&restored.weatherType==0);
         restored.timeMinutes = 9999;
         restored.weatherType = -10;
         restored.weatherIntensity = std::numeric_limits<float>::quiet_NaN();
@@ -558,6 +563,7 @@ int main() {
         controls.freezeTime = false;
         controls.weatherType = 2;
         controls.weatherIntensity = 38;
+        controls.snowOvercast = true;
         auto profile = controls;
         profile.preset(index);
         CHECK(profile.matchingPreset() == index);
