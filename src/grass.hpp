@@ -78,6 +78,7 @@ class GrassFX {
     D3DVIEWPORT9 viewport_{};
     float eye_[4]{},center_[4]{},map_[4]{},sunDirection_[4]{},sunColor_[4]{},ambient_[4]{},fog_[4]{},fogColor_[4]{};
     float plantAmbient_[4]{};
+    float groundAmbient_[4]{};
     bool centered_=false;
     uint64_t worldKey_=0;
     bool winter_=false,contactClear_=true,contactTarget_=false;

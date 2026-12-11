@@ -52,6 +52,7 @@ struct GrassFXFixture {
         return g.plants_[1].berryTriangles;
     }
     static float plantAmbient(const GrassFX &g){return g.plantAmbient_[0];}
+    static float groundAmbient(const GrassFX &g){return g.groundAmbient_[0];}
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
     static size_t queued(const GrassFX &g){return g.pending_.size();}
     static float contact(GrassFX &g,float x,float z){
@@ -217,6 +218,8 @@ int main(int argc,char **argv){
     float directionalAmbient=0;
     bool distantTiles=false;size_t pendingAfterTiles=0;
     bool translucentLeaf=false,earlyGrass=true,refinementBoundary=false,grassBeforeMist=false;
+    int translucentEffect=0;
+    bool coverBeforeEffect=false;
     bool paving=false,pavingUnderlay=false,maskOnly=false;
     int slopeLayers=0;
     bool waterMask=false;
@@ -353,12 +356,24 @@ int main(int argc,char **argv){
             auto drawWater=[&](){return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,strip,sizeof(WaterVertex));};
             if(on&&!proxy)grass.capture(settings,drawWater,{},true);
         }
-        if(translucentLeaf){
+        if(translucentLeaf||translucentEffect){
             d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
             d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
             d->SetFVF(0x102);
             const DWORD leafTag=5;dirt->SetPrivateData(GrassTag,&leafTag,4,0);d->SetTexture(0,dirt);
+            if(translucentEffect){
+                const DWORD unknown=0;dirt->SetPrivateData(GrassTag,&unknown,4,0);
+                d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+                d->SetRenderState(D3DRS_DESTBLEND,translucentEffect==2?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA);
+            }
             if(on&&!proxy&&earlyGrass)grass.beforeTranslucency(settings);
+            if(translucentEffect&&on&&!proxy&&earlyGrass){
+                coverBeforeEffect=GrassFXFixture::drifts(grass);
+                DWORD restored=TRUE;d->GetRenderState(D3DRS_ZWRITEENABLE,&restored);stateErrors+=restored!=FALSE;
+                d->GetRenderState(D3DRS_DESTBLEND,&restored);
+                stateErrors+=restored!=DWORD(translucentEffect==2?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA);
+                Com<IDirect3DBaseTexture9> savedArt;d->GetTexture(0,savedArt.out());stateErrors+=savedArt.p!=dirt.p;
+            }
             // Native proximity-faded leaves can still write depth. Their color
             // must blend over grass that has already been submitted.
             struct Leaf {float x,y,z,w;DWORD color;};
@@ -933,6 +948,15 @@ int main(int argc,char **argv){
     // The existing MSAA fixture permits localized resolve/raster differences.
     printf("Repeated snow frame: %zu changed pixels above eight levels.\n",driftChanges);
     CHECK(driftChanges<=(msaa?drifts.size()/500:0));
+    // Both snowy ground cover passes must retain native blue night lighting,
+    // including ambient levels below the old 0.12 gray floor.
+    lightingCase=2;const auto nightDrifts=render(true);
+    CHECK(GrassFXFixture::groundAmbient(grass)<.04f);
+    double red=0,blue=0;
+    for(size_t i=0;i<drifts.size();++i)if(std::abs(int((drifts[i]>>8)&255)-int((bare[i]>>8)&255))>12){
+        red+=(nightDrifts[i]>>16)&255;blue+=nightDrifts[i]&255;
+    }
+    CHECK(blue>red*1.35);lightingCase=0;
     auto snowPixels=[&](const auto &image){
         size_t count=0;
         for(size_t i=0;i<bare.size();++i)
@@ -955,6 +979,14 @@ int main(int argc,char **argv){
     waterMask=true;
     CHECK(Delta(earlyGrassAndSnow,render(true))>20&&grassBeforeMist&&GrassFXFixture::drifts(grass));
     waterMask=refinementBoundary=settings.grass=false;
+    for(int effect:{1,2}){
+        translucentEffect=effect;earlyGrass=true;coverBeforeEffect=false;
+        const auto composited=render(true);
+        CHECK(coverBeforeEffect&&GrassFXFixture::drifts(grass));
+        earlyGrass=false;const auto incorrect=render(true);
+        CHECK(Delta(composited,incorrect)>12);
+    }
+    translucentEffect=0;earlyGrass=true;
     flaris=false;worldKey=3;
     CHECK(Delta(bare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
     worldKey=2;std::swap(art.p,snowy.p);

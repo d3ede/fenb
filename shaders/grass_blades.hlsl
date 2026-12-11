@@ -19,6 +19,7 @@ float4 Extra:register(c15); // wind speed, cell anchor xz, snow grass
 float4 Forward:register(c16);
 float4 Lod:register(c18); // nested-grid factor, base spacing, total range, fade
 float4 Center:register(c17); // player position; Eye remains the actual camera for fog
+float4 GroundControl:register(c28);
 float4 CardControl:register(c19); // brightness, saturation, dryness, style
 struct Input {float4 blade:POSITION;float2 offset:TEXCOORD0;float height:TEXCOORD1;float2 cell:TEXCOORD2;};
 struct Output {float4 position:POSITION;float4 color:COLOR0;float3 leaf:TEXCOORD0;float2 groundUV:TEXCOORD1;};
@@ -85,7 +86,14 @@ Output GrassBlade(Input i,bool adapt) {
     float4 groundColor;
     float4 surface=Surface(uv,adapt,groundColor);
     float snow=surface.a<0||Extra.w>1.5?1:0;
-    if(Extra.w>2.5 && surface.a>=0)snow=lerp(.46,.9,r);
+    bool localWinter=adapt&&Extra.w>2.5;
+    float brightness=dot(groundColor.rgb,float3(.2126,.7152,.0722));
+    float spread=max(groundColor.r,max(groundColor.g,groundColor.b))-min(groundColor.r,min(groundColor.g,groundColor.b));
+    float snowCover=saturate((brightness-.22)*2.5)*saturate((.22-spread)*6.6667);
+    if(localWinter){
+        snow=lerp(.14,.80,snowCover);
+        if(r2>.70-.38*snowCover){o.position=float4(2,2,2,1);return o;}
+    }
     float coverage=smoothstep(.02,.18,surface.g);
     float slope=smoothstep(max(0,Shape.w-.07),min(1,Shape.w+.04),surface.b);
     float contact=tex2Dlod(Contacts,float4(uv,0,0)).r;
@@ -116,6 +124,7 @@ Output GrassBlade(Input i,bool adapt) {
             lerp(1,.75+simpleShape*.5,Shape.z)*growth;
         height*=lerp(1,.78,snow);
     }
+    if(localWinter)height*=lerp(.58,.34,snowCover);
     // A raised canopy or stall leaves room to grow. Shorten the blades
     // underneath it instead of clearing the projection of the whole object.
     if(solid&&!paving&&clearance>.14)height=min(height,clearance-.04);
@@ -147,8 +156,6 @@ Output GrassBlade(Input i,bool adapt) {
     // Native ambient plus sun can exceed display white. Keep the painted
     // palette readable instead of clipping a whole field to yellow/white.
     lighting/=max(1,max(lighting.r,max(lighting.g,lighting.b)));
-    float neutral=dot(lighting,float3(.2126,.7152,.0722));
-    lighting=lerp(lighting,lerp(neutral,lighting,.25),snow);
     lighting*=lerp(.96,1.04,r3)*lerp(1-Look.w*lerp(.22,.38,snow),lerp(1.04,1.02,snow),t)*
         lerp(.88+abs(surface.a)*.22,.94,snow);
     float3 color;
@@ -161,17 +168,17 @@ Output GrassBlade(Input i,bool adapt) {
         float3 tip=lerp(float3(.43,.60,.13),float3(.56,.68,.18),leaf*.4+patch*.6);
         float3 fresh=lerp(base,tip,smoothstep(.08,.95,t));
         float3 icy=lerp(float3(.52,.58,.61),float3(.79,.83,.85),t);
+        if(localWinter){
+            icy=groundColor.rgb*(.40+.60*t)+float3(.03,.025,.01);
+        }
         if(adapt){
             const float3 luma=float3(.2126,.7152,.0722);
             float brightness=abs(surface.a);
             float lift=(dot(fresh,luma)+.32)/(brightness+.32);
             fresh=lerp(fresh,groundColor.rgb*lift,groundColor.a*(.80-.45*t));
-            icy*=.95+.10*brightness;
         }
         float3 tint=lerp(lerp(fresh,float3(.58,.49,.20),Look.z),icy,snow);
         color=tint*lighting;
-        float luma=dot(color,float3(.2126,.7152,.0722));
-        color=lerp(luma,color,lerp(Look.y,min(Look.y,1),snow))*Look.x;
         o.leaf=float3(i.blade.x,t,snow);
     }
     o.position=mul(float4(p,1),ViewProjection);
@@ -198,5 +205,8 @@ float4 GrassBladePS(Output i):COLOR0 {
         return float4(lerp(FogColor.rgb,color,i.color.a),1);
     }
     float rib=.99+.01*(1-abs(i.leaf.x));
-    return float4(lerp(FogColor.rgb,i.color.rgb*rib,i.color.a),1);
+    float3 color=i.color.rgb*rib;
+    float luma=dot(color,float3(.2126,.7152,.0722));
+    color=lerp(luma,color,lerp(CardControl.y,min(CardControl.y,1),i.leaf.z))*CardControl.x;
+    return float4(lerp(FogColor.rgb,color,i.color.a),1);
 }

@@ -302,6 +302,9 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
             return false;
         }
     }
+    if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundCover()&&!compare&&
+       sceneBackbuffer_&&drawTarget_==sceneBackbuffer_)
+        grass_->beforeTranslucency(settings,!inScene_);
     const bool skateDraw=(native_skate::current||native_skate_particles::active)&&
         !lost_&&!hudStarted_&&settings.enabled&&settings.sfx&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&sceneBackbuffer_&&drawTarget_==sceneBackbuffer_;
@@ -349,7 +352,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
                 if(particle.indices)device_->SetIndices(nullptr);
                 return true;
             }
-            // A depth-writing translucent leaf must blend over the blades.
+            // Translucent foliage must blend over the blades.
             grass_->beforeTranslucency(settings,!inScene_);
         }
     }

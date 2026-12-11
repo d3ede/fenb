@@ -28,7 +28,7 @@ namespace {
 constexpr D3DSAMPLERSTATETYPE AddressModes[]={D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV};
 struct BladeVertex {float side,t,angle,seed,radius,style,height;};
 struct Cell {float x,z;};
-constexpr float SnowSpacing=5.25f,SnowDistance=42.f,SnowExtent=4.8f;
+constexpr float SnowSpacing=5.25f,SnowDistance=68.f,SnowExtent=8.f;
 D3DMATRIX Identity(){D3DMATRIX m{};m._11=m._22=m._33=m._44=1;return m;}
 D3DMATRIX Multiply(const D3DMATRIX &a,const D3DMATRIX &b){D3DMATRIX m{};
     for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)m.m[r][c]+=a.m[r][k]*b.m[k][c];return m;}
@@ -342,7 +342,7 @@ bool GrassFX::prepareSnow() {
        FAILED(device_->CreatePixelShader(ShaderSnowDriftPS,snowPS_.out()))||
        FAILED(device_->CreateVertexDeclaration(elements,snowDeclaration_.out())))return false;
 
-    constexpr int segments=12,stride=segments+1;
+    constexpr int segments=16,stride=segments+1;
     std::array<Cell,stride*stride> patch{};
     std::array<WORD,segments*segments*6> indices{};
     for(int z=0;z<stride;++z)for(int x=0;x<stride;++x)
@@ -382,7 +382,8 @@ bool GrassFX::initialize(const Settings &s){
     if(failed_||!supported())return false;
     VertexProcessing hardware(device_);
     frame_=s;
-    frame_.grassGroundTint=s.grassGroundTint&&s.grassStyle<.5f;
+    frame_.grassGroundTint=(s.grassGroundTint&&s.grassStyle<.5f)||
+                           (flaris_&&((s.grassSnow&&(winter_||s.winterGround))||snowAllowed(s)));
     understoryFrame_=uint32_t(worldKey_)!=understory::AzriaWorldId&&
                     !(flaris_&&s.winterGround)&&prepareUnderstory(s);
     if(snowAllowed(s)&&!snowFailed_){
@@ -427,6 +428,7 @@ bool GrassFX::initialize(const Settings &s){
             break;
         }
     }
+    memcpy(groundAmbient_,plantAmbient_,sizeof(groundAmbient_));
     for(int axis=0;axis<3;++axis)plantAmbient_[axis]=std::max(.12f,plantAmbient_[axis]);
     DWORD fog=0,mode=0,table=0,range=0;
     device_->GetRenderState(D3DRS_FOGENABLE,&fog);device_->GetRenderState(D3DRS_FOGVERTEXMODE,&mode);
@@ -614,21 +616,23 @@ bool GrassFX::replacesNativeCard(const Settings &s){
         !memcmp(&view,&view_,sizeof(view))&&!memcmp(&projection,&projection_,sizeof(projection));
 }
 void GrassFX::beforeTranslucency(const Settings &s,bool ownScene){
-    if(rendered_||!started_||failed_||!s.hasGroundVegetation())return;
-    DWORD blend=0,write=0;
+    if(!started_||failed_||!s.hasGroundCover()||
+       (rendered_&&(!snowFrame_||snowRendered_)))return;
+    DWORD blend=0,z=0,fvf=0;
     device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
-    device_->GetRenderState(D3DRS_ZWRITEENABLE,&write);
-    if(!blend||!write)return;
-    DWORD fvf=0;if(FAILED(device_->GetFVF(&fvf)))return;
-    if(fvf!=0x112&&fvf!=0x102&&fvf!=0x142)return;
+    device_->GetRenderState(D3DRS_ZENABLE,&z);
+    if(!blend||!z||FAILED(device_->GetFVF(&fvf))||!fvf||fvf==0x212||fvf==0x152||
+       (fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW)return;
     Com<IDirect3DBaseTexture9> art;device_->GetTexture(0,art.out());
-    if(!art.p||art->GetType()!=D3DRTYPE_TEXTURE)return;
-    const unsigned kind=classify(static_cast<IDirect3DTexture9 *>(art.p));
-    if(kind!=2&&kind!=5)return;
+    const unsigned kind=art.p&&art->GetType()==D3DRTYPE_TEXTURE?
+        classify(static_cast<IDirect3DTexture9 *>(art.p)):0;
+    if(kind==1||kind==3||kind==4||kind==6||kind==7||kind==8)return;
     D3DMATRIX view{},projection{};
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
        memcmp(&view,&view_,sizeof(view))||memcmp(&projection,&projection_,sizeof(projection)))return;
-    draw(s,ownScene,false);
+    // Leaves can appear among opaque scenery. Defer snow until the first
+    // effect draw, after the ground and solid contact receivers are captured.
+    draw(s,ownScene,kind!=2&&kind!=5);
 }
 bool GrassFX::drawBeforeEffect(const Settings &s,bool ownScene){
     if(rendered_)return true;
@@ -711,7 +715,8 @@ bool GrassFX::drawSnow(const float (&p)[17][4]) {
     device_->SetVertexDeclaration(snowDeclaration_);
     device_->SetVertexShader(snowVS_);
     device_->SetPixelShader(snowPS_);
-    const float grid[]={SnowSpacing,SnowDistance,std::floor(center_[0]/SnowSpacing),std::floor(center_[2]/SnowSpacing)};
+    const float distance=flaris_?SnowDistance:42.f;
+    const float grid[]={SnowSpacing,distance,std::floor(center_[0]/SnowSpacing),std::floor(center_[2]/SnowSpacing)};
     device_->SetVertexShaderConstantF(0,p[0],17);
     device_->SetVertexShaderConstantF(17,center_,1);
     device_->SetVertexShaderConstantF(27,grid,1);
@@ -794,11 +799,17 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             p[6][0]=frame_.grassHeight;p[6][1]=frame_.grassWidth;p[6][2]=frame_.grassVariation;p[6][3]=std::cos(frame_.grassSlope*.0174532925f);
             const float angle=frame_.grassWindDirection*.0174532925f;
             p[8][0]=std::cos(angle);p[8][1]=std::sin(angle);p[8][2]=frame_.grassWind;p[8][3]=frame_.grassWind>0&&frame_.grassWindSpeed>0?float(GetTickCount64()%3600000)*.001f:0;
-            memcpy(p[9],sunDirection_,16);memcpy(p[10],sunColor_,16);memcpy(p[11],ambient_,16);
+            memcpy(p[9],sunDirection_,16);memcpy(p[10],sunColor_,16);
+            const bool winterLight=frame_.grassSnow&&(winter_||(flaris_&&frame_.winterGround));
+            memcpy(p[11],winterLight?groundAmbient_:ambient_,16);
             p[12][0]=frame_.grassBrightness;p[12][1]=frame_.grassSaturation;p[12][2]=frame_.grassDryness;p[12][3]=frame_.grassShading;
             memcpy(p[13],fog_,16);memcpy(p[14],fogColor_,16);p[15][0]=frame_.grassWindSpeed;
-            const bool flarisSnow=flaris_&&frame_.winterGround;
-            p[15][3]=frame_.grassSnow?(winter_?2.f:flarisSnow?3.f:1.f):0.f;
+            const bool flarisSnow=flaris_&&(winter_||frame_.winterGround);
+            p[15][3]=frame_.grassSnow?(flarisSnow?3.f:winter_?2.f:1.f):0.f;
+            const float groundControl[]={frame_.grassGroundTint?1.f:0.f,flaris_?1.f:0.f,0,0};
+            device_->SetVertexShaderConstantF(28,groundControl,1);
+            device_->SetPixelShaderConstantF(28,groundControl,1);
+            device_->SetVertexShaderConstantF(29,groundAmbient_,1);
             device_->SetPixelShaderConstantF(14,fogColor_,1);
             const float card[]={frame_.grassBrightness,frame_.grassSaturation,frame_.grassDryness,frame_.grassStyle};
             device_->SetPixelShaderConstantF(19,card,1);

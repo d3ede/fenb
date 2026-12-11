@@ -1,4 +1,5 @@
 // Original env_grass mesh. Its position/UV data and local origin stay intact.
+#include "grass_ground_color.hlsli"
 sampler2D Ground:register(s0);
 sampler2D Contacts:register(s1);
 sampler2D Summer:register(s2);
@@ -23,19 +24,27 @@ float4 Forward:register(c16);
 float4 Center:register(c17);
 float4 Lod:register(c18);
 float4 CardControl:register(c19);
+float4 GroundControl:register(c28); // packed terrain color, Flaris
+float4 GroundAmbient:register(c29);
 struct Input {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 anchor:TEXCOORD1;float2 cell:TEXCOORD2;};
-struct Output {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;};
+struct Output {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;float4 terrain:TEXCOORD2;};
 float Hash(float2 p){float3 v=frac(float3(p.x,p.y,p.x)*.1031);v+=dot(v,v.yzx+33.33);return frac((v.x+v.y)*v.z);}
-float4 Surface(float2 uv){
+float4 Surface(float2 uv,out float4 groundColor){
     float2 p=uv*Map.w-.5,base=floor(p),f=frac(p),a=(base+.5)/Map.w,b=1/Map.w;
     float4 v0=tex2Dlod(Ground,float4(a,0,0)),v1=tex2Dlod(Ground,float4(a+float2(b.x,0),0,0));
     float4 v2=tex2Dlod(Ground,float4(a+float2(0,b.y),0,0)),v3=tex2Dlod(Ground,float4(a+b,0,0));
     float4 value=lerp(lerp(v0,v1,f.x),lerp(v2,v3,f.x),f.y);
+    groundColor=0;
+    if(GroundControl.x>.5){
+        float4 weights=float4(1-f.x,f.x,1-f.x,f.x)*float4(1-f.y,1-f.y,f.y,f.y);
+        groundColor=FilterGrassGroundColor(float4(v0.a,v1.a,v2.a,v3.a),weights,value.a);
+    }
     value.g=min(min(v0.g,v1.g),min(v2.g,v3.g));
     float high=max(max(v0.r,v1.r),max(v2.r,v3.r)),low=min(min(v0.r,v1.r),min(v2.r,v3.r));
     if(high-low>max(.4,16*Map.z/Map.w))value.g=0;
     return value;
 }
+float4 Surface(float2 uv){float4 groundColor;return Surface(uv,groundColor);}
 float FogFactor(float3 p){
     float mode=abs(Fog.x);if(mode<.5)return 1;
     float d=Fog.x<0?length(p-Eye.xyz):dot(p-Eye.xyz,Forward.xyz);
@@ -56,8 +65,16 @@ Output GrassModelVS(Input i){
     float2 anchor=float2(i.anchor.x*cs-i.anchor.y*sn,i.anchor.x*sn+i.anchor.y*cs)*width;
     float2 planted=origin+anchor;
     float2 uv=float2((planted.x-Map.x)/(2*Map.z)+.5,.5-(planted.y-Map.y)/(2*Map.z));
-    float4 surface=Surface(uv);float snow=surface.a<0||Extra.w>1.5?1:0;
-    if(Extra.w>2.5 && surface.a>=0)snow=lerp(.46,.9,r);
+    float4 groundColor;float4 surface=Surface(uv,groundColor);
+    float snow=surface.a<0||Extra.w>1.5?1:0;
+    bool localWinter=GroundControl.x>.5&&Extra.w>2.5;
+    float brightness=dot(groundColor.rgb,float3(.2126,.7152,.0722));
+    float spread=max(groundColor.r,max(groundColor.g,groundColor.b))-min(groundColor.r,min(groundColor.g,groundColor.b));
+    float snowCover=smoothstep(.22,.62,brightness)*(1-smoothstep(.07,.22,spread));
+    if(localWinter){
+        snow=lerp(.14,.80,snowCover);
+        if(Hash(cell+91.4)>.70-.38*snowCover){o.position=float4(2,2,2,1);return o;}
+    }
     float coverage=smoothstep(.02,.18,surface.g);
     float slope=smoothstep(max(0,Shape.w-.07),min(1,Shape.w+.04),surface.b);
     float contact=tex2Dlod(Contacts,float4(uv,0,0)).r;
@@ -71,6 +88,7 @@ Output GrassModelVS(Input i){
     float fade=1-smoothstep(Lod.z-max(1,Lod.z*Lod.w),Lod.z,distance);
     if(fade<.001){o.position=float4(2,2,2,1);return o;}
     float height=Shape.x/.6*lerp(1,.85+.30*Hash(cell+73.2),Shape.z)*sqrt(fade*coverage*slope);
+    if(localWinter)height*=lerp(.58,.34,snowCover);
     if(solid&&!paving&&clearance>.14)height=min(height,(clearance-.04)/.88481617);
     float t=saturate(i.position.y/.88481617);
     float phase=dot(planted,float2(.19,.13))+Wind.w*Extra.x*1.35;
@@ -80,18 +98,24 @@ Output GrassModelVS(Input i){
     float light=.45+.55*abs(dot(normalize(i.normal),SunDirection.xyz));
     float3 lighting=Ambient.rgb+SunColor.rgb*light;
     lighting/=max(1,max(lighting.r,max(lighting.g,lighting.b)));
-    float neutral=dot(lighting,float3(.2126,.7152,.0722));lighting=lerp(lighting,lerp(neutral,lighting,.25),snow);
     lighting*=lerp(.96,1.04,r3)*lerp(1-Look.w*.22,1.04,t);
     o.position=mul(float4(p,1),ViewProjection);o.color=float4(lighting,FogFactor(p));
     o.groundUV=.5+(p.xz-Map.xy)*float2(1,-1)/(2*Map.z);
     // OBJ V is bottom-up; convert the convention only, without repacking UVs.
-    o.uv=float3(i.uv.x,1-i.uv.y,snow);return o;
+    o.uv=float3(i.uv.x,1-i.uv.y,snow);o.terrain=float4(groundColor.rgb,localWinter?snowCover:-1);return o;
 }
 float4 GrassModelPS(Output i):COLOR0 {
     float4 art=lerp(tex2D(Summer,i.uv.xy),tex2D(Winter,i.uv.xy),i.uv.z);clip(art.a-.5);
     clip(tex2D(Ground,i.groundUV).g);
     float shade=dot(art.rgb,float3(.2126,.7152,.0722));
     float3 color=lerp(art.rgb,float3(.58,.49,.20)*lerp(.62,1.2,shade),CardControl.z*(1-i.uv.z))*i.color.rgb;
+    if(i.terrain.a>=0){
+        float tip=smoothstep(.25,.9,i.uv.y);
+        float3 stem=lerp(float3(.29,.26,.18),i.terrain.rgb*.85,.6);
+        float3 frost=i.terrain.rgb*1.03+float3(.025,.03,.035);
+        float3 matched=lerp(stem,frost,tip*lerp(.22,.85,i.terrain.a));
+        color=lerp(color,matched*(.85+.15*shade)*i.color.rgb,.85);
+    }
     float luma=dot(color,float3(.2126,.7152,.0722));color=lerp(luma,color,CardControl.y)*CardControl.x;
     return float4(lerp(FogColor.rgb,color,i.color.a),1);
 }
@@ -234,8 +258,22 @@ float2 DriftUV(float2 p) {
     return .5+(p-Map.xy)*float2(1,-1)/(2*Map.z);
 }
 
+float3 DriftProfile(float2 p,float seed){
+    // Broad wind-packed shelves, with independently warped shoulders and rim.
+    // Avoid a single radial apex, even on adjacent patches.
+    float2 q=p+float2((.16+.1*frac(seed))*(p.y*p.y-.4)+.14*p.y,
+                       .18*p.x*p.y+.10*p.x*p.x);
+    float bowl=saturate(1-dot(q,q));
+    float sx,cx,sy,cy;sincos(2.6*p.x+seed,sx,cx);sincos(3.5*p.y-seed,sy,cy);
+    float ridge=.70+.19*sx+.11*sy;
+    float k=saturate(bowl/.65),rim=k*k*(3-2*k),lift=.6+.4*bowl;
+    float2 slope=-2*q*(6*k*(1-k)/.65*lift+.4*rim)*ridge+
+                 rim*lift*float2(.494*cx,.385*cy);
+    return float3(rim*lift*ridge,slope);
+}
+
 float DriftReceiver(float4 surface,float contact,float depth) {
-    float coverage=smoothstep(.52,.89,surface.g)*smoothstep(.76,.93,surface.b);
+    float coverage=(1-smoothstep(.02,.24,-surface.g))*smoothstep(.76,.93,surface.b);
     if(contact>2)
         return coverage*step(Center.y+(contact-2.5)*1024+.035,surface.r);
     if(contact<=0)return coverage;
@@ -257,14 +295,15 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float size=Hash(cell+17.3);
     float2 origin=(cell+(float2(Hash(cell+3.2),Hash(cell+9.8))-.5)*.82)*DriftGrid.x;
     float distance=length(origin-Center.xz);
-    if(distance>=DriftGrid.y||Hash(cell+28.3)>.19+.35*Hash(floor(cell/3)+7.6))return o;
+    if(distance>=DriftGrid.y||Hash(cell+28.3)>lerp(.19+.35*Hash(floor(cell/3)+7.6),.58+.20*Hash(floor(cell/3)+7.6),GroundControl.y))return o;
     float2 rootUV=DriftUV(origin);
     float4 root=tex2Dlod(Ground,float4(rootUV,0,0));
     if(DriftReceiver(root,tex2Dlod(Contacts,float4(rootUV,0,0)).r,.15)<.15)return o;
 
     float sn,cs;
     sincos(.7+(Hash(cell+32.6)-.5)*2.9,sn,cs);
-    float2 axes=float2(1.7+2.25*size,1.0+1.45*Hash(cell+6.7));
+    float2 axes=lerp(float2(1.7+2.25*size,1.0+1.45*Hash(cell+6.7)),
+                     float2(3.0+3.3*size,2.1+2.5*Hash(cell+6.7)),GroundControl.y);
     float2 width=axes.x*float2(cs,sn),lengthwise=axes.y*float2(-sn,cs);
     float2 reach=float2(DriftReach(origin+width*sign(i.position.x)*.79,.18),
                         DriftReach(origin+lengthwise*sign(i.position.y)*.79,.18));
@@ -272,26 +311,32 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float2 world=origin+local.x*width+local.y*lengthwise;
     float2 uv=DriftUV(world);
     float4 surface=Surface(uv);
-    float2 q=float2(i.position.x,i.position.y*(1+.16*i.position.x)+.12*i.position.x*i.position.x);
-    float crest=.11*sin(4*q.x+size*5)*sin(5*q.y+q.x);
-    float bowl=saturate(1-dot(q,q)+crest);
-    float peak=.17+.78*size;
+    float signedLuma;
+    float4 groundColor=FilterGrassGroundColor(root.aaaa,float4(1,0,0,0),signedLuma);
+    float seed=size*17.3;
+    float peak=lerp(.17+.78*size,.13+.47*size,GroundControl.y);
     float fade=1-smoothstep(DriftGrid.y*.78,DriftGrid.y,distance);
-    float depth=peak*bowl*bowl*(1+.24*q.x+.14*q.y)*fade;
+    float3 profile=DriftProfile(i.position,seed);
+    float depth=peak*profile.x*fade;
     depth*=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
-    float floorY=surface.g>.08&&abs(surface.r-root.r)<4.5?surface.r:root.r;
+    float floorY=surface.b>.76&&abs(surface.r-root.r)<4.5?surface.r:root.r;
     o.world=float3(world.x,floorY+.018+depth,world.y);
     o.position=mul(float4(o.world,1),ViewProjection);
     o.shape=float3(depth,fade,FogFactor(o.world));
 
-    float2 gradient=-4*peak*bowl*q/axes;
+    float2 gradient=peak*profile.yz/axes;
     float3 normal=normalize(float3(-gradient.x*cs+gradient.y*sn,1,-gradient.x*sn-gradient.y*cs));
     float diffuse=saturate(dot(normal,SunDirection.xyz));
-    float3 sceneLight=Ambient.rgb+SunColor.rgb*.70;
-    float value=dot(sceneLight,float3(.2126,.7152,.0722));
-    float3 tint=lerp(1,clamp(sceneLight/max(value,.12),.63,1.33),.30);
+    // Keep the native light's chroma and darkness, just as on snowy scenery.
+    // Neutralizing or flooring it makes snow look self-lit at night.
+    float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*(.25+.75*diffuse);
     float3 snow=lerp(float3(.76,.82,.91),float3(.97,.981,1),diffuse);
-    o.light=snow*tint*saturate(.065+value*1.14);
+    if(GroundControl.y>.5&&GroundControl.x>.5){
+        float groundLight=max(.08,dot(groundColor.rgb,float3(.2126,.7152,.0722)));
+        float3 materialTint=clamp(groundColor.rgb/groundLight,.85,1.10);
+        snow*=lerp(1,materialTint,.40)*lerp(.78,1,saturate(groundLight));
+    }
+    o.light=snow*saturate(sceneLight);
     return o;
 }
 
