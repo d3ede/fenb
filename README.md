@@ -126,6 +126,8 @@ Three water configurations in the same scene, showing different surface color an
 
 ### Current source: flyff-modloader (unreleased)
 
+**Runtime dependency:** [flyff-modloader f1](https://github.com/d3ede/flyff-modloader/releases/tag/f1) is required for this installation format. Install the loader separately before adding FENB to `mods/`.
+
 PowerShell and CMake builds now produce **`FENB.dll`** for the separate **flyff-modloader**. Put the
 loader's `d3d9.dll` beside `Neuz.exe` and FENB in **`mods/FENB.dll`**. Keep
 `FENB.ini`, `FENB-presets/` and FENB's `LICENSES.txt` in the game root. The DLL
