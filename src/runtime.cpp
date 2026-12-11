@@ -277,14 +277,15 @@ void Runtime::resetFrame() {
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), GetTickCount64(), !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
-    bool waterEnabled = settings.enabled && settings.water && !compare;
+    bool waterEnabled = settings.enabled && settings.water && !settings.iceWater && !compare;
+    const bool iceEnabled=settings.enabled&&settings.iceWater&&!compare;
     water_->beginFrame(waterEnabled && (settings.waterRefraction > 0 || settings.waterDepth > 0 ||
                                         settings.waterSSR > 0 || settings.waterCaustics > 0),
-                       (waterEnabled && settings.waterSky > 0) ||
+                       iceEnabled || (waterEnabled && settings.waterSky > 0) ||
                            (settings.enabled && (settings.fog || settings.surfaceReflections || settings.puddles) && !compare),
                        waterEnabled &&
                            (settings.waterDepth > 0 || settings.waterSSR > 0 || settings.waterCaustics > 0),
-                       waterEnabled && settings.waterCaustics > 0);
+                       waterEnabled && settings.waterCaustics > 0,iceEnabled);
     Drop(sceneBackbuffer_);
     drawTarget_ = nullptr;
     sawWorld_ = hudStarted_ = sawScreenSpace_ = false;
@@ -394,7 +395,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         materials_->begin(settings, flaris_);
-    if (lost_ || hudStarted_ || !settings.enabled || !settings.water || compare || vertexShaderActive_ ||
+    if (lost_ || hudStarted_ || !settings.enabled || (!settings.water&&!settings.iceWater) || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x152 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return sfx_->skipNativeDraw();
     if (water_->begin(settings, upStride)) {
@@ -408,10 +409,10 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
 }
 void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
     if (lost_ || hudStarted_ || !settings.enabled ||
-        (!(settings.water && settings.waterSky > 0) && !settings.sky && !settings.snowOvercast && !settings.fog && !settings.surfaceReflections && !settings.puddles) || compare || vertexShaderActive_ ||
+        (!(settings.water && settings.waterSky > 0) && !settings.iceWater && !settings.sky && !settings.snowOvercast && !settings.fog && !settings.surfaceReflections && !settings.puddles) || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x142 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return;
-    if ((settings.water && settings.waterSky > 0) || settings.fog || settings.surfaceReflections || settings.puddles) {
+    if (settings.iceWater || (settings.water && settings.waterSky > 0) || settings.fog || settings.surfaceReflections || settings.puddles) {
         water_->captureEnvironment(type, start, count, &effects_->sceneFX(), &settings);
         if (settings.fog || settings.surfaceReflections || settings.puddles)
             effects_->sceneFX().skyEnvironment(water_->skyEnvironment());

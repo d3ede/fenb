@@ -3,10 +3,13 @@
 #include "generated/water_catalog.hpp"
 #include <generated/water_vs.hpp>
 #include <generated/water_ps.hpp>
+#include <generated/ice_ps.hpp>
 #include <generated/reflection_ps.hpp>
 #include <generated/reflection_color_ps.hpp>
 #include <generated/caustics.hpp>
 #include <cstring>
+#include "understory.hpp"
+#include <generated/ice_texture.hpp>
 
 WaterFX::~WaterFX() {
     invalidate();
@@ -17,6 +20,7 @@ void WaterFX::invalidate() {
     end();
     vs_.out();
     ps_.out();
+    icePS_.out();iceTexture_.out();iceBytes_=0;iceAttempted_=iceFailed_=false;
     reflectionPS_.out();
     reflectionSurface_.out();
     reflection_.out();
@@ -69,6 +73,103 @@ bool WaterFX::captureScene() {
     sceneReady_ = SUCCEEDED(device_->StretchRect(source, nullptr, sceneSurface_, nullptr, D3DTEXF_NONE));
     return sceneReady_;
 }
+bool WaterFX::iceTexture() {
+    if(iceAttempted_)return iceTexture_.p;
+    iceAttempted_=true;
+    if(!understory::UploadTexture(device_,IceTextureData,iceTexture_))return false;
+    iceBytes_=sizeof(IceTextureData)-128;
+    return true;
+}
+bool WaterFX::beginIce(const D3DMATRIX (&matrices)[3]) {
+    traceReady_ = false;
+    if (iceFailed_) return false;
+    if ((!vs_.p && FAILED(device_->CreateVertexShader(ShaderWaterVS,vs_.out()))) ||
+        (!icePS_.p && FAILED(device_->CreatePixelShader(ShaderIcePS,icePS_.out()))) || !iceTexture()) {
+        iceFailed_=true; return false;
+    }
+    const auto &v=matrices[1];
+    float eye[]={-(v._41*v._11+v._42*v._12+v._43*v._13),
+                 -(v._41*v._21+v._42*v._22+v._43*v._23),
+                 -(v._41*v._31+v._42*v._32+v._43*v._33),0};
+    DWORD rangeFog=0;device_->GetRenderState(D3DRS_RANGEFOGENABLE,&rangeFog);
+    float waves[]={0,8,0,rangeFog?1.f:0.f};
+    D3DLIGHT9 light{};BOOL on=FALSE;
+    bool lit=SUCCEEDED(device_->GetLight(0,&light)) && SUCCEEDED(device_->GetLightEnable(0,&on)) &&
+             on && light.Type==D3DLIGHT_DIRECTIONAL;
+    float dir[]={-light.Direction.x,-light.Direction.y,-light.Direction.z,lit?1.f:0.f};
+    float lightColor[]={light.Diffuse.r,light.Diffuse.g,light.Diffuse.b,1};
+    DWORD lighting = 0, ambientColor = 0;
+    device_->GetRenderState(D3DRS_LIGHTING, &lighting);
+    device_->GetRenderState(D3DRS_AMBIENT, &ambientColor);
+    D3DMATERIAL9 material{};
+    material.Ambient = material.Diffuse = {1, 1, 1, 1};
+    device_->GetMaterial(&material);
+    float ambient[] = {1, 1, 1, 0}, diffuse[] = {0, 0, 0, 0};
+    const float global[] = {float((ambientColor >> 16) & 255) / 255, float((ambientColor >> 8) & 255) / 255,
+                            float(ambientColor & 255) / 255};
+    auto channel = [](const D3DCOLORVALUE &value, int i) {
+        return i == 0 ? value.r : i == 1 ? value.g : value.b;
+    };
+    if (lighting) {
+        for (int i = 0; i < 3; ++i) {
+            ambient[i] = std::clamp(channel(material.Ambient, i) *
+                                            (global[i] + (lit ? channel(light.Ambient, i) : 0)) +
+                                        channel(material.Emissive, i),
+                                    0.f, 1.f);
+            diffuse[i] = lit ? channel(material.Diffuse, i) * lightColor[i] : 0;
+        }
+    }
+    DWORD fogEnabled = 0, fogMode = 0, color = 0, start = 0, fogEnd = 0, density = 0;
+    device_->GetRenderState(D3DRS_FOGENABLE, &fogEnabled);
+    device_->GetRenderState(D3DRS_FOGVERTEXMODE, &fogMode);
+    if (!fogMode)
+        device_->GetRenderState(D3DRS_FOGTABLEMODE, &fogMode);
+    device_->GetRenderState(D3DRS_FOGCOLOR, &color);
+    device_->GetRenderState(D3DRS_FOGSTART, &start);
+    device_->GetRenderState(D3DRS_FOGEND, &fogEnd);
+    device_->GetRenderState(D3DRS_FOGDENSITY, &density);
+    float fogColor[] = {float((color >> 16) & 255) / 255, float((color >> 8) & 255) / 255,
+                        float(color & 255) / 255, 1};
+    float fog[] = {fogEnabled && fogMode ? 1.f : 0.f, float(fogMode), 0, 0}, extra[4]{};
+    memcpy(&fog[2], &start, 4);
+    memcpy(&fog[3], &fogEnd, 4);
+    memcpy(&extra[0], &density, 4);
+
+    const bool environment=skySeen_ && environmentReady_ && environment_.p;
+    float surface[]={environment?1.f:0.f,0,0,lighting?1.f:0.f};
+    auto multiply=[](const D3DMATRIX &a,const D3DMATRIX &b){D3DMATRIX r{};
+        for(int i=0;i<4;++i)for(int j=0;j<4;++j)for(int k=0;k<4;++k)r.m[i][j]+=a.m[i][k]*b.m[k][j];return r;};
+    auto clip=multiply(multiply(matrices[0],matrices[1]),matrices[2]);
+    auto state=std::make_unique<StateGuard>(device_);
+    if(!state->valid())return false;
+    state_=std::move(state);
+    if(FAILED(device_->SetVertexShader(vs_)) || FAILED(device_->SetPixelShader(icePS_)) ||
+       FAILED(device_->SetVertexShaderConstantF(0,&matrices[0].m[0][0],12)) ||
+       FAILED(device_->SetVertexShaderConstantF(12,eye,1)) ||
+       FAILED(device_->SetVertexShaderConstantF(13,waves,1)) ||
+       FAILED(device_->SetVertexShaderConstantF(14,&clip.m[0][0],4)) ||
+       FAILED(device_->SetPixelShaderConstantF(0,eye,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(1,surface,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(3,dir,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(4,lightColor,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(5,fogColor,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(6,fog,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(7,extra,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(18,ambient,1)) ||
+       FAILED(device_->SetPixelShaderConstantF(19,diffuse,1)) ||
+       FAILED(device_->SetTexture(2,environment?environment_.p:nullptr)) ||
+       FAILED(device_->SetTexture(4,iceTexture_)) ||
+       FAILED(device_->SetRenderState(D3DRS_FOGENABLE,FALSE))) {end();return false;}
+    for(DWORD sampler:{2u,4u}) {
+        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_MIPFILTER})
+            device_->SetSamplerState(sampler,key,D3DTEXF_LINEAR);
+        device_->SetSamplerState(sampler,D3DSAMP_ADDRESSU,sampler==4?D3DTADDRESS_MIRROR:D3DTADDRESS_CLAMP);
+        device_->SetSamplerState(sampler,D3DSAMP_ADDRESSV,sampler==4?D3DTADDRESS_MIRROR:D3DTADDRESS_CLAMP);
+        device_->SetSamplerState(sampler,D3DSAMP_SRGBTEXTURE,FALSE);
+    }
+    return true;
+}
+
 bool WaterFX::normalTexture() {
     if (normals_.p)
         return true;
@@ -402,8 +503,9 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
         FAILED(device_->GetTransform(D3DTS_VIEW, &matrices[1])) ||
         FAILED(device_->GetTransform(D3DTS_PROJECTION, &matrices[2])))
         return false;
-    if (!vs_.p && (FAILED(device_->CreateVertexShader(ShaderWaterVS, vs_.out())) ||
-                   FAILED(device_->CreatePixelShader(ShaderWaterPS, ps_.out())))) {
+    if(s.iceWater)return beginIce(matrices);
+    if ((!vs_.p && FAILED(device_->CreateVertexShader(ShaderWaterVS, vs_.out()))) ||
+        (!ps_.p && FAILED(device_->CreatePixelShader(ShaderWaterPS, ps_.out())))) {
         failed_ = true;
         Log("WaterFX: shader creation failed; original material retained.");
         return false;

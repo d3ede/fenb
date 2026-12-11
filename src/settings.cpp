@@ -346,7 +346,7 @@ bool Settings::save(const std::wstring &path) const {
 void Settings::preserveControls(const Settings &source) {
 #define KEEP(member) member = source.member;
     KEEP(enabled) KEEP(customCursor) KEEP(interfaceMotion) KEEP(trees) KEEP(treeAlternativeStyle) KEEP(treeBark) KEEP(treeFoliage)
-    KEEP(treeWinterFoliage) KEEP(winterGround) KEEP(winterProps) KEEP(snowDrifts) KEEP(snowOvercast) KEEP(flarisSummer)
+    KEEP(treeWinterFoliage) KEEP(winterGround) KEEP(winterProps) KEEP(snowDrifts) KEEP(snowOvercast) KEEP(iceWater) KEEP(flarisSummer)
     KEEP(limitShopSigns) KEEP(shopSignDistance)
     KEEP(hideDecorativeEffects) KEEP(hideSkillEffects) KEEP(hidePetEffects)
     KEEP(renderPlayers) KEEP(renderMonsters) KEEP(renderPets)

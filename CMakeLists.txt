@@ -63,6 +63,15 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/post.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
   DEPENDS shaderc shaders/post.hlsl)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ice_ps.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" IcePS ps_3_0
+  DEPENDS shaderc shaders/ice_ps.hlsl)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture.hpp"
+  COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-ice.mjs"
+  DEPENDS tools/embed-ice.mjs assets/ice/blue-lake.dds
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(SOURCE src/water.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture.hpp")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/summer_catalog.hpp"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/summer-catalog.mjs"
   DEPENDS tools/summer-catalog.mjs tools/summer-materials.json
@@ -92,7 +101,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.h
 add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp src/generated/proxies.cpp
   src/settings.cpp src/runtime.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp"
   "${IMGUI}/imgui.cpp" "${IMGUI}/imgui_draw.cpp" "${IMGUI}/imgui_tables.cpp" "${IMGUI}/imgui_widgets.cpp"
   "${IMGUI}/backends/imgui_impl_dx9.cpp" "${IMGUI}/backends/imgui_impl_win32.cpp")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp"
@@ -307,7 +316,7 @@ if(BUILD_TESTING)
   if(FENB_DIAGNOSTICS)
     add_executable(water-capture-test tests/water_capture_test.cpp src/pipeline_probe.cpp src/water.cpp src/scene_fx.cpp
       "${CMAKE_CURRENT_BINARY_DIR}/generated/probe_depth.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/probe_vertices_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/probe_vertices_ps.hpp"
-      "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp"
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp"
       "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp")
     target_include_directories(water-capture-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
     target_compile_definitions(water-capture-test PRIVATE FENB_DIAGNOSTICS)
@@ -347,7 +356,7 @@ if(BUILD_TESTING)
   add_test(NAME sfx-material COMMAND sfx-test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_executable(water-test tests/water_test.cpp src/water.cpp src/scene_fx.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
   target_include_directories(water-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
   target_link_libraries(water-test PRIVATE dxguid bcrypt)
   if(MSVC)
@@ -360,7 +369,7 @@ if(BUILD_TESTING)
   add_test(NAME water-material-msaa COMMAND water-test --msaa WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_executable(water-scene-test tests/water_scene_test.cpp src/water.cpp src/scene_fx.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
   target_include_directories(water-scene-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
   target_link_libraries(water-scene-test PRIVATE dxguid bcrypt)
   if(MSVC)
@@ -431,7 +440,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
     "${IMGUI}/imgui.cpp" "${IMGUI}/imgui_draw.cpp" "${IMGUI}/imgui_tables.cpp" "${IMGUI}/imgui_widgets.cpp"
     "${IMGUI}/backends/imgui_impl_dx9.cpp" "${IMGUI}/backends/imgui_impl_win32.cpp")
-  target_sources(runtime-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
+  target_sources(runtime-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
   target_sources(runtime-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp")
   target_sources(runtime-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp")
   target_sources(runtime-test PRIVATE src/updater.cpp)

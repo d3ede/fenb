@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
     bool bakedScene = false, distantWall = false;
     bool cutoutFoliage = false;
     auto render = [&](float floorY, bool wall, bool replace) {
-        water.beginFrame(true, true, true, settings.waterCaustics > 0);
+        water.beginFrame(!settings.iceWater, true, !settings.iceWater, settings.waterCaustics > 0, settings.iceWater);
         d->SetRenderState(D3DRS_ZENABLE, TRUE);
         d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
         d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
@@ -303,10 +303,10 @@ int main(int argc, char **argv) {
             ok = water.begin(settings, sizeof(Vertex));
             float optics[4]{};
             d->GetPixelShaderConstantF(14, optics, 1);
-            ok = ok &&
+            ok = ok && (settings.iceWater ||
                  optics[0] ==
                      ((settings.waterDepth > 0 || settings.waterSSR > 0 || settings.waterCaustics > 0) ? 1.f
-                                                                                                       : 0.f);
+                                                                                                       : 0.f));
             if (ok && !steppedMesh) {
                 Vertex localVertices[4];memcpy(localVertices,vertices,sizeof(vertices));bake(localVertices);
                 water.reflect(
@@ -333,6 +333,28 @@ int main(int argc, char **argv) {
         d->EndScene();
         return ok;
     };
+    {
+        const auto saved=settings;
+        settings.iceWater=true;sceneLight=1;
+        CHECK(render(-2,false,true));auto day=ReadFrame(d);CHECK(day.size()==Width*Height);
+        settings.waterWaves=1;settings.waterSpeed=3;
+        CHECK(render(-2,false,true));auto repeated=ReadFrame(d);CHECK(repeated.size()==day.size());
+        int drift=0;unsigned moved=0;
+        for(size_t i=0;i<day.size();++i){drift=std::max(drift,Difference(day[i],repeated[i]));moved+=Difference(day[i],repeated[i])>6;}
+        printf("Ice temporal stability: RGB delta=%d moved=%u MSAA=%u\n",drift,moved,unsigned(pp.MultiSampleType));
+        CHECK(!moved);
+        sceneLight=.13f;CHECK(render(-2,false,true));auto night=ReadFrame(d);
+        unsigned blue=0,darkened=0,detail=0;
+        for(UINT y=Height/2;y<Height*9/10;++y)for(UINT x=Width/3;x<Width*2/3;++x) {
+            size_t i=y*Width+x;
+            blue+=int(day[i]&255)>int((day[i]>>16)&255)+12;
+            darkened+=int(night[i]&255)<int(day[i]&255)/2;
+            detail+=Difference(day[i],day[i+3])>5;
+        }
+        CHECK(blue>1000&&darkened>1000&&detail>100);
+        CHECK(Save(day,L"build/ice-water-day.bmp"));CHECK(Save(night,L"build/ice-water-night.bmp"));
+        settings=saved;sceneLight=-1;water.invalidate();
+    }
     for (int reset = 0; reset < 2; ++reset) {
         translatedScene = reset != 0;
         settings.waterSSRQuality = reset;

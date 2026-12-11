@@ -34,6 +34,10 @@ class WaterFX {
     IDirect3DDevice9 *device_;
     Com<IDirect3DVertexShader9> vs_;
     Com<IDirect3DPixelShader9> ps_;
+    Com<IDirect3DPixelShader9> icePS_;
+    Com<IDirect3DTexture9> iceTexture_;
+    size_t iceBytes_=0;
+    bool iceAttempted_=false,iceFailed_=false;
     Com<IDirect3DPixelShader9> reflectionPS_;
     Com<IDirect3DPixelShader9> reflectionColorPS_;
     Com<IDirect3DTexture9> reflectionHits_;
@@ -67,6 +71,8 @@ class WaterFX {
     DWORD classify(IDirect3DTexture9 *texture);
     bool captureScene();
     bool normalTexture();
+    bool iceTexture();
+    bool beginIce(const D3DMATRIX (&matrices)[3]);
     bool prepareCaustics(const Settings &, const D3DMATRIX &, const float *, const float *, const float *,
                          const float *, const float *);
 
@@ -83,10 +89,11 @@ class WaterFX {
     }
     void captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, SceneFX *sky = nullptr,
                             const Settings *settings = nullptr);
-    void beginFrame(bool refraction = true, bool sky = true, bool depth = true, bool caustics = true) {
+    void beginFrame(bool refraction = true, bool sky = true, bool depth = true, bool caustics = true,bool ice=false) {
         reflectionCleared_ = false;
         sceneAttempted_ = sceneReady_ = false;
         causticAttempted_ = causticReady_ = false;
+        if(!ice){iceTexture_.out();iceBytes_=0;iceAttempted_=iceFailed_=false;}
         if (!caustics) {
             causticSurface_.out();
             caustics_.out();
@@ -111,7 +118,7 @@ class WaterFX {
         return (scene_.p ? size_t(sceneWidth_) * sceneHeight_ * 4 : 0) +
                (reflection_.p ? size_t(reflectionWidth_) * reflectionHeight_ * 4 : 0) +
                (reflectionHits_.p ? size_t(reflectionWidth_) * reflectionHeight_ * 8 : 0) +
-               (environment_.p ? 128 * 128 * 4 * 6 : 0) + depth_.bytes() + normalBytes_ +
+               (environment_.p ? 128 * 128 * 4 * 6 : 0) + depth_.bytes() + normalBytes_ + iceBytes_ +
                (caustics_.p ? size_t(causticWidth_) * causticHeight_ * 4 : 0);
     }
     void end(bool up = false, bool indexed = false) {

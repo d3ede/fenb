@@ -369,11 +369,12 @@ int main() {
         io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);frame();
         selectItem("snow");
         r.settings.trees=r.settings.winterGround=r.settings.winterProps=r.settings.grassSnow=false;frame();
-        r.settings.snowDrifts=r.settings.snowOvercast=r.settings.flarisSummer=false;frame();
+        r.settings.snowDrifts=r.settings.snowOvercast=r.settings.iceWater=r.settings.flarisSummer=false;frame();
+        r.settings.water=false;control("snow","water-ice");CHECK(r.settings.iceWater&&!r.settings.water);
         r.settings.treeWinterFoliage=r.settings.winterGround=r.settings.winterProps=r.settings.grassSnow=r.settings.snowDrifts=true;
         control("snow","flaris-summer");
         CHECK(r.settings.flarisSummer&&!r.settings.treeWinterFoliage&&!r.settings.winterGround&&!r.settings.winterProps&&!r.settings.grassSnow&&!r.settings.snowDrifts);
-        control("snow","flaris-summer");CHECK(!r.settings.flarisSummer);
+        CHECK(r.settings.iceWater);control("snow","flaris-summer");CHECK(!r.settings.flarisSummer);
         r.settings.weatherOverride=true;r.settings.weatherType=2;
         control("snow","snow-overcast");
         CHECK(r.settings.snowOvercast&&r.settings.weatherOverride&&r.settings.weatherType==2);

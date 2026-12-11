@@ -16,6 +16,8 @@ node tools/generate-mod-exports.mjs
 if($LASTEXITCODE){throw 'Modloader exports generation failed'}
 node tools/summer-catalog.mjs
 if ($LASTEXITCODE) { throw 'Seasonal material catalog generation failed' }
+node tools/embed-ice.mjs
+if ($LASTEXITCODE) { throw 'Ice texture embedding failed' }
 node tools/embed-font.mjs
 if ($LASTEXITCODE) { throw 'Font embedding failed' }
 node tools/embed-logo.mjs
@@ -58,6 +60,8 @@ if($Diagnostics){
 }
 & '.\build\shaderc.exe' 'shaders/post.hlsl' 'src/generated/shaders.hpp'
 if ($LASTEXITCODE) { throw 'HLSL compilation failed' }
+& '.\build\shaderc.exe' 'shaders/ice_ps.hlsl' 'src/generated/ice_ps.hpp' 'IcePS' 'ps_3_0'
+if ($LASTEXITCODE) { throw 'Ice PS compilation failed' }
 & '.\build\shaderc.exe' 'shaders/water_vs.hlsl' 'src/generated/water_vs.hpp' 'WaterVS' 'vs_3_0'
 if ($LASTEXITCODE) { throw 'Water VS compilation failed' }
 & '.\build\shaderc.exe' 'shaders/water_ps.hlsl' 'src/generated/water_ps.hpp' 'WaterPS' 'ps_3_0'

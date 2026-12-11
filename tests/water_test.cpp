@@ -193,6 +193,34 @@ int main(int argc, char **) {
         CHECK(!water.begin(
             settings)); // identical layout and dimensions must never select an unrelated material
         d->SetTexture(0, texture);
+        // Ice is independent of water FX; native geometry, blending and following draws stay intact.
+        {
+            WaterFX ice(d);
+            Settings frozen=settings;frozen.water=false;frozen.iceWater=true;
+            DWORD first=0;
+            for(int pass=0;pass<2;++pass) {
+                frozen.waterWaves=float(pass);frozen.waterSpeed=float(pass)*3;
+                ice.beginFrame(false,false,false,false,true);
+                d->SetRenderState(D3DRS_LIGHTING,FALSE);
+                d->SetTexture(4,other);d->SetTexture(5,other);
+                d->SetSamplerState(4,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+                d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff204060,1,0);
+                CHECK(SUCCEEDED(d->BeginScene()));CHECK(ice.begin(frozen));
+                float waves[4]{};d->GetVertexShaderConstantF(13,waves,1);CHECK(waves[0]==0&&waves[2]==0);
+                DWORD write=1;d->GetRenderState(D3DRS_ZWRITEENABLE,&write);CHECK(!write);
+                CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLESTRIP,0,2)));ice.end();
+                CHECK(SUCCEEDED(d->EndScene()));
+                auto result=Pixel(d,bb);CHECK(result!=0&&result!=0x204060);
+                if(pass)CHECK(first==result);first=result;
+                Com<IDirect3DBaseTexture9> restored;d->GetTexture(4,restored.out());CHECK(restored.p==other.p);
+                DWORD filter=0;d->GetSamplerState(4,D3DSAMP_MINFILTER,&filter);CHECK(filter==D3DTEXF_POINT);
+                CHECK(ice.bytes()==174776u);
+            }
+            ice.beginFrame(false,false,false,false,false);CHECK(ice.bytes()==0);
+            frozen.iceWater=false;CHECK(ice.begin(frozen));ice.end(); // Switching back creates normal PS too.
+            ice.invalidate();CHECK(ice.bytes()==0);
+        }
+        d->SetRenderState(D3DRS_LIGHTING,TRUE);
         DWORD tag = 0, size = 4;
         texture->FreePrivateData(WaterTag);
         DWORD previousPixel = 0;
