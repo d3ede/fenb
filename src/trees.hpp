@@ -78,16 +78,17 @@ class TreeFX {
         return hash & 1 ? alternate : index;
     }
     IDirect3DTexture9 *styleTexture(unsigned index, const SurfaceDraw &draw) {
-        if (!draw.indexed || draw.type != D3DPT_TRIANGLELIST || draw.baseVertex || draw.minVertex)
-            return nullptr;
         // Shared native atlases can have different replacements by model and LOD.
         auto style = std::lower_bound(std::begin(TreeStyles), std::end(TreeStyles), index,
             [](const TreeStyle &entry, unsigned source) { return entry.source < source; });
+        const auto first=style;
         for (; style != std::end(TreeStyles) && style->source == index; ++style)
-            if (style->vertices == draw.vertices && style->firstIndex == draw.first &&
+            if (draw.indexed && draw.type==D3DPT_TRIANGLELIST && !draw.baseVertex && !draw.minVertex &&
+                style->vertices == draw.vertices && style->firstIndex == draw.first &&
                 style->triangles == draw.primitives)
                 return replacement(style->replacement);
-        return nullptr;
+        // Other regions reuse the same atlas on different meshes and LODs.
+        return first!=std::end(TreeStyles)&&first->source==index?replacement(first->replacement):nullptr;
     }
   public:
     explicit TreeFX(IDirect3DDevice9 *device):device_(device){}
@@ -135,7 +136,7 @@ class TreeFX {
         const bool foliage = asset.kind == VegetationKind::Foliage;
         const bool winter = foliage && flaris && s.treeWinterFoliage && asset.winter != index;
         if (foliage ? !winter && !s.treeFoliage : !s.treeBark) return false;
-        auto *texture = flaris && !s.treeAlternativeStyle && !winter ? styleTexture(index, draw) : nullptr;
+        auto *texture = !s.treeAlternativeStyle && !winter ? styleTexture(index, draw) : nullptr;
         if (!texture) {
             const unsigned placement = placementAsset(index);
             const unsigned selected = winter ? TreeAssets[placement].winter : placement;

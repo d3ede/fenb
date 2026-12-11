@@ -46,12 +46,14 @@ int main(int argc,char**argv){
     InvalidateWaterTag(second);CHECK(!trees.begin(settings));
     d->SetTexture(0,original);
     settings.treeFoliage = true;
+    settings.treeAlternativeStyle=true;
     for(unsigned i=0;i<std::size(TreeAssets);i++){
         id=i+1;original->SetPrivateData(TreeTag,&id,sizeof(id),0);CHECK(trees.begin(settings,true));trees.end();
     }
     size_t total=0;for(const auto&a:TreeAssets)total+=a.size;CHECK(trees.bytes()==total);
     trees.beginFrame(false);CHECK(!trees.bytes());
     // Shared native textures pick two stable replacements without changing the source tag.
+    settings.treeAlternativeStyle=true;
     unsigned variantCount = 0;
     for (unsigned i = 0; i < std::size(TreeAssets); ++i) {
         if (TreeAssets[i].alternate == i) continue;
@@ -85,6 +87,7 @@ int main(int argc,char**argv){
         trees.beginFrame(false);
     }
     CHECK(variantCount == 5);
+    settings.treeAlternativeStyle=false;
     CHECK(SUCCEEDED(d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE)));
     CHECK(SUCCEEDED(d->SetRenderState(D3DRS_ALPHAREF, 128)));
     CHECK(SUCCEEDED(d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE)));
@@ -155,10 +158,10 @@ int main(int argc,char**argv){
         settings.treeAlternativeStyle = false;
         const bool restricted = TreeAssets[style.source].flarisOnly;
         CHECK(trees.begin(settings, false, target) == !restricted);
-        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == (restricted ? original.p : normal.p));
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && (restricted ? restored.p == original.p : restored.p != normal.p));
         trees.end();
         CHECK(trees.begin(settings, true, neighbor));
-        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == normal.p);
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p != normal.p);
         trees.end();
         CHECK(trees.begin(settings, true, target));
         CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p != normal.p);

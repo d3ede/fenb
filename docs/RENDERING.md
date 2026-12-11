@@ -421,3 +421,7 @@ Default builds produce FENB.dll for mods/, with FlyffMod_WrapDirect3D9 and Flyff
 An explicit local compiler may be passed with `./build.ps1 -Tests -Compiler '<toolchain>/bin/i686-w64-mingw32-clang++.exe'`, which also supports isolated source snapshots. Modloader version checks use FENB-mod-update/ and a check-only worker; they never read legacy transaction/recovery state from FENB-update/ or replace the root DLL.
 
 CMake developer hosts and native fixtures link to the Windows Direct3D import library explicitly, rather than the FENB module target. Preview/HUD fixtures load FENB.dll and apply its factory filters themselves. This keeps system factory imports resolvable with the two-export module ABI.
+
+### Shared older tree styles
+
+New-style tree selection now applies to recognized shared older atlases outside Flaris too. Known model/LOD signatures retain their authored replacements; another mesh using the same atlas falls back to that atlas's new style instead of silently selecting the previous look. The explicit Alternate style switch still selects the previous look.
