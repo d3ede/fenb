@@ -28,7 +28,7 @@ float4 GroundControl:register(c28); // packed terrain color, Flaris
 float4 GroundAmbient:register(c29);
 float4 SnowPressure:register(c30); // count, inverse radius squared, compression
 float4 SnowPressureBounds:register(c31);
-float4 SnowImprints[8]:register(c32); // world xz, feet height, remaining strength
+float4 SnowImprints[96]:register(c32); // world xz, feet height, remaining strength
 struct Input {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 anchor:TEXCOORD1;float2 cell:TEXCOORD2;};
 struct Output {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;float4 terrain:TEXCOORD2;};
 float Hash(float2 p){float3 v=frac(float3(p.x,p.y,p.x)*.1031);v+=dot(v,v.yzx+33.33);return frac((v.x+v.y)*v.z);}

@@ -152,13 +152,25 @@ int main(int argc,char **argv){
         feet[0]=.5f;trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1016);
         CHECK(GrassFXFixture::imprintCount(trail)==1&&GrassFXFixture::imprint(trail,0)[0]==.5f);
         for(int i=1;i<20;++i){feet[0]=float(i);trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1016+i*16);}
-        CHECK(GrassFXFixture::imprintCount(trail)==8);
-        GrassFXFixture::updateImprints(trail,6000);CHECK(GrassFXFixture::imprintCount(trail)==1);
-        feet[0]+=30;trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,6016);
+        CHECK(GrassFXFixture::imprintCount(trail)==20);
+        GrassFXFixture::updateImprints(trail,10000);CHECK(GrassFXFixture::imprintCount(trail)==20);
+        GrassFXFixture::updateImprints(trail,11320);CHECK(GrassFXFixture::imprintCount(trail)==1);
+        feet[0]+=30;trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,11336);
         CHECK(GrassFXFixture::imprintCount(trail)==1);
         trail.beginFrame(true,feet,2,true);CHECK(!GrassFXFixture::imprintCount(trail));
-        trail.beginFrame(true,nullptr,1,true);GrassFXFixture::updateImprints(trail,6032);
+        trail.beginFrame(true,nullptr,1,true);GrassFXFixture::updateImprints(trail,11352);
         CHECK(!GrassFXFixture::imprintCount(trail));
+    }
+    {
+        GrassFX trail(d);float feet[]={0,0,0};
+        trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1000);
+        for(unsigned step=1;step<=90;++step) {
+            feet[0]=step*.5f;trail.beginFrame(true,feet,1,true);
+            GrassFXFixture::updateImprints(trail,1000+step*100);
+        }
+        CHECK(GrassFXFixture::imprintCount(trail)>40);
+        CHECK(GrassFXFixture::imprint(trail,GrassFXFixture::imprintCount(trail)-1)[0]<2);
+        GrassFXFixture::updateImprints(trail,20000);CHECK(GrassFXFixture::imprintCount(trail)==1);
     }
     Com<IDirect3DTexture9> art,terrainCloud,nativeTallGrass;
     if(assets){

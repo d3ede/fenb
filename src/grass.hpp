@@ -37,7 +37,10 @@ class GrassFX {
     Band snow_;
     unsigned snowSegments_=0;
     struct SnowImprint {float x=0,z=0,y=0;uint64_t stamp=0;};
-    std::array<SnowImprint,8> snowImprints_{};
+    static constexpr unsigned SnowImprintCapacity=96;
+    static constexpr uint64_t SnowImprintLifetime=10000;
+    static constexpr float SnowImprintRadius=.9f;
+    std::array<SnowImprint,SnowImprintCapacity> snowImprints_{};
     SnowImprint snowAnchor_{};
     unsigned snowImprintCount_=0;
     Com<IDirect3DVertexShader9> snowVS_;

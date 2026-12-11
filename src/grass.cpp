@@ -392,12 +392,12 @@ void GrassFX::updateSnowImprints(uint64_t now){
     if(!snowImprintCount_){snowAnchor_={center_[0],center_[2],center_[1],now};snowImprintCount_=1;}
     unsigned retained=1;
     for(unsigned i=1;i<snowImprintCount_;++i)
-        if(now-snowImprints_[i].stamp<3500&&distance(snowImprints_[i])<144.f)snowImprints_[retained++]=snowImprints_[i];
+        if(now-snowImprints_[i].stamp<SnowImprintLifetime&&distance(snowImprints_[i])<(SnowDistance+SnowExtent)*(SnowDistance+SnowExtent))snowImprints_[retained++]=snowImprints_[i];
     snowImprintCount_=retained;
     if(distance(snowAnchor_)>.75f*.75f){
-        for(unsigned i=std::min(snowImprintCount_,7u);i>1;--i)snowImprints_[i]=snowImprints_[i-1];
+        for(unsigned i=std::min(snowImprintCount_,SnowImprintCapacity-1);i>1;--i)snowImprints_[i]=snowImprints_[i-1];
         snowImprints_[1]=snowAnchor_;snowImprints_[1].stamp=now;
-        snowImprintCount_=std::min(8u,snowImprintCount_+1);
+        snowImprintCount_=std::min(SnowImprintCapacity,snowImprintCount_+1);
         snowAnchor_={center_[0],center_[2],center_[1],now};
     }
     snowImprints_[0]={center_[0],center_[2],center_[1],now};
@@ -751,19 +751,19 @@ bool GrassFX::drawSnow(const float (&p)[17][4]) {
     device_->SetVertexShaderConstantF(17,center_,1);
     device_->SetVertexShaderConstantF(27,grid,1);
     const uint64_t now=GetTickCount64();
-    float imprints[8][4]{},bounds[]={1e20f,1e20f,-1e20f,-1e20f};
+    float imprints[SnowImprintCapacity][4]{},bounds[]={1e20f,1e20f,-1e20f,-1e20f};
     for(unsigned i=0;i<snowImprintCount_;++i){
         const auto &mark=snowImprints_[i];
         imprints[i][0]=mark.x;imprints[i][1]=mark.z;imprints[i][2]=mark.y;
-        const float age=std::min(1.f,float(now-mark.stamp)/3500.f);
+        const float age=std::clamp((float(now-mark.stamp)-6000.f)/4000.f,0.f,1.f);
         imprints[i][3]=i?1-age*age*(3-2*age):1.f;
-        bounds[0]=std::min(bounds[0],mark.x-1.6f);bounds[1]=std::min(bounds[1],mark.z-1.6f);
-        bounds[2]=std::max(bounds[2],mark.x+1.6f);bounds[3]=std::max(bounds[3],mark.z+1.6f);
+        bounds[0]=std::min(bounds[0],mark.x-SnowImprintRadius);bounds[1]=std::min(bounds[1],mark.z-SnowImprintRadius);
+        bounds[2]=std::max(bounds[2],mark.x+SnowImprintRadius);bounds[3]=std::max(bounds[3],mark.z+SnowImprintRadius);
     }
-    const float pressure[]={float(snowImprintCount_),1/(1.6f*1.6f),.92f,0};
+    const float pressure[]={float(snowImprintCount_),1/(SnowImprintRadius*SnowImprintRadius),.92f,0};
     device_->SetVertexShaderConstantF(30,pressure,1);
     device_->SetVertexShaderConstantF(31,bounds,1);
-    device_->SetVertexShaderConstantF(32,imprints[0],8);
+    device_->SetVertexShaderConstantF(32,imprints[0],SnowImprintCapacity);
     device_->SetPixelShaderConstantF(5,p[5],1);
     device_->SetPixelShaderConstantF(9,sunDirection_,1);
     device_->SetPixelShaderConstantF(10,sunColor_,1);
