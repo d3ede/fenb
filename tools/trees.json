@@ -1160,6 +1160,522 @@
       "decodedSha256": "1b35e5356048d04a6259267f9bfdecd13bccb6417c2d25a2418304ae6599e181",
       "kind": "foliage",
       "asset": "assets/trees/azria-09-2.dds"
+    },
+    {
+      "file": "obj_macoprtr06-02.dds",
+      "width": 128,
+      "height": 128,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "0b986f27dc3999f2816178456cd2e9c3723845b027849c03b172e819d3d4ea6d",
+      "uploadSha256": "42dc29d0c6478459bc6cc541000d3b2f1d1d9b5d39f28c7edec1e28a3f3ce0f4",
+      "decodedSha256": "d4e112cb3666b7b8f64ace1326943ebb39b571c6e3532ae23058777c206e5753",
+      "asset": "assets/trees/obj_macoprtr06-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr06-02-style.dds",
+          "draws": [
+            [
+              235,
+              0,
+              37
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr06-01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "f80e49c56e1db8686a983b52cf6e41edc502a436f4fcd4a4189eeec078088c37",
+      "uploadSha256": "6f16bc5bb2023c7bf406ff5f8228c37b19ce2cc27b692e3c266fae8e7eab3fcf",
+      "decodedSha256": "9086dd5d936449cfad95a8b180f27ef9a7c71163c759d31db88b25c45ccb1a8b",
+      "asset": "assets/trees/obj_macoprtr06-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_macoprtr06-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr06-01-style.dds",
+          "draws": [
+            [
+              235,
+              111,
+              132
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr07-02.dds",
+      "width": 128,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "afd67186e17f2b01501d633dadf8a9d48c2d6c27b9d2c291364b9bb2efa0818f",
+      "uploadSha256": "b184fc60d7db5bb755bd7c51fc201a8947654a89e2a95993397254b0f1ddf8f6",
+      "decodedSha256": "eb30b9849c12a87780911b0e15586e20254350e60db7d996feee39d84617ef41",
+      "asset": "assets/trees/obj_macoprtr07-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr07-02-style.dds",
+          "draws": [
+            [
+              187,
+              0,
+              37
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr07-01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "cc4562a5afa9be73704670258480d6217e7e2582d58bafab3a4f05db588c7801",
+      "uploadSha256": "94fde509d1c1ea27fe102a7e3037fd8b3f36b610955b193b6bbfc7af37ca77df",
+      "decodedSha256": "fba56fd8b1614094ab1632a5bbde940462521bb03350806df6feea7c83b2d32f",
+      "asset": "assets/trees/obj_macoprtr07-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_macoprtr07-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr07-01-style.dds",
+          "draws": [
+            [
+              187,
+              111,
+              100
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr08-02.dds",
+      "width": 128,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "39fbdd612fed64ecdb7c080d8334c37f3c158f6da271f28d6622c999d99fb8d8",
+      "uploadSha256": "a1f94f28a421396428f23ec6965c8d4a6d4ce09f8048967aee5fc81c859a5391",
+      "decodedSha256": "a77f01221ddaf46fc18a82af47099a93fbbbc9d91f59aa05565e4788acb22c12",
+      "asset": "assets/trees/obj_macoprtr08-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr08-02-style.dds",
+          "draws": [
+            [
+              191,
+              0,
+              37
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr08-01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "dc13d98bd1b9f337d6e8a766d00cfded160b08d89033315a0978ddf5271ea16f",
+      "uploadSha256": "d8d2c3ad209442f37e272569c89a3816de2177ca2c9b0533380ca017fc291657",
+      "decodedSha256": "dfb1e8107acb2ee01ccfd13228b087d48f456ed7e9182221153c96488be24dac",
+      "asset": "assets/trees/obj_macoprtr08-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_macoprtr08-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr08-01-style.dds",
+          "draws": [
+            [
+              191,
+              111,
+              104
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr09-02.dds",
+      "width": 128,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "39fbdd612fed64ecdb7c080d8334c37f3c158f6da271f28d6622c999d99fb8d8",
+      "uploadSha256": "a1f94f28a421396428f23ec6965c8d4a6d4ce09f8048967aee5fc81c859a5391",
+      "decodedSha256": "a77f01221ddaf46fc18a82af47099a93fbbbc9d91f59aa05565e4788acb22c12",
+      "asset": "assets/trees/obj_macoprtr08-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr09-02-style.dds",
+          "draws": [
+            [
+              187,
+              0,
+              37
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr09-01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "943f2ee40bd3a56c432937231fe41324f091594a29c167f2118158844abd5f6f",
+      "uploadSha256": "0e8fd1a3c28bf3e45202226ab610969f914a5ba404ac0b1ff63f31fb9db76e05",
+      "decodedSha256": "a9281c7b955a57030f97ca01373bed476dbbca01067b116c1a56c9b1610c54be",
+      "asset": "assets/trees/obj_macoprtr09-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_macoprtr09-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr09-01-style.dds",
+          "draws": [
+            [
+              187,
+              111,
+              100
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr16-01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "4b6382f68d78a2d1b44b074e9e5e580a39935659e7d134e3af6f5d9ac12f57fe",
+      "uploadSha256": "dc4c4a8de3b4125457852aa43561c9ad8f288cab613998496f3df90476ea3485",
+      "decodedSha256": "c862a3ae47424cff7b06445f782b5d52aa0991d435b6ae2200e9e6209898432c",
+      "asset": "assets/trees/obj_macoprtr16-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_macoprtr16-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr16-01-style.dds",
+          "draws": [
+            [
+              702,
+              0,
+              468
+            ],
+            [
+              562,
+              0,
+              328
+            ],
+            [
+              491,
+              0,
+              257
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr16-02.dds",
+      "width": 256,
+      "height": 512,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "11da03cf85ed6fed4628e0c5e86364706883b099a4948ee821658f1a237f488b",
+      "uploadSha256": "f4cc94c4de5bd2d09e5e5e3886f978f575769d60fdebc24cb106225e18a7678d",
+      "decodedSha256": "c06fbe26b302abfe1b76ab582cab4e1f61daa0e1ee9f12e3e9a5a48d9ffd4e41",
+      "asset": "assets/trees/obj_macoprtr16-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr16-02-style.dds",
+          "draws": [
+            [
+              215,
+              0,
+              186
+            ],
+            [
+              155,
+              0,
+              147
+            ],
+            [
+              138,
+              0,
+              125
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr17-02.dds",
+      "width": 256,
+      "height": 512,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "59daa62af10b8976f6acc465581c8da6816cac40cf3ab7a47f904dbf39c9e7da",
+      "uploadSha256": "e820055be4786af46fc9c4c24011a0d0c2b11ed64f4fccaa3d525094b3536a4b",
+      "decodedSha256": "f8cc2021d080ba8997091a907e3b1862f926c40428300c3612bc9326e038da38",
+      "asset": "assets/trees/obj_macoprtr17-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr17-02-style.dds",
+          "draws": [
+            [
+              215,
+              0,
+              186
+            ],
+            [
+              155,
+              0,
+              147
+            ],
+            [
+              138,
+              0,
+              125
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_macoprtr17-01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "608c4aafc405fd7643ad2e5971571c41bbaddf78ce4acb2ff9e4a9ee63a726d8",
+      "uploadSha256": "6712252fa6f0d55efeda9c7275a6ad5d403222c456c8373e98a317270cf8191e",
+      "decodedSha256": "73c8482f7ffc5e5f55a436eaa2d598eef11cb6c7f642a5bd3901e13ee2da7f7e",
+      "asset": "assets/trees/obj_macoprtr17-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_macoprtr17-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_macoprtr17-01-style.dds",
+          "draws": [
+            [
+              702,
+              0,
+              468
+            ],
+            [
+              562,
+              0,
+              328
+            ],
+            [
+              491,
+              0,
+              257
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_maflprtr04-1.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "4d148e493d3d2bef4015b9507ced99b3f71d20fbec07531e37a9119840bc9fad",
+      "uploadSha256": "23a64c1b5d6022ad8c6677d45d3c23facf07ec67c4be82ad9f94c173fa2043eb",
+      "decodedSha256": "375a6309476f70498bc4445c53619cc78d6a3c64a3f53f5a38d86705b2a21173",
+      "asset": "assets/trees/obj_maflprtr04-1-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_maflprtr04-1-style.dds",
+          "draws": [
+            [
+              113,
+              0,
+              102
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_maflprtr04-2.dds",
+      "width": 64,
+      "height": 64,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "adfd60b505e6efa72e68ddfecc1c056eecbb518ed657e1530809a1a24609fb16",
+      "uploadSha256": "0986b3f01a8f95ea9a75b300ee1e67ef232f369798dd66e743db09c7e74372b7",
+      "decodedSha256": "274a1df22c7f350c08dcd866375b779ee670e65e201254cfa7f4ed3d28c06957",
+      "asset": "assets/trees/obj_maflprtr04-2-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_maflprtr04-2-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_maflprtr04-2-style.dds",
+          "draws": [
+            [
+              113,
+              306,
+              2
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_maflprtr05-02.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "3951f375c5293aa08318f263345ec92785d218aa67e0007a6d50764ea2df1422",
+      "uploadSha256": "4633a450a858927562acdefd0e2b8a3653742005d227202246f5539bd5f07380",
+      "decodedSha256": "8e17c70f1f45ec05f5237e6211ddf16a812d42fada35260f9ff3d9a6c2abe9a6",
+      "asset": "assets/trees/obj_maflprtr05-02-refreshed.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_maflprtr05-02-style.dds",
+          "draws": [
+            [
+              114,
+              0,
+              78
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "obj_maflprtr05-01.dds",
+      "width": 512,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "50f2ef3e069eec8d3009c036897d340c299dfb5ca3f94b53e8397f3a81dc0ab7",
+      "uploadSha256": "2fd27c72694aaf564511f1705d74f99bf403617d5b4ca656ec300c2dea6bff62",
+      "decodedSha256": "55025a79abce3aedb48e3fa81a89f6c3200b698d9e312edbd902f665bf3dbd92",
+      "asset": "assets/trees/obj_maflprtr05-01-refreshed.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/obj_maflprtr05-01-snow.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/obj_maflprtr05-01-style.dds",
+          "draws": [
+            [
+              114,
+              234,
+              20
+            ]
+          ]
+        }
+      ],
+      "flarisOnly": true
+    },
+    {
+      "file": "flaris_winter_tree01.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "96c1d0c190b73f6806aff954c5a62b1249d22fee11cda4b9078424afa5b547d6",
+      "uploadSha256": "4d95f6d1b15b5bbfa8ab8a25da5839995ab25c8c010aa1d3030b0cbd3053d291",
+      "decodedSha256": "03a2d3b95788c1d8c6fba65aad757b7fb795a5d8364432f5eff2b0793838bd8e",
+      "asset": "assets/trees/flaris-leaves-round-01.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/flaris-snow-leaves-round-01.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/flaris-01-style-leaves.dds",
+          "draws": [
+            [
+              187,
+              111,
+              100
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "file": "flaris_winter_tree02.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "e91d5965dbeff04b297f7faf1a3ddbed77bd367bd2ecff8448cb3d25fd59168d",
+      "uploadSha256": "dddd8c7bebd57bc89c6b2ea1c3e3267e40d672af5275b78e52675f1521069889",
+      "decodedSha256": "0d4a7c2c6b6dc8eb58987ced829de66cf76931ecfd030790cfca7432dcff5cf1",
+      "asset": "assets/trees/flaris-leaves-bronze-02.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/flaris-snow-leaves-bronze-02.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/flaris-02-style-leaves.dds",
+          "draws": [
+            [
+              191,
+              111,
+              104
+            ],
+            [
+              102,
+              48,
+              42
+            ],
+            [
+              80,
+              30,
+              32
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "file": "flaris_winter_tree03.dds",
+      "width": 256,
+      "height": 256,
+      "sourceFormat": "DXT1",
+      "sourceSha256": "d4e321909ca8503304254dec635fe2ab91473c586bef7b0cdf2d290a5af2acc4",
+      "uploadSha256": "ead120834b5bbf677cb3d3db4ecb8cd682032b0ac0f6ace14db67879c992acc2",
+      "decodedSha256": "b7a2ae1e3aac0d388e35c4f3f0ea914f042c0486724d3b092e13126c636b8561",
+      "asset": "assets/trees/flaris-leaves-spring-03.dds",
+      "kind": "foliage",
+      "winterAsset": "assets/trees/flaris-snow-leaves-spring-03.dds",
+      "styles": [
+        {
+          "asset": "assets/trees/flaris-03-style-leaves.dds",
+          "draws": [
+            [
+              191,
+              111,
+              104
+            ],
+            [
+              102,
+              48,
+              42
+            ],
+            [
+              80,
+              30,
+              32
+            ]
+          ]
+        }
+      ]
     }
   ]
 }

@@ -104,7 +104,8 @@ int main(int argc,char**argv){
         }
         settings.treeBark = !foliage;
         settings.treeFoliage = foliage;
-        CHECK(trees.begin(settings));
+        if (asset.flarisOnly) CHECK(!trees.begin(settings));
+        CHECK(trees.begin(settings,true));
         CHECK(trees.nativeFoliage() == (foliage ? original.p : nullptr));
         Com<IDirect3DBaseTexture9> normal;
         CHECK(SUCCEEDED(d->GetTexture(0, normal.out())));
@@ -132,14 +133,14 @@ int main(int argc,char**argv){
         }
         settings.treeWinterFoliage = false;
     }
-    CHECK(foliageCount == 57 && winterCount == 12);
+    CHECK(foliageCount == 81 && winterCount == 20);
     DWORD alphaState = 0;
     CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaState)) && alphaState == TRUE);
     CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ALPHAREF, &alphaState)) && alphaState == 128);
     CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE, &alphaState)) && alphaState == TRUE);
     trees.beginFrame(false);
     settings.treeBark = settings.treeFoliage = true;
-    CHECK(std::size(TreeStyles) == 71);
+    CHECK(std::size(TreeStyles) == 95);
     for (const auto &style : TreeStyles) {
         id = style.source + 1;
         CHECK(SUCCEEDED(original->SetPrivateData(TreeTag, &id, sizeof(id), 0)));
@@ -152,8 +153,9 @@ int main(int argc,char**argv){
         CHECK(SUCCEEDED(d->GetTexture(0, normal.out())));
         trees.end();
         settings.treeAlternativeStyle = false;
-        CHECK(trees.begin(settings, false, target));
-        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == normal.p);
+        const bool restricted = TreeAssets[style.source].flarisOnly;
+        CHECK(trees.begin(settings, false, target) == !restricted);
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == (restricted ? original.p : normal.p));
         trees.end();
         CHECK(trees.begin(settings, true, neighbor));
         CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p == normal.p);

@@ -130,6 +130,7 @@ class TreeFX {
         if(!id)return false;
         const unsigned index = id - 1;
         const auto &asset = TreeAssets[index];
+        if (asset.flarisOnly && !flaris) return false;
         const bool foliage = asset.kind == VegetationKind::Foliage;
         const bool winter = foliage && flaris && s.treeWinterFoliage && asset.winter != index;
         if (foliage ? !winter && !s.treeFoliage : !s.treeBark) return false;
