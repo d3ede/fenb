@@ -440,3 +440,7 @@ World → Environment → Snow includes independent Ice on water and Remove nati
 ### Seasonal canopy receivers
 
 Grass receiver identities now include all foliage sources and supported upload variants from the tree catalog, together with the seasonal hedge atlases. Their geometry neither erases terrain coverage nor becomes a false ground/contact surface for snow banks. The native client files remain unchanged.
+
+### Frosted screen border
+
+World → Environment → Snow includes Frosted screen edges, off by default. It reuses the authored ice atlas in the existing world-only composite pass, with a low-opacity cool-white crystalline rim concentrated at the corners. The center remains unchanged, and the original source alpha is preserved. It is independent of precipitation, ground snow and summer restoration. The mipmapped BC1 artwork is uploaded lazily (about 171 KiB) and released when disabled or on reset; no extra post-processing pass is added. HUD fixtures enable the effect and require exact HUD RGB preservation.

@@ -8,6 +8,8 @@ float4 Balance : register(c2); // temperature, tint, shadows, highlights
 float4 Options : register(c3); // bloom enabled, color enabled, detail strength, texture contrast
 float4 Step : register(c4);
 float4 Automatic : register(c5);
+sampler2D FrostArt : register(s4);
+float4 Frost : register(c6); // enabled, aspect, width, height
 
 float4 Bright(float2 uv : TEXCOORD0) : COLOR0 {
     float3 a = tex2D(Scene, uv + Step.xy * float2(-.5,-.5)).rgb;
@@ -104,6 +106,17 @@ float4 Composite(float2 uv : TEXCOORD0) : COLOR0 {
         float gray = dot(rgb, float3(.2126,.7152,.0722));
         rgb = lerp(gray.xxx, rgb, Grade.z);
         rgb = pow(saturate(rgb), 1/Grade.w);
+    }
+    [branch] if(Frost.x>.5) {
+        float edge=min(min(uv.x,1-uv.x),min(uv.y,1-uv.y));
+        float2 p=uv*float2(Frost.y,1)*2.8;
+        float lod=max(0,log2(512*2.8/max(1,Frost.w)));
+        float3 ice=tex2Dlod(FrostArt,float4(p,0,lod)).rgb;
+        float crystal=smoothstep(.57,.91,dot(ice,float3(.22,.62,.16)));
+        float rim=1-smoothstep(.005,.085+crystal*.025,edge);
+        float corner=pow(abs(uv.x-.5)*abs(uv.y-.5)*4,2);
+        float alpha=rim*(.065+.18*crystal+.035*corner);
+        rgb=lerp(rgb,lerp(float3(.65,.83,.94),float3(.93,.975,1),crystal),alpha);
     }
     return float4(saturate(rgb), source.a);
 }

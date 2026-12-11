@@ -117,6 +117,18 @@ int main(int argc, char **) {
     auto baseline = render();
     CHECK(baseline.size() == Width * Height);
     const size_t bytes = effects.bytes();
+    settings.color=false;settings.frostVignette=true;CHECK(settings.postEnabled());
+    const auto frost=render();CHECK(frost.size()==baseline.size()&&effects.bytes()==bytes+174776);
+    unsigned borderChanged=0;
+    for(UINT y=0;y<Height;++y)for(UINT x=0;x<Width;++x) {
+        const size_t i=y*Width+x;
+        CHECK((frost[i]>>24)==(baseline[i]>>24));
+        if(x>Width/4&&x<Width*3/4&&y>Height/4&&y<Height*3/4)CHECK(frost[i]==baseline[i]);
+        if(x<4||y<4||x+4>=Width||y+4>=Height)borderChanged+=Channel(frost[i])>Channel(baseline[i])+3;
+    }
+    CHECK(borderChanged>100);
+    settings.frostVignette=false;settings.color=true;
+    CHECK(render()==baseline&&effects.bytes()==bytes);
     settings.sharpening = true;
     settings.sharpeningStrength = 0;
     CHECK(render() == baseline);

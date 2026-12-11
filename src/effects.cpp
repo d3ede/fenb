@@ -1,5 +1,7 @@
 #include "effects.hpp"
 #include <generated/shaders.hpp>
+#include <generated/ice_texture.hpp>
+#include "understory.hpp"
 
 bool Effects::makeTexture(UINT w, UINT h, IDirect3DTexture9 **t, IDirect3DSurface9 **s) {
     if (FAILED(device_->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, t,
@@ -52,6 +54,7 @@ void Effects::releaseTargets() {
     Drop(composite_);
     width_ = height_ = bw_ = bh_ = 0;
     bytes_ = 0;
+    frost_.out();frostBytes_=0;frostAttempted_=false;
     scale_ = 0;
     shaderFailure_ = false;
 }
@@ -87,6 +90,11 @@ bool Effects::prepare(IDirect3DSurface9 *backbuffer, const Settings &settings) {
     }
     if (!shaders())
         return false;
+    if(!settings.frostVignette){frost_.out();frostBytes_=0;frostAttempted_=false;}
+    else if(!frostAttempted_){
+        frostAttempted_=true;
+        if(understory::UploadTexture(device_,IceTextureData,frost_))frostBytes_=sizeof(IceTextureData)-128;
+    }
     // Driver color/depth resolves can use internal draws too. Isolate them from
     // the host's occlusion sample mask and clipping before taking snapshots.
     device_->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
@@ -113,6 +121,7 @@ void Effects::pass(IDirect3DSurface9 *target, UINT w, UINT h, IDirect3DPixelShad
     device_->SetTexture(1, second);
     if (shader == composite_)
         device_->SetTexture(3, scene_.balanceHistory());
+    device_->SetTexture(4,shader==composite_?frost_.p:nullptr);
     struct Vertex {
         float x, y, z, rhw, u, v;
     };
@@ -151,6 +160,9 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s) {
         device_->SetSamplerState(i, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         device_->SetSamplerState(i, D3DSAMP_SRGBTEXTURE, FALSE);
     }
+    device_->SetSamplerState(4,D3DSAMP_ADDRESSU,D3DTADDRESS_MIRROR);
+    device_->SetSamplerState(4,D3DSAMP_ADDRESSV,D3DTADDRESS_MIRROR);
+    device_->SetSamplerState(4,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
     device_->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
     device_->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
     auto *processed = scene_.process(frame_, s);
@@ -174,6 +186,8 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s) {
                          s.lightingBalance && scene_.balanceHistory() ? 1.f : 0.f, s.lightingBalanceStrength,
                          0};
     device_->SetPixelShaderConstantF(5, automatic, 1);
+    const float frost[]={s.frostVignette&&frost_.p?1.f:0.f,float(width_)/std::max(1u,height_),float(width_),float(height_)};
+    device_->SetPixelShaderConstantF(6,frost,1);
     if (s.bloom) {
         float step[4] = {1.f / width_, 1.f / height_, 0, 0};
         device_->SetPixelShaderConstantF(4, step, 1);

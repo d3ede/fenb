@@ -13,7 +13,7 @@ class Effects {
     void invalidate();
     void idle(const Settings &);
     size_t bytes() const {
-        return bytes_ + scene_.bytes();
+        return bytes_ + frostBytes_ + scene_.bytes();
     }
     SceneFX &sceneFX() {
         return scene_;
@@ -38,4 +38,7 @@ class Effects {
     int scale_ = 0;
     size_t bytes_ = 0;
     bool shaderFailure_ = false;
+    Com<IDirect3DTexture9> frost_;
+    size_t frostBytes_=0;
+    bool frostAttempted_=false;
 };

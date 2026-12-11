@@ -863,6 +863,7 @@ void PanelParameters(Runtime &r, int item) {
         if(!hadSummer&&s.flarisSummer) {
             s.treeWinterFoliage=s.winterGround=s.winterProps=s.grassSnow=s.snowDrifts=false;
         }
+        PanelToggle("frost-vignette", Tr(UiText::FrostVignette), s.frostVignette, Tr(UiText::FrostVignetteHelp));
         PanelToggle("water-ice", Tr(UiText::IceWater), s.iceWater, Tr(UiText::IceWaterHelp));
         PanelToggle("snow-drifts", Tr(UiText::SnowDrifts), s.snowDrifts);
         PanelToggle("snow-overcast", Tr(UiText::WeatherOvercast), s.snowOvercast);

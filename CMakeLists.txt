@@ -71,7 +71,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-ice.mjs"
   DEPENDS tools/embed-ice.mjs assets/ice/blue-lake.dds
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-set_property(SOURCE src/water.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture.hpp")
+set_property(SOURCE src/water.cpp src/effects.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture.hpp")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/summer_catalog.hpp"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/summer-catalog.mjs"
   DEPENDS tools/summer-catalog.mjs tools/summer-materials.json
