@@ -216,8 +216,9 @@ movement and collision remain native.
 
 Winter grass in Flaris automatically samples the recognized ground texture's
 palette, snow coverage and luminance through the existing packed receiver
-channel. Snowier patches have shorter, sparser blades, with dry stems and
-frosted tips rather than a uniform white field. This adds no render target
+channel. Snowier patches have sparser blades, with dry stems and
+frosted tips rather than a uniform white field. Winter keeps the selected
+grass height; snow geometry can naturally cover the bases. This adds no render target
 or texture readback. The optional summer ground-color setting remains
 independent.
 

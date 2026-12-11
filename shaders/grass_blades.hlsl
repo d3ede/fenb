@@ -124,7 +124,6 @@ Output GrassBlade(Input i,bool adapt) {
             lerp(1,.75+simpleShape*.5,Shape.z)*growth;
         height*=lerp(1,.78,snow);
     }
-    if(localWinter)height*=lerp(.58,.34,snowCover);
     // A raised canopy or stall leaves room to grow. Shorten the blades
     // underneath it instead of clearing the projection of the whole object.
     if(solid&&!paving&&clearance>.14)height=min(height,clearance-.04);

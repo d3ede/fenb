@@ -88,7 +88,6 @@ Output GrassModelVS(Input i){
     float fade=1-smoothstep(Lod.z-max(1,Lod.z*Lod.w),Lod.z,distance);
     if(fade<.001){o.position=float4(2,2,2,1);return o;}
     float height=Shape.x/.6*lerp(1,.85+.30*Hash(cell+73.2),Shape.z)*sqrt(fade*coverage*slope);
-    if(localWinter)height*=lerp(.58,.34,snowCover);
     if(solid&&!paving&&clearance>.14)height=min(height,(clearance-.04)/.88481617);
     float t=saturate(i.position.y/.88481617);
     float phase=dot(planted,float2(.19,.13))+Wind.w*Extra.x*1.35;
