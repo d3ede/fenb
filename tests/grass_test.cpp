@@ -139,6 +139,15 @@ int main(int argc,char **argv){
         auto module=LoadLibraryExW(L"d3dx9_43.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         using Load=HRESULT(WINAPI *)(IDirect3DDevice9 *,LPCWSTR,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,DWORD,DWORD,D3DCOLOR,void *,PALETTEENTRY *,IDirect3DTexture9 **);
         auto load=reinterpret_cast<Load>(GetProcAddress(module,"D3DXCreateTextureFromFileExW"));CHECK(load);
+        for(const char *name:{"flaris_winter_grass.dds","flaris_winter_cobble.dds","flaris_winter_pavers.dds"}) {
+            const std::string file=std::string(assets)+"/World/Texture/"+name;
+            const std::wstring wide(file.begin(),file.end());
+            for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}) {
+                Com<IDirect3DTexture9> seasonal;
+                CHECK(SUCCEEDED(load(d,wide.c_str(),UINT(-1),UINT(-1),1,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,seasonal.out())));
+                CHECK(GrassFXFixture::kind(grass,seasonal)==(!strcmp(name,"flaris_winter_grass.dds")?4u:6u));
+            }
+        }
         const auto tall=std::filesystem::path(assets)/"Model/Texture/Obj_UpresiaGrass01.dds";
         for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
             CHECK(SUCCEEDED(load(d,tall.c_str(),UINT(-1),UINT(-1),0,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,nativeTallGrass.out())));
@@ -905,6 +914,11 @@ int main(int argc,char **argv){
     const auto bare=render(false);
     CHECK(Delta(bare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
     settings.snowDrifts=true;
+    std::swap(art.p,snowy.p);
+    const auto serverWinterDrifts=render(true);
+    CHECK(GrassFXFixture::drifts(grass));
+    std::swap(art.p,snowy.p);
+    grass.beginFrame(false,nullptr,0,false);
     const auto drifts=render(true);
     CHECK(GrassFXFixture::drifts(grass)&&GrassFXFixture::count(grass)==0&&Delta(drifts,bare)>30);
     const auto repeatedDrifts=render(true);

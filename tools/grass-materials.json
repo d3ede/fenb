@@ -1375,5 +1375,32 @@
     "decodedHash": "73c8482f7ffc5e5f55a436eaa2d598eef11cb6c7f642a5bd3901e13ee2da7f7e",
     "sourceHash": "608c4aafc405fd7643ad2e5971571c41bbaddf78ce4acb2ff9e4a9ee63a726d8",
     "uploadHash": "6712252fa6f0d55efeda9c7275a6ad5d403222c456c8373e98a317270cf8191e"
+  },
+  {
+    "file": "World/Texture/flaris_winter_grass.dds",
+    "kind": 4,
+    "width": 512,
+    "height": 512,
+    "decodedHash": "e28b82bd34a80b0353ba37abd37e9c5b4852d8b28a3de80e7597b60a5e7a52cf",
+    "sourceHash": "b1fdc73962dcfad50915895cbd7fb6b59e56e24ac941f122e49c344abc3200a7",
+    "uploadHash": "7f817739548eac9d1d62b0736f7f36567326d0b68f9815926924b916ad55d352"
+  },
+  {
+    "file": "World/Texture/flaris_winter_cobble.dds",
+    "kind": 6,
+    "width": 512,
+    "height": 512,
+    "decodedHash": "b7cef4961be5bb956d4fdaba6989a88318085609c1257ce1061e2ddca4db97ce",
+    "sourceHash": "b110ff36a749eb8cda9dadefa1b1b338a25955ff8013cae9c5a5b9e6c79c3e07",
+    "uploadHash": "ccd0f9654f2834dbb8354055ae1e3c0a2004276740c24a091310571a8f901e69"
+  },
+  {
+    "file": "World/Texture/flaris_winter_pavers.dds",
+    "kind": 6,
+    "width": 512,
+    "height": 512,
+    "decodedHash": "e5cec76b0db263902640dd6f050ab1070973b254626c8fb06acaf0ce707c6055",
+    "sourceHash": "87ca92be34919bacee7bb33a4a14c3f7ed1763c04ce1130ebdfb08ccb0b76426",
+    "uploadHash": "da4bd37de034de6435976eafe90eec1c5d22471c45eba1e25d850e09e0fb486e"
   }
 ]
