@@ -2,6 +2,7 @@
 #include "common.hpp"
 #include <bcrypt.h>
 #include <cstdio>
+#include <cwchar>
 int wmain(int argc, wchar_t **argv) {
     HMODULE module = LoadLibraryExW(L"d3dx9_43.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!module)
@@ -37,16 +38,22 @@ int wmain(int argc, wchar_t **argv) {
     puts("[");
     bool first = true;
     unsigned failed = 0;
-    for (int i = 1; i < argc; ++i) {
+    const bool variants=argc>1&&!wcscmp(argv[1],L"--tree-variants");
+    const D3DFORMAT formats[]={D3DFMT_A8R8G8B8,D3DFMT_A1R5G5B5,D3DFMT_A4R4G4B4,D3DFMT_R5G6B5,D3DFMT_UNKNOWN};
+    for (int i = variants?2:1; i < argc; ++i) for(unsigned mode=0;mode<(variants?10u:1u);++mode){
         Com<IDirect3DTexture9> texture;
-        HRESULT result = load(device, argv[i], UINT(-1), UINT(-1), 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, 1,
-                              1, 0, nullptr, nullptr, texture.out());
+        HRESULT result = load(device, argv[i], UINT(-1), UINT(-1), 1, 0, formats[mode/2], D3DPOOL_MANAGED, 1,
+                              1, mode%2?0xff000000:0, nullptr, nullptr, texture.out());
         if (FAILED(result)) {
             ++failed;
             continue;
         }
         D3DSURFACE_DESC d{};
         texture->GetLevelDesc(0, &d);
+        UINT rows=d.Height,bytes=d.Width*((d.Format==D3DFMT_A8R8G8B8||d.Format==D3DFMT_X8R8G8B8)?4:2);
+        if(d.Format==D3DFMT_DXT1||d.Format==D3DFMT_DXT3||d.Format==D3DFMT_DXT5){
+            rows=(d.Height+3)/4;bytes=(d.Width+3)/4*(d.Format==D3DFMT_DXT1?8:16);
+        }
         D3DLOCKED_RECT lock{};
         if (FAILED(texture->LockRect(0, &lock, nullptr, D3DLOCK_READONLY))) {
             ++failed;
@@ -54,8 +61,8 @@ int wmain(int argc, wchar_t **argv) {
         }
         BCRYPT_HASH_HANDLE hash = nullptr;
         bool ok = BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) >= 0;
-        for (UINT y = 0; ok && y < d.Height; ++y)
-            ok = BCryptHashData(hash, (PUCHAR)lock.pBits + y * lock.Pitch, d.Width * 4, 0) >= 0;
+        for (UINT y = 0; ok && y < rows; ++y)
+            ok = BCryptHashData(hash, (PUCHAR)lock.pBits + y * lock.Pitch, bytes, 0) >= 0;
         unsigned char digest[32]{};
         ok = ok && BCryptFinishHash(hash, digest, 32, 0) >= 0;
         if (hash)
@@ -70,8 +77,8 @@ int wmain(int argc, wchar_t **argv) {
         for (auto *p = path; *p; ++p)
             if (*p == '\\')
                 *p = '/';
-        printf("%s{\"file\":\"%s\",\"width\":%u,\"height\":%u,\"format\":21,\"sha256\":\"",
-               first ? "" : ",\n", path, d.Width, d.Height);
+        printf("%s{\"file\":\"%s\",\"width\":%u,\"height\":%u,\"format\":%u,\"sha256\":\"",
+               first ? "" : ",\n", path, d.Width, d.Height,unsigned(d.Format));
         for (auto v : digest)
             printf("%02x", v);
         printf("\"}");

@@ -1510,7 +1510,13 @@
           ]
         }
       ],
-      "flarisOnly": true
+      "flarisOnly": true,
+      "uploadVariants": [
+        "ba55a526d92db125e0fe3fb2b9ab44916d1cbe477b34f8bd4fa95245e6e07edd",
+        "738d48d1573d9de9f1003b11ec3d0786c079902d60f49b31a9078f527abb4726",
+        "3b97d7dc3eb4784803e1b32fc21ea9e02cd245d7d6537d25426f5de537073c1f",
+        "2617c69a9967c4dd604191b183349bf20bd63d107ed9a9fd12bf11da0a6d97c0"
+      ]
     },
     {
       "file": "obj_maflprtr04-2.dds",
@@ -1535,7 +1541,13 @@
           ]
         }
       ],
-      "flarisOnly": true
+      "flarisOnly": true,
+      "uploadVariants": [
+        "08510efd1cebd49c0a47d0b66c7a2d2dd177981069eafd8ae481aee9355cd8f0",
+        "d0adf39c3cd6390851ed3c4fa4d27c58bbabc0dce5dc01ca05c5d6a909617ee4",
+        "6cdfd047e9c4866533fec0f66a44f1b6218854a593a7adbf0167edacc67eb910",
+        "3d0d61c5588a751e0d17df2752170187b722b4fe53d0bb718ab69af7b9c5df2a"
+      ]
     },
     {
       "file": "obj_maflprtr05-02.dds",

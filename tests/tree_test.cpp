@@ -192,7 +192,9 @@ int main(int argc,char**argv){
         using Load=HRESULT(WINAPI*)(IDirect3DDevice9*,LPCWSTR,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,DWORD,DWORD,D3DCOLOR,void*,PALETTEENTRY*,IDirect3DTexture9**);
         auto load=reinterpret_cast<Load>(GetProcAddress(library,"D3DXCreateTextureFromFileExW"));CHECK(load);
         unsigned accepted=0;
-        for(int i=1;i<argc;i++)for(D3DFORMAT format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
+        for(int i=1;i<argc;i++)for(D3DFORMAT format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8,D3DFMT_A1R5G5B5,D3DFMT_A4R4G4B4,D3DFMT_R5G6B5}){
+            if(format!=D3DFMT_UNKNOWN&&format!=D3DFMT_A8R8G8B8&&
+               !strstr(argv[i],"MaFlPrTr04")&&!strstr(argv[i],"maflprtr04"))continue;
             const int count=MultiByteToWideChar(CP_UTF8,0,argv[i],-1,nullptr,0);CHECK(count>0);
             std::wstring file(count,L'\0');MultiByteToWideChar(CP_UTF8,0,argv[i],-1,file.data(),count);
             Com<IDirect3DTexture9> source;
@@ -201,7 +203,7 @@ int main(int argc,char**argv){
             trees.end();d->GetTexture(0,restored.out());CHECK(restored.p==source.p);accepted++;
         }
         FreeLibrary(library);trees.beginFrame(false);CHECK(!trees.bytes());
-        printf("PASS: %u original compressed/ARGB8 tree uploads identified and replaced read-only.\n",accepted);
+        printf("PASS: %u original tree uploads identified and replaced read-only, including cataloged 16-bit variants.\n",accepted);
     }
     puts("PASS: exact-source rejection, all embedded mip chains, shared cache, native texture/sampler restoration, off/master gates, invalidation and lazy recreation.");
     return 0;

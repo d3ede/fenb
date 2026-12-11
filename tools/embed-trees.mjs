@@ -65,7 +65,7 @@ for(const source of manifest.sources){
    styles.set(key,{asset,index,vertices,firstIndex,triangles});
   }
  }
- for(const hash of [source.uploadSha256,source.decodedSha256]){
+ for(const hash of [source.uploadSha256,source.decodedSha256,...(source.uploadVariants??[])]){
   if(!/^[0-9a-f]{64}$/.test(hash))throw Error('Invalid tree identity');
   if(identities.has(hash)&&identities.get(hash)!==asset)throw Error('Ambiguous tree source');identities.set(hash,asset);
  }
