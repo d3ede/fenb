@@ -63,6 +63,11 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/post.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
   DEPENDS shaderc shaders/post.hlsl)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/summer_catalog.hpp"
+  COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/summer-catalog.mjs"
+  DEPENDS tools/summer-catalog.mjs tools/summer-materials.json
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(SOURCE src/runtime.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/summer_catalog.hpp")
 foreach(stage IN ITEMS vs ps)
   string(TOUPPER "${stage}" entry_suffix)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/water_${stage}.hpp"

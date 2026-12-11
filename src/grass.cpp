@@ -466,6 +466,7 @@ bool GrassFX::initialize(const Settings &s){
     initialized_=true;return true;
 }
 void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool water){
+    if(flaris_&&s.flarisSummer)winter_=false;
     if(!enabled_||failed_||!s.enabled||(rendered_&&(!snowFrame_||snowRendered_||snowFailed_)))return;
     const bool snow=snowAllowed(s)&&!snowFailed_;
     if(!s.grass&&!snow&&(!s.hasUnderstory()||uint32_t(worldKey_)==understory::AzriaWorldId))return;
@@ -485,7 +486,7 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     // Terrain clouds can use the same FVF and blend stages as land layers.
     // Their geometry, like that of vegetation cards, does not replace soil.
     if(kind==2||kind==5||kind==8)return;
-    if(kind==4)winter_=true;
+    if(kind==4&&!(flaris_&&s.flarisSummer))winter_=true;
     // Terrain paving participates in the same layer blend as soil. A later lawn
     // must be able to cover it. Separate paving meshes still block by height.
     const bool terrainPaving=kind==6&&fvf==0x212;

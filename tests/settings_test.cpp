@@ -272,6 +272,7 @@ int main() {
         environment.timeMinutes = 1110;
         environment.weatherType = 2;
         environment.snowOvercast = true;
+        environment.flarisSummer = true;
         environment.weatherIntensity = 37;
         environment.language = Language::Russian;
         CHECK(environment.save(L"build/environment-settings.ini"));
@@ -564,6 +565,7 @@ int main() {
         controls.weatherType = 2;
         controls.weatherIntensity = 38;
         controls.snowOvercast = true;
+        controls.flarisSummer = true;
         auto profile = controls;
         profile.preset(index);
         CHECK(profile.matchingPreset() == index);

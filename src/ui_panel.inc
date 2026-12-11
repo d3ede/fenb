@@ -858,6 +858,11 @@ void PanelParameters(Runtime &r, int item) {
         if (!hadWinterFoliage && s.treeWinterFoliage)
             s.trees = true;
         PanelToggle("winter-ground", Tr(UiText::WinterGround), s.winterGround, Tr(UiText::WinterGroundHelp));
+        const bool hadSummer=s.flarisSummer;
+        PanelToggle("flaris-summer", Tr(UiText::FlarisSummer), s.flarisSummer, Tr(UiText::FlarisSummerHelp));
+        if(!hadSummer&&s.flarisSummer) {
+            s.treeWinterFoliage=s.winterGround=s.winterProps=s.grassSnow=s.snowDrifts=false;
+        }
         PanelToggle("snow-drifts", Tr(UiText::SnowDrifts), s.snowDrifts);
         PanelToggle("snow-overcast", Tr(UiText::WeatherOvercast), s.snowOvercast);
         PanelToggle("winter-props", Tr(UiText::WinterProps), s.winterProps);

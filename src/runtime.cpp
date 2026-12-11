@@ -12,6 +12,7 @@
 #include "material.hpp"
 #include "grass.hpp"
 #include "trees.hpp"
+#include "season.hpp"
 #include "native_skate.hpp"
 #include "native_skate_particles.hpp"
 #include "skate_particles.hpp"
@@ -41,7 +42,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
     : device_(device), effects_(std::make_unique<Effects>(device)),
       water_(std::make_unique<WaterFX>(device)), sfx_(std::make_unique<SfxFX>(device)),
       materials_(std::make_unique<MaterialFX>(device)),grass_(std::make_unique<GrassFX>(device,ModuleDirectory())),
-      trees_(std::make_unique<TreeFX>(device)),skateTrail_(std::make_unique<skate_trail::Renderer>(device)),
+      trees_(std::make_unique<TreeFX>(device)),season_(std::make_unique<SeasonFX>(device,ModuleDirectory())),skateTrail_(std::make_unique<skate_trail::Renderer>(device)),
       skateParticles_(std::make_unique<skate_particles::Renderer>(device)) {
     D3DDEVICE_CREATION_PARAMETERS creation{};
     if(SUCCEEDED(device_->GetCreationParameters(&creation)))
@@ -203,6 +204,7 @@ void Runtime::invalidate() {
     materials_->invalidate();
     grass_->invalidate();
     trees_->invalidate();
+    season_->invalidate();
     if (context_) {
         ContextScope scope(context_);
         ImGui_ImplDX9_InvalidateDeviceObjects();
@@ -253,7 +255,7 @@ void Runtime::resetFrame() {
     const bool effectsEnabled = settings.enabled && !compare;
     const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
     const bool groundCoverEnabled = grassEnabled || (effectsEnabled && settings.snowDrifts);
-    const bool winterEnabled = effectsEnabled && (settings.winterGround || settings.winterProps ||
+    const bool winterEnabled = effectsEnabled && (settings.flarisSummer || settings.winterGround || settings.winterProps ||
                                                    (settings.trees && settings.treeWinterFoliage));
     const bool flarisTreeStyle = effectsEnabled && settings.trees && !settings.treeAlternativeStyle &&
                                  (settings.treeBark || settings.treeFoliage);
@@ -263,6 +265,7 @@ void Runtime::resetFrame() {
                            environment_.playerPosition(player, &worldKey);
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
+    season_->beginFrame(effectsEnabled && settings.flarisSummer && flaris_);
     grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
     sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare,
                      settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0);
@@ -360,6 +363,8 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     if (!lost_ && !hudStarted_ && settings.enabled && (settings.ssao || settings.grass) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && sceneBackbuffer_ && drawTarget_==sceneBackbuffer_)
         effects_->sceneFX().beginGrassDepth(settings);
+    if(!lost_&&!hudStarted_&&!compare&&sceneBackbuffer_&&drawTarget_==sceneBackbuffer_)
+        season_->begin(settings,flaris_);
     const bool treeDraw=!lost_&&!hudStarted_&&TreeFX::enabled(settings,flaris_)&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&(drawFVF_==0x112||drawFVF_==0x212)&&
         sceneBackbuffer_&&drawTarget_==sceneBackbuffer_&&trees_->begin(settings,flaris_,particle.buffered);
@@ -421,6 +426,7 @@ void Runtime::afterWaterDraw(bool up, bool indexed) {
     skateParticles_->end();
     materials_->end();
     trees_->end();
+    season_->end();
     sfx_->end(up,indexed);
     effects_->sceneFX().endSky();
     effects_->sceneFX().endTerrainCloud();
@@ -436,7 +442,9 @@ void Runtime::emitterDraw(DrawCall draw, SurfaceDraw geometry) {
         effects_->sceneFX().captureEmitter(settings, draw);
     if ((settings.surfaceReflections || settings.puddles) && !hudStarted_)
         effects_->sceneFX().captureSurface(settings, draw, geometry);
+    const bool summer=!hudStarted_&&season_->begin(settings,flaris_);
     if(settings.hasGroundCover()&&!hudStarted_&&sawWorld_)grass_->capture(settings,draw,geometry);
+    if(summer)season_->end();
 }
 void Runtime::surfaceBarrier() {
     auto &scene=effects_->sceneFX();
@@ -671,7 +679,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
     device_->EndScene();
 }
 double Runtime::gpuBytes() const {
-    return double(effects_->bytes() + water_->bytes() + sfx_->bytes()+grass_->bytes()+trees_->bytes()+
+    return double(effects_->bytes() + water_->bytes() + sfx_->bytes()+grass_->bytes()+trees_->bytes()+season_->bytes()+
                   skateTrail_->bytes()+skateParticles_->bytes());
 }
 bool Runtime::grassSupported(){return grass_->supported();}

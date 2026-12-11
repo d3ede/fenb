@@ -15,6 +15,7 @@ class SfxFX;
 class MaterialFX;
 class GrassFX;
 class TreeFX;
+class SeasonFX;
 namespace skate_trail { class Renderer; }
 namespace skate_particles { class Renderer; }
 #ifdef FENB_DIAGNOSTICS
@@ -152,6 +153,7 @@ class Runtime {
     std::unique_ptr<MaterialFX> materials_;
     std::unique_ptr<GrassFX> grass_;
     std::unique_ptr<TreeFX> trees_;
+    std::unique_ptr<SeasonFX> season_;
     std::unique_ptr<skate_trail::Renderer> skateTrail_;
     std::unique_ptr<skate_particles::Renderer> skateParticles_;
     FpsLimiter fpsLimiter_;

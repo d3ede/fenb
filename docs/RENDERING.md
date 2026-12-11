@@ -425,3 +425,7 @@ CMake developer hosts and native fixtures link to the Windows Direct3D import li
 ### Shared older tree styles
 
 New-style tree selection now applies to recognized shared older atlases outside Flaris too. Known model/LOD signatures retain their authored replacements; another mesh using the same atlas falls back to that atlas's new style instead of silently selecting the previous look. The explicit Alternate style switch still selects the previous look.
+
+### Seasonal Flaris restoration
+
+Native summer restoration is restricted to the verified Flaris boundary and eight exact seasonal atlases (three terrain/paving, three crowns and two hedge/decor atlases). Their summer counterparts are read lazily from the installed client; no game file or world data is changed. Turning the switch on in the panel disables FENB snowy ground, crowns, props, grass and banks, preserving precipitation and ice. Turning it off restores the client's seasonal materials. Restored terrain participates in the existing grass receiver capture. Regenerate exact identities with `node tools/summer-catalog.mjs`; an optional client-directory argument verifies both seasonal and summer files read-only. Distinct Azria materials are excluded.

@@ -35,6 +35,8 @@ unsigned Delta(const std::vector<DWORD> &a,const std::vector<DWORD> &b){unsigned
 }
 }
 struct GrassFXFixture {
+    static void winter(GrassFX &g,bool value){g.winter_=value;}
+    static bool winter(const GrassFX &g){return g.winter_;}
     static bool started(const GrassFX &g){return g.started_;}
     static bool failed(const GrassFX &g){return g.failed_;}
     static unsigned kind(GrassFX &g,IDirect3DTexture9 *texture){return g.classify(texture);}
@@ -140,6 +142,11 @@ int main(int argc,char **argv){
         rigid.finish(prop);prop->Unlock();CHECK(!grass_bounds::outside(prop,0,32,0,7,world,map));}
     {
         GrassFX trail(d);float feet[]={0,0,0};
+        Settings summer;summer.grass=summer.flarisSummer=true;
+        trail.beginFrame(true,feet,1,true);GrassFXFixture::winter(trail,true);
+        trail.capture(summer,[]{return D3D_OK;});CHECK(!GrassFXFixture::winter(trail));
+        trail.beginFrame(true,feet,2,false);GrassFXFixture::winter(trail,true);
+        trail.capture(summer,[]{return D3D_OK;});CHECK(GrassFXFixture::winter(trail));
         trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1000);
         CHECK(GrassFXFixture::imprintCount(trail)==1);
         feet[0]=.5f;trail.beginFrame(true,feet,1,true);GrassFXFixture::updateImprints(trail,1016);

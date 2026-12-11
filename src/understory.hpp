@@ -190,16 +190,17 @@ inline bool UploadTexture(IDirect3DDevice9 *device, std::span<const BYTE> bytes,
     r.take(44);
     if (r.read<uint32_t>() != 32) return false;
     r.take(4);
-    if (r.read<uint32_t>() != D3DFMT_DXT5 || !width || !height ||
+    const auto format=D3DFORMAT(r.read<uint32_t>());
+    if ((format != D3DFMT_DXT1 && format != D3DFMT_DXT5) || !width || !height ||
         (width & (width-1)) || (height & (height-1))) return false;
     r.take(40);
     if (levels > static_cast<unsigned>(std::bit_width(std::max(width, height)))) return false;
 
     Com<IDirect3DTexture9> source, target;
-    if (FAILED(device->CreateTexture(width,height,levels,0,D3DFMT_DXT5,D3DPOOL_SYSTEMMEM,source.out(),nullptr)) ||
-        FAILED(device->CreateTexture(width,height,levels,0,D3DFMT_DXT5,D3DPOOL_DEFAULT,target.out(),nullptr))) return false;
+    if (FAILED(device->CreateTexture(width,height,levels,0,format,D3DPOOL_SYSTEMMEM,source.out(),nullptr)) ||
+        FAILED(device->CreateTexture(width,height,levels,0,format,D3DPOOL_DEFAULT,target.out(),nullptr))) return false;
     for (unsigned level = 0, w = width, h = height; level < levels; ++level) {
-        const unsigned pitch = (w+3)/4*16, rows = (h+3)/4;
+        const unsigned pitch = (w+3)/4*(format==D3DFMT_DXT1?8:16), rows = (h+3)/4;
         const auto data = r.take(pitch*rows);
         D3DLOCKED_RECT lock{};
         if (data.empty() || FAILED(source->LockRect(level, &lock, nullptr, 0))) return false;

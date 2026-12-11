@@ -14,6 +14,8 @@ node tools/embed-cursor.mjs src/generated/ui_cursor.hpp
 if ($LASTEXITCODE) { throw 'Cursor embedding failed' }
 node tools/generate-mod-exports.mjs
 if($LASTEXITCODE){throw 'Modloader exports generation failed'}
+node tools/summer-catalog.mjs
+if ($LASTEXITCODE) { throw 'Seasonal material catalog generation failed' }
 node tools/embed-font.mjs
 if ($LASTEXITCODE) { throw 'Font embedding failed' }
 node tools/embed-logo.mjs

@@ -152,6 +152,7 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.winterGround = false;
     s.snowDrifts = false;
     s.snowOvercast = false;
+    s.flarisSummer = false;
     s.winterProps = false;
     s.grassSnow = false;
     s.grassQuality = 1.000000f;

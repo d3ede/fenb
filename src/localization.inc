@@ -30,6 +30,8 @@ UI_TEXT(FreezeTime, "Freeze time", "Остановить время", "Detener e
 UI_TEXT(FreezeTimeHelp, "Hold the selected time of day. Movement, animations and gameplay continue normally.", "Зафиксировать выбранное время суток. Движение, анимации и игровой процесс продолжаются как обычно.", "Mantiene la hora del día seleccionada. El movimiento, las animaciones y la partida continúan con normalidad.", "Mantém a hora do dia selecionada. O movimento, as animações e a jogabilidade continuam normalmente.")
 UI_TEXT(WeatherOverride, "Weather", "Погода", "Clima", "Clima")
 UI_TEXT(WeatherOvercast, "Overcast", "Пасмурно", "Nublado", "Encoberto")
+UI_TEXT(FlarisSummer, "Remove native winter in Flaris", "Убрать зиму разработчиков", "Quitar el invierno original en Flaris", "Remover o inverno original de Flaris")
+UI_TEXT(FlarisSummerHelp, "Restores summer ground and leaves in Flaris. Enabling this also turns off FENB snow cover; precipitation is unchanged.", "Возвращает летнюю землю и листву во Фларинции. При включении также отключает снежное покрытие FENB; осадки не меняются.", "Restaura el suelo y el follaje de verano en Flaris. Al activarlo, también desactiva la capa de nieve de FENB; no cambia las precipitaciones.", "Restaura o chão e a folhagem de verão em Flaris. Ao ativar, também desliga a cobertura de neve do FENB; não altera a precipitação.")
 UI_TEXT(WeatherClear, "Clear", "Ясно", "Despejado", "Céu limpo")
 UI_TEXT(WeatherRain, "Rain", "Дождь", "Lluvia", "Chuva")
 UI_TEXT(WeatherSnow, "Snow", "Снег", "Nieve", "Neve")

@@ -1,5 +1,6 @@
 #include "trees.hpp"
 #include "water.hpp"
+#include "season.hpp"
 #include <cstdio>
 #define CHECK(x) do{if(!(x)){printf("FAIL %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char**argv){
@@ -23,6 +24,55 @@ int main(int argc,char**argv){
     D3DLOCKED_RECT lock{};CHECK(SUCCEEDED(original->LockRect(0,&lock,nullptr,0)));
     for(UINT y=0;y<firstBark->height;y++)std::fill_n((DWORD*)((BYTE*)lock.pBits+y*lock.Pitch),firstBark->width,0xff326489);
     original->UnlockRect(0);CHECK(SUCCEEDED(d->SetTexture(0,original)));
+    {
+        std::filesystem::path fixture=L"build/summer-fixture";
+        DWORD header[32]{};header[0]=MAKEFOURCC('D','D','S',' ');header[1]=124;header[3]=firstBark->height;
+        header[4]=firstBark->width;header[7]=firstBark->levels;header[19]=32;header[21]=firstBark->format;
+        for(const auto &asset:SummerAssets) {
+            auto path=fixture/asset.file;std::filesystem::create_directories(path.parent_path());
+            FILE *file=_wfopen(path.c_str(),L"wb");CHECK(file);
+            CHECK(fwrite(header,1,128,file)==128);CHECK(fwrite(TreeTextureData+firstBark->offset,1,firstBark->size,file)==firstBark->size);fclose(file);
+        }
+        SeasonFX season(d,fixture.wstring());
+        Settings summer;summer.flarisSummer=true;
+        CHECK(!season.begin(summer,true)); // Unknown artwork never changes.
+        for(unsigned index=0;index<std::size(SummerAssets);++index) {
+            const unsigned id=index+1;CHECK(SUCCEEDED(original->SetPrivateData(SeasonTag,&id,sizeof(id),0)));
+            CHECK(!season.begin(summer,false));
+            CHECK(season.begin(summer,true));CHECK(!season.begin(summer,true));
+            Com<IDirect3DBaseTexture9> summerTexture;d->GetTexture(0,summerTexture.out());CHECK(summerTexture.p!=original.p);
+            DWORD grass=0,size=4;CHECK(SUCCEEDED(summerTexture->GetPrivateData(GrassTag,&grass,&size))&&grass==SummerAssets[index].kind);
+            season.end();d->GetTexture(0,summerTexture.out());CHECK(summerTexture.p==original.p);
+        }
+        CHECK(season.bytes()==firstBark->size*std::size(SummerAssets));
+        summer.enabled=false;CHECK(!season.begin(summer,true));summer.enabled=true;
+        summer.flarisSummer=false;CHECK(!season.begin(summer,true));
+        season.invalidate();CHECK(!season.bytes());
+        InvalidateWaterTag(original);DWORD value=0,size=4;CHECK(FAILED(original->GetPrivateData(SeasonTag,&value,&size)));
+    }
+    const auto clientDirectory=[] {
+        wchar_t value[32768]{};const DWORD size=GetEnvironmentVariableW(L"FENB_TEST_CLIENT_DIRECTORY",value,std::size(value));
+        return size&&size<std::size(value)?std::filesystem::path(value):std::filesystem::path{};
+    }();
+    if(!clientDirectory.empty()&&std::filesystem::exists(clientDirectory/L"World/Texture/flaris_winter_grass.dds")) {
+        const wchar_t *names[]={L"World/Texture/flaris_winter_grass.dds",L"World/Texture/flaris_winter_cobble.dds",L"World/Texture/flaris_winter_pavers.dds",
+            L"Model/Texture/flaris_winter_tree01.dds",L"Model/Texture/flaris_winter_tree02.dds",L"Model/Texture/flaris_winter_tree03.dds",L"Model/Texture/flaris_winter_arch.dds",L"Model/Texture/flaris_winter_bush.dds"};
+        SeasonFX season(d,clientDirectory.wstring());Settings summer;summer.flarisSummer=true;
+        for(unsigned i=0;i<std::size(SummerAssets);++i) {
+            auto bytes=understory::ReadFile((clientDirectory/names[i]).wstring(),1024*1024);CHECK(bytes.size()>128);
+            DWORD header[32]{};memcpy(header,bytes.data(),128);
+            Com<IDirect3DTexture9> native;
+            CHECK(SUCCEEDED(d->CreateTexture(header[4],header[3],1,0,D3DFORMAT(header[21]),D3DPOOL_MANAGED,native.out(),nullptr)));
+            D3DLOCKED_RECT lock{};CHECK(SUCCEEDED(native->LockRect(0,&lock,nullptr,0)));
+            unsigned pitch=(header[4]+3)/4*8;for(unsigned y=0;y<(header[3]+3)/4;++y)memcpy((BYTE*)lock.pBits+y*lock.Pitch,bytes.data()+128+y*pitch,pitch);
+            native->UnlockRect(0);d->SetTexture(0,native);CHECK(season.begin(summer,true));
+            Com<IDirect3DBaseTexture9> restored;d->GetTexture(0,restored.out());CHECK(restored.p!=native.p);
+            DWORD kind=0,size=4;CHECK(SUCCEEDED(restored->GetPrivateData(GrassTag,&kind,&size))&&kind==SummerAssets[i].kind);
+            if(i>=3&&i<6) {unsigned tree=0;size=4;CHECK(SUCCEEDED(restored->GetPrivateData(TreeTag,&tree,&size))&&tree);}
+            season.end();d->GetTexture(0,restored.out());CHECK(restored.p==native.p);
+        }
+        season.beginFrame(false);CHECK(!season.bytes());d->SetTexture(0,original);
+    }
     trees.beginFrame(true);CHECK(!trees.begin(settings));CHECK(trees.bytes()==0); // unknown uploads stay native
     unsigned id=unsigned(firstBark-TreeAssets)+1;
     original->SetPrivateData(TreeTag,&id,sizeof(id),0);second->SetPrivateData(TreeTag,&id,sizeof(id),0);
