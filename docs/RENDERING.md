@@ -207,7 +207,14 @@ The economical quality tier uses quarter-dimension spatial fields; detailed uses
 use the `snow_drifts` setting. Flaris and Azria share the GPU terrain
 height, coverage and contact maps used by grass. Flaris uses a wider 68-unit
 range and broad, low, asymmetric shelves instead of isolated radial heaps.
-Suitable mixed soil can receive snow even where no grass grows; paving,
+Flaris roots use a 12-unit grid rather than the 5.25-unit Azria grid, with
+roughly doubled footprints and the same restrained height. This produces
+fewer large banks instead of many separate pillows. The capture footprint
+includes their enlarged reach; Azria placement keeps its previous spacing.
+Suitable mixed soil and exactly identified natural ground can receive snow
+even where no grass grows. Natural soil supplies terrain height and slope
+without gaining grass coverage, including as the first and only receiver.
+This additional receiver is limited to Flaris with Snowdrifts enabled; paving,
 water, steep slopes and solid contacts remain masked. The native ambient
 and directional light colors apply without a minimum brightness or gray
 conversion. Additional snow geometry does not receive native projected

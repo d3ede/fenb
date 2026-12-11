@@ -302,7 +302,7 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float sn,cs;
     sincos(.7+(Hash(cell+32.6)-.5)*2.9,sn,cs);
     float2 axes=lerp(float2(1.7+2.25*size,1.0+1.45*Hash(cell+6.7)),
-                     float2(3.0+3.3*size,2.1+2.5*Hash(cell+6.7)),GroundControl.y);
+                     float2(6.5+7.5*size,4.5+6.0*Hash(cell+6.7)),GroundControl.y);
     float2 width=axes.x*float2(cs,sn),lengthwise=axes.y*float2(-sn,cs);
     float2 reach=float2(DriftReach(origin+width*sign(i.position.x)*.79,.18),
                         DriftReach(origin+lengthwise*sign(i.position.y)*.79,.18));

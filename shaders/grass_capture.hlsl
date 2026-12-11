@@ -6,7 +6,7 @@ row_major float4x4 World:register(c0);
 row_major float4x4 Tex0:register(c4);
 row_major float4x4 Tex1:register(c8);
 float4 Map:register(c12); // center xz, radius, texel size
-float4 Material:register(c0); // coverage (2 = mixed soil), blend map, opacity, height/luminance write
+float4 Material:register(c0); // coverage (2 = mixed soil, 3 = snow-only soil), blend map, opacity, height/luminance write
 float4 Contact:register(c1); // -1 = terrain paving, 1 = prop, 2 = paving mesh, 3 = plaza atlas, 4 = water
 float4 ContactMap:register(c2); // terrain map center xz and radius
 float4 GroundTintCapture:register(c3);
@@ -51,7 +51,7 @@ float4 GrassCapturePS(Output i):COLOR0 {
     // Warm bare soil receives no blades; source lighting cannot change coverage.
     // Signed coverage lets visible paving outweigh grass without making a
     // hidden paving underlay a permanent obstacle.
-    float coverage=Contact.x<-.5?-1:Material.x>1.5?saturate((art.g-art.r*.82-.015)*18)*saturate((art.g-art.b-.02)*14):abs(Material.x);
+    float coverage=Contact.x<-.5?-1:Material.x>2.5?0:Material.x>1.5?saturate((art.g-art.r*.82-.015)*18)*saturate((art.g-art.b-.02)*14):abs(Material.x);
     // Snow identity belongs to luminance, never to the blended coverage channel:
     // snow and grass layers must not cancel each other's coverage at their seam.
     float sampleValue=opacity;

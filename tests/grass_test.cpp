@@ -168,6 +168,13 @@ int main(int argc,char **argv){
             CHECK(SUCCEEDED(load(d,native.c_str(),UINT(-1),UINT(-1),0,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,brick.out())));
             CHECK(GrassFXFixture::kind(grass,brick)==6);
         }
+        for(const char *name:{"ground_clay002.dds","ground_clay004.dds","ground_clay005.dds","ground_clay009.dds"})
+            for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
+                const auto file=std::filesystem::path(assets)/"World/Texture"/name;
+                Com<IDirect3DTexture9> soil;
+                CHECK(SUCCEEDED(load(d,file.c_str(),UINT(-1),UINT(-1),1,0,format,D3DPOOL_MANAGED,1,1,0,nullptr,nullptr,soil.out())));
+                CHECK(GrassFXFixture::kind(grass,soil)==9);
+            }
         for(const char *name:{"sky_cloud01.dds","sky_cloud02.dds"})for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}){
             const std::string file=std::string(assets)+"/World/Texture/"+name;
             const std::wstring native(file.begin(),file.end());Com<IDirect3DTexture9> cloud;
@@ -965,6 +972,20 @@ int main(int argc,char **argv){
     };
     const auto count=snowPixels(drifts);
     CHECK(count>1000);
+    // Soil can be the first and only terrain pass. It must provide height and
+    // slope for Flaris drifts without acquiring grass coverage, even when the
+    // server's snowy grass atlas is absent from the whole local receiver map.
+    DWORD soilKind=9;art->SetPrivateData(GrassTag,&soilKind,sizeof(soilKind),0);
+    settings.snowDrifts=false;settings.grass=true;
+    const auto soilBare=render(false),soilWithoutSnow=render(true);
+    CHECK(Delta(soilBare,soilWithoutSnow)<=(msaa?2u:0u)&&!GrassFXFixture::started(grass));
+    settings.snowDrifts=true;settings.grass=false;
+    const auto soilSnow=render(true);
+    const auto soilSurface=GrassFXFixture::surface(grass,0,8);
+    CHECK(GrassFXFixture::drifts(grass)&&Delta(soilBare,soilSnow)>30&&soilSurface[1]==0&&soilSurface[2]>.93f);
+    flaris=false;worldKey=42;
+    CHECK(Delta(soilBare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
+    flaris=true;worldKey=1;soilKind=1;art->SetPrivateData(GrassTag,&soilKind,sizeof(soilKind),0);
     road=paving=maskOnly=true;
     const auto snowNearPaving=render(true);
     CHECK(GrassFXFixture::drifts(grass)&&snowPixels(snowNearPaving)<count);

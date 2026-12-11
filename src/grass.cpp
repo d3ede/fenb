@@ -28,7 +28,7 @@ namespace {
 constexpr D3DSAMPLERSTATETYPE AddressModes[]={D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV};
 struct BladeVertex {float side,t,angle,seed,radius,style,height;};
 struct Cell {float x,z;};
-constexpr float SnowSpacing=5.25f,SnowDistance=68.f,SnowExtent=8.f;
+constexpr float SnowSpacing=5.25f,FlarisSnowSpacing=12.f,SnowDistance=68.f,SnowExtent=21.f;
 D3DMATRIX Identity(){D3DMATRIX m{};m._11=m._22=m._33=m._44=1;return m;}
 D3DMATRIX Multiply(const D3DMATRIX &a,const D3DMATRIX &b){D3DMATRIX m{};
     for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)m.m[r][c]+=a.m[r][k]*b.m[k][c];return m;}
@@ -104,7 +104,7 @@ void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool
 }
 unsigned GrassFX::classify(IDirect3DTexture9 *texture){
     DWORD kind=0,size=4;
-    if(SUCCEEDED(texture->GetPrivateData(GrassTag,&kind,&size))&&size==4)return kind<=8?kind:0;
+    if(SUCCEEDED(texture->GetPrivateData(GrassTag,&kind,&size))&&size==4)return kind<=9?kind:0;
     D3DSURFACE_DESC desc{};
     if(FAILED(texture->GetLevelDesc(0,&desc))||desc.Pool!=D3DPOOL_MANAGED||desc.Usage)return 0;
     UINT bytes=0,rows=desc.Height;
@@ -125,6 +125,9 @@ unsigned GrassFX::classify(IDirect3DTexture9 *texture){
     if(!kind)for(const auto &leaf:FoliageHashes)if(!memcmp(leaf,digest,32)){kind=5;break;}
     if(!kind)for(const auto &leaf:MaterialIdentities)if(leaf.kind==7&&!memcmp(leaf.hash,digest,32)){kind=5;break;}
     if(!kind)for(const auto &surface:SurfaceIdentities)if(!memcmp(surface.hash,digest,32)){kind=surface.kind==3?7:6;break;}
+    // Exactly identified natural soil can receive Flaris snow without growing
+    // grass. Paving identities above retain priority over natural materials.
+    if(!kind)for(const auto &soil:MaterialIdentities)if(soil.kind==5&&!memcmp(soil.hash,digest,32)){kind=9;break;}
     texture->SetPrivateData(GrassTag,&kind,4,0);return kind;
 }
 bool GrassFX::programs(){
@@ -352,7 +355,7 @@ bool GrassFX::prepareSnow() {
         const WORD quad[]={a,c,b,b,c,d};
         std::copy(std::begin(quad),std::end(quad),indices.begin()+6*(z*segments+x));
     }
-    constexpr int cells=int(SnowDistance/SnowSpacing)+2;
+    constexpr int cells=int(std::max(SnowDistance/FlarisSnowSpacing,42.f/SnowSpacing))+2;
     std::vector<Cell> roots;
     for(int z=-cells;z<=cells;++z)for(int x=-cells;x<=cells;++x)
         if(x*x+z*z<=cells*cells)roots.push_back({float(x),float(z)});
@@ -410,7 +413,7 @@ bool GrassFX::initialize(const Settings &s){
     }
     if(!programs()||(s.grass&&((s.grassStyle>.5f&&!createLeafArt())||!geometry()))){failed_=true;return false;}
     map_[2]=std::max({s.grass?s.grassDistance:0.f,understoryFrame_?understory::Distance:0.f,
-                      snowFrame_?SnowDistance+SnowExtent:0.f})+2;
+                      snowFrame_?(flaris_?SnowDistance+SnowExtent:76.f):0.f})+2;
     map_[3]=1.f/resolution_;
     const float texel=2*map_[2]/resolution_;
     map_[0]=std::floor(center_[0]/texel)*texel;map_[1]=std::floor(center_[2]/texel)*texel;
@@ -464,7 +467,8 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     // must be able to cover it. Separate paving meshes still block by height.
     const bool terrainPaving=kind==6&&fvf==0x212;
     const bool paving=kind==7||(kind==6&&!terrainPaving);
-    const bool ground=kind==1||kind==3||(kind==4&&(s.grassSnow||snow));
+    const bool snowSoil=kind==9&&flaris_&&snow&&fvf==0x212;
+    const bool ground=kind==1||kind==3||(kind==4&&(s.grassSnow||snow))||snowSoil;
     const bool prop=water||paving||(fvf==0x112&&!ground);
     // A faded object or projected decal isn't a persistent obstacle. Its
     // visible pixels still occlude the blades through the native scene depth.
@@ -508,7 +512,7 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
             blendMap=arg==D3DTA_TEXTURE;
         }
     }
-    command->material[0]=kind==3?2.f:kind==1?1.f:kind==4&&ground?-1.f:0.f;command->material[1]=blendMap?1.f:0.f;
+    command->material[0]=snowSoil?3.f:kind==3?2.f:kind==1?1.f:kind==4&&ground?-1.f:0.f;command->material[1]=blendMap?1.f:0.f;
     command->material[2]=-1;
     if(command->blend){command->material[2]=1;
         if(!blendMap){DWORD lighting=0;device_->GetRenderState(D3DRS_LIGHTING,&lighting);
@@ -626,7 +630,7 @@ void GrassFX::beforeTranslucency(const Settings &s,bool ownScene){
     Com<IDirect3DBaseTexture9> art;device_->GetTexture(0,art.out());
     const unsigned kind=art.p&&art->GetType()==D3DRTYPE_TEXTURE?
         classify(static_cast<IDirect3DTexture9 *>(art.p)):0;
-    if(kind==1||kind==3||kind==4||kind==6||kind==7||kind==8)return;
+    if(kind==1||kind==3||kind==4||kind==6||kind==7||kind==8||kind==9)return;
     D3DMATRIX view{},projection{};
     if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
        memcmp(&view,&view_,sizeof(view))||memcmp(&projection,&projection_,sizeof(projection)))return;
@@ -716,7 +720,8 @@ bool GrassFX::drawSnow(const float (&p)[17][4]) {
     device_->SetVertexShader(snowVS_);
     device_->SetPixelShader(snowPS_);
     const float distance=flaris_?SnowDistance:42.f;
-    const float grid[]={SnowSpacing,distance,std::floor(center_[0]/SnowSpacing),std::floor(center_[2]/SnowSpacing)};
+    const float spacing=flaris_?FlarisSnowSpacing:SnowSpacing;
+    const float grid[]={spacing,distance,std::floor(center_[0]/spacing),std::floor(center_[2]/spacing)};
     device_->SetVertexShaderConstantF(0,p[0],17);
     device_->SetVertexShaderConstantF(17,center_,1);
     device_->SetVertexShaderConstantF(27,grid,1);
