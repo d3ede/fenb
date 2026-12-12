@@ -956,17 +956,7 @@ void PanelEditor(Runtime &r) {
         r.editorSelection[1] = 6;
     }
     auto &s = r.settings;
-    // The automatic mode owns the water pass. Keep the entire manual profile intact.
-    if (r.editorPage == 1) {
-        ImGui::PushID("water-mode");
-        PanelToggle("water-v2", Tr(UiText::WaterV2), s.waterV2, Tr(UiText::WaterV2Help));
-        ImGui::PopID();
-        if (s.waterV2) {
-            ImGui::Dummy({0, 7});
-            PanelNote(Tr(UiText::WaterV2Help));
-            return;
-        }
-    }
+    const bool waterPage = r.editorPage == 1;
     auto items = PanelItems(r);
     if (items.empty())
         return;
@@ -978,6 +968,17 @@ void PanelEditor(Runtime &r) {
     const float width = available.x, height = std::max(65.f, available.y - 1), rail = 174, gap = 15;
     const bool compact = width < 440;
     const auto master = EditorMaster(r);
+    auto masters = [&](float rowWidth) {
+        if (waterPage) {
+            const auto upper = ImGui::GetCursorScreenPos();
+            PanelMasterControl({Tr(UiText::WaterV2), &s.waterV2, "water-v2", true, Tr(UiText::WaterV2Help)}, rowWidth);
+            ImGui::SetCursorScreenPos({upper.x, upper.y + 34});
+        }
+        // Keep the manual profile intact while the automatic mode owns the water pass.
+        ImGui::BeginDisabled(waterPage && s.waterV2);
+        PanelMasterControl(master, rowWidth);
+        ImGui::EndDisabled();
+    };
     int nextPage = -1;
     float inspectorY = origin.y, inspectorHeight = height;
     if (compact) {
@@ -986,7 +987,8 @@ void PanelEditor(Runtime &r) {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(7, 6));
         ImGui::SetNextItemWidth(width);
         ImGui::SetNextWindowSizeConstraints({std::min(250.f, width), 0}, {std::max(250.f, width), 350});
-        if (BeginCombo("##panel-navigation", items[selected].label)) {
+        ImGui::BeginDisabled(waterPage && s.waterV2);
+        if (BeginCombo("##panel-navigation", waterPage && s.waterV2 ? Tr(UiText::WaterV2) : items[selected].label)) {
             const char *group = nullptr;
             for (int i = 0; i < int(items.size()); ++i) {
                 const auto &item = items[i];
@@ -1009,22 +1011,24 @@ void PanelEditor(Runtime &r) {
             }
             ImGui::EndCombo();
         }
+        ImGui::EndDisabled();
         ImGui::PopStyleVar(2);
         ImGui::PopFont();
         inspectorY = origin.y + 36;
         if (master.value) {
             ImGui::SetCursorScreenPos({origin.x, inspectorY});
-            PanelMasterControl(master, width);
-            inspectorY += 34;
+            masters(width);
+            inspectorY += waterPage ? 68 : 34;
         }
         inspectorHeight = std::max(50.f, height - (inspectorY - origin.y));
     } else {
         ImGui::BeginChild("panel-navigation", {rail, height}, ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoScrollbar);
-        ImGui::BeginChild("items", {rail, std::max(25.f, height - (master.value ? 34 : 0))},
+        const float masterHeight = waterPage ? 68.f : master.value ? 34.f : 0.f;
+        ImGui::BeginChild("items", {rail, std::max(25.f, height - masterHeight)},
                           ImGuiChildFlags_None);
         const char *group = nullptr;
-        for (int i = 0; i < int(items.size()); ++i) {
+        for (int i = 0; i < int(items.size()) && !(waterPage && s.waterV2); ++i) {
             const auto &item = items[i];
             if (!group || std::strcmp(group, item.group)) {
                 if (group)
@@ -1069,8 +1073,8 @@ void PanelEditor(Runtime &r) {
         }
         ImGui::EndChild();
         if (master.value) {
-            ImGui::SetCursorPos({8, height - 29});
-            PanelMasterControl(master, rail - 16);
+            ImGui::SetCursorPos({8, height - masterHeight + 5});
+            masters(rail - 16);
         }
         ImGui::EndChild();
         ImGui::GetWindowDrawList()->AddLine({origin.x + rail + 5, origin.y},
@@ -1088,6 +1092,15 @@ void PanelEditor(Runtime &r) {
     ImGui::SetCursorScreenPos({inspectorX, inspectorY});
     const auto id = std::string("panel-inspector-") + std::to_string(r.editorPage) + "-" + item.id;
     ImGui::BeginChild(id.c_str(), {inspectorWidth, inspectorHeight}, ImGuiChildFlags_None);
+    if (waterPage && s.waterV2) {
+        TextAt(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), Tr(UiText::WaterV2), Text, 16, uiEmphasis);
+        ImGui::Dummy({0, 25});
+        PanelNote(Tr(UiText::WaterV2Help));
+        ImGui::EndChild();
+        ImGui::SetCursorScreenPos({origin.x, origin.y + height});
+        ImGui::Dummy({0, 0});
+        return;
+    }
     ImGui::PushID(item.id);
     const auto p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;

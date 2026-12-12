@@ -575,10 +575,17 @@ int main() {
         const View views[]={{0,4,L"tone"},{0,7,L"bloom"},{1,0,L"water"},{1,6,L"reflections"},{1,7,L"trace"},{2,0,L"scene"},{3,0,L"antialiasing"},{4,0,L"time"},{4,1,L"weather"},{5,2,L"interface"},{7,0,L"optimization-shops"},{7,1,L"optimization-decorative"},{7,2,L"optimization-skills"},{7,3,L"optimization-pets"},{7,4,L"visible-players"},{7,5,L"visible-monsters"},{7,6,L"visible-pets"}};
         for(const auto &view:views){r.editorPage=view.page;r.editorSelection[view.page]=view.item;r.sceneSelection=0;frame();frame();CHECK(inspector());CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-"+view.name+L".png").c_str()));}
         r.editorPage=1;
-        r.settings.waterV2=true;
         frame();frame();
+        auto *waterRail=activeWindow("/panel-navigation_");
+        CHECK(waterRail && !r.settings.waterV2);
+        const bool manualWater=r.settings.water;
+        activate(waterRail,"water-v2");
+        CHECK(r.settings.waterV2 && inspector());
+        activate(waterRail,"water-master");
+        CHECK(r.settings.water==manualWater);
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-water-v2.png").c_str()));
-        r.settings.waterV2=false;
+        activate(waterRail,"water-v2");
+        CHECK(!r.settings.waterV2 && r.settings.water==manualWater);
         r.editorPage=7;r.editorSelection[7]=5;
         for(float percent:{50.f,100.f,150.f,200.f}) {
             r.settings.monsterDrawPercent=percent;frame();frame();
