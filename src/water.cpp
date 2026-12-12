@@ -3,6 +3,7 @@
 #include "generated/water_catalog.hpp"
 #include <generated/water_vs.hpp>
 #include <generated/water_ps.hpp>
+#include <generated/water_v2.hpp>
 #include <generated/ice_ps.hpp>
 #include <generated/reflection_ps.hpp>
 #include <generated/reflection_color_ps.hpp>
@@ -20,6 +21,7 @@ void WaterFX::invalidate() {
     end();
     vs_.out();
     ps_.out();
+    waterV2PS_.out();
     icePS_.out();iceTexture_.out();iceBytes_=0;iceAttempted_=iceFailed_=false;
     reflectionPS_.out();
     reflectionSurface_.out();
@@ -38,6 +40,7 @@ void WaterFX::invalidate() {
     scene_.out();
     sceneWidth_ = sceneHeight_ = 0;
     sceneFormat_ = D3DFMT_UNKNOWN;
+    riverSky_.out();
     environment_.out();
     environmentReady_ = false;
     environmentFailed_ = false;
@@ -305,9 +308,34 @@ DWORD WaterFX::classify(IDirect3DTexture9 *texture) {
     texture->SetPrivateData(WaterTag, &tag, sizeof(tag), 0);
     return tag;
 }
+// Preserve the native sky layers and the game's current projection. The cube is
+// shared with other effects and can be up to 250 ms behind the current frame.
+bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3DMATRIX view, bool first) {
+    if (!first && !riverSkyReady_) return false;
+    StateGuard guard(device_);
+    if (!guard.valid()) return false;
+    guard.isolateTargets();
+    Com<IDirect3DSurface9> target;
+    for (float &v : view.m[1]) v = -v;
+    if ((!riverSky_.p && FAILED(device_->CreateTexture(512, 288, 1, D3DUSAGE_RENDERTARGET,
+            D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, riverSky_.out(), nullptr))) ||
+        FAILED(riverSky_->GetSurfaceLevel(0, target.out())) ||
+        FAILED(device_->SetRenderTarget(0, target)) ||
+        FAILED(device_->SetTransform(D3DTS_VIEW, &view))) return false;
+    device_->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device_->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device_->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device_->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
+    DWORD fog = 0;
+    device_->GetRenderState(D3DRS_FOGCOLOR, &fog);
+    if (first && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET, fog, 1, 0))) return false;
+    return SUCCEEDED(device_->DrawPrimitive(type, start, count));
+}
+
 void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, SceneFX *sky,
                                  const Settings *settings) {
-    if (state_ || environmentFailed_)
+    if (state_ || (environmentFailed_ && !(settings && settings->waterV2)))
         return;
     Com<IDirect3DPixelShader9> ps;
     Com<IDirect3DBaseTexture9> texture;
@@ -327,6 +355,9 @@ void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, 
         std::abs(projection._34 - 1) > .001f)
         return;
     const bool firstSky = tag == 3 && !skySeen_;
+    if (settings && settings->waterV2 && !settings->iceWater)
+        riverSkyReady_ = captureRiverSky(type, start, count, view, firstSky);
+    if (environmentFailed_) return;
     if (firstSky) {
         skySeen_ = true;
         environmentUpdating_ =
@@ -472,7 +503,32 @@ bool WaterFX::prepareCaustics(const Settings &s, const D3DMATRIX &view, const fl
     causticReady_ = SUCCEEDED(device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex)));
     return causticReady_;
 }
-bool WaterFX::begin(const Settings &s, UINT upStride) {
+// The approved river study is independent of every manual water slider.
+static const Settings &RiverPreset() {
+    static const Settings preset = [] {
+        Settings p;
+        p.waterWaves = .08f;
+        p.waterLength = 7.25f;
+        p.waterSpeed = 1.05f;
+        p.waterRipples = .52f;
+        p.waterRippleScale = 1.35f;
+        p.waterOpacity = 1;
+        p.waterSky = .74f;
+        p.waterGlints = 1.1f;
+        p.waterGloss = .86f;
+        p.waterTint = p.waterRefraction = 1;
+        p.waterTexture = 0;
+        p.waterDepth = 2;
+        p.waterShore = 2.35f;
+        p.waterCaustics = .32f;
+        p.waterCausticScale = 2;
+        p.waterReflectionMethod = 0;
+        return p;
+    }();
+    return preset;
+}
+
+bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, ParticleDraw call) {
     if (failed_ || state_)
         return false;
     Com<IDirect3DPixelShader9> original;
@@ -504,9 +560,13 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
         FAILED(device_->GetTransform(D3DTS_VIEW, &matrices[1])) ||
         FAILED(device_->GetTransform(D3DTS_PROJECTION, &matrices[2])))
         return false;
-    if(s.iceWater)return beginIce(matrices);
+    if (profile.iceWater) return beginIce(matrices);
+    const bool river = profile.waterV2;
+    const auto &s = river ? RiverPreset() : profile;
+    if (river && scene) scene->finishRiver(call, matrices[0]);
+    auto &pixelShader = river ? waterV2PS_ : ps_;
     if ((!vs_.p && FAILED(device_->CreateVertexShader(ShaderWaterVS, vs_.out()))) ||
-        (!ps_.p && FAILED(device_->CreatePixelShader(ShaderWaterPS, ps_.out())))) {
+        (!pixelShader.p && FAILED(device_->CreatePixelShader(river ? ShaderWaterV2PS : ShaderWaterPS, pixelShader.out())))) {
         failed_ = true;
         Log("WaterFX: shader creation failed; original material retained.");
         return false;
@@ -525,6 +585,7 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
     reflectionSoft_ = s.waterSoftFallback;
     bool needScene = s.waterRefraction > 0 || s.waterDepth > 0 || worldSSR > 0 || s.waterCaustics > 0;
     bool refract = needScene && captureScene();
+    if (river && !refract) return false;
     if (!needScene && scene_.p) {
         sceneSurface_.out();
         scene_.out();
@@ -652,7 +713,29 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
         return result;
     };
     auto clip = multiply(multiply(matrices[0], matrices[1]), matrices[2]);
-    if (FAILED(device_->SetVertexShader(vs_)) || FAILED(device_->SetPixelShader(ps_)) ||
+    if (river) {
+        auto *mirror = scene ? scene->riverReflection() : nullptr;
+        const float warmth = std::clamp(std::max(fogColor[0] - fogColor[2],
+            lit ? lightColor[0] - lightColor[2] : 0.f) * 2.4f, 0.f, 1.f);
+        const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? 1.f : 0.f, 0};
+        if (FAILED(device_->SetTexture(6, mirror)) ||
+            FAILED(device_->SetTexture(7, mirror ? scene->riverPlane() : nullptr)) ||
+            FAILED(device_->SetTexture(8, riverSkyReady_ ? riverSky_.p : nullptr)) ||
+            FAILED(device_->SetPixelShaderConstantF(24, mode, 1)) ||
+            FAILED(device_->SetRenderState(D3DRS_ZWRITEENABLE, TRUE))) {
+            end();
+            return false;
+        }
+        for (DWORD slot : {6u, 7u, 8u}) {
+            for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER})
+                device_->SetSamplerState(slot, key, slot == 7 ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+            device_->SetSamplerState(slot, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+            device_->SetSamplerState(slot, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+            device_->SetSamplerState(slot, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            device_->SetSamplerState(slot, D3DSAMP_SRGBTEXTURE, FALSE);
+        }
+    }
+    if (FAILED(device_->SetVertexShader(vs_)) || FAILED(device_->SetPixelShader(pixelShader)) ||
         FAILED(device_->SetVertexShaderConstantF(0, &matrices[0].m[0][0], 12)) ||
         FAILED(device_->SetVertexShaderConstantF(12, eye, 1)) ||
         FAILED(device_->SetVertexShaderConstantF(13, waves, 1)) ||

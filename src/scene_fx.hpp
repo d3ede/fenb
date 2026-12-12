@@ -83,6 +83,17 @@ class SceneFX {
         float lighting[3][4]{}; // ambient + alpha cut, directional + range, light direction
     };
     std::vector<std::unique_ptr<MirrorDraw>> mirrorDraws_;
+    // Only the water level persists for one frame. Replay current geometry with its current view.
+    std::vector<std::unique_ptr<MirrorDraw>> riverDraws_;
+    Target riverLevel_, nextLevel_, riverColor_;
+    Com<IDirect3DSurface9> riverDepth_;
+    Com<IDirect3DPixelShader9> levelPS_, riverPS_;
+    Com<IDirect3DVertexShader9> levelVS_, riverVS_;
+    bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
+    bool riverReady_ = false, riverFailed_ = false;
+    UINT riverCount_ = 0, riverTriangles_ = 0;
+    void releaseRiver();
+    bool writeRiverLevel(const ParticleDraw &, const D3DMATRIX &);
     Target mirrorPlane_, mirrorColor_;
     Com<IDirect3DSurface9> mirrorDepth_;
     Com<IDirect3DPixelShader9> mirrorPlanePS_, mirrorPS_;
@@ -90,8 +101,8 @@ class SceneFX {
     UINT mirrorCount_ = 0, mirrorTriangles_ = 0;
     bool mirrorReady_ = false, mirrorFailed_ = false;
     void releaseMirror();
-    void captureMirror(SurfaceDraw, IDirect3DBaseTexture9 *, float distance);
-    bool replayMirror();
+    void captureMirror(SurfaceDraw, IDirect3DBaseTexture9 *, float distance, bool river = false);
+    bool replayMirror(bool river = false);
     bool beginSurfaceMask();
     void applySurface(const SurfaceCommand &);
     Com<IDirect3DPixelShader9> aoPS_, rayPS_, raySourcePS_, compositePS_, lumaPS_, reducePS_, adaptPS_, skyPS_;
@@ -226,8 +237,12 @@ class SceneFX {
     }
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
+    void captureRiver(SurfaceDraw);
+    void finishRiver(const ParticleDraw &, const D3DMATRIX &);
+    IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }
+    IDirect3DTexture9 *riverPlane() const { return riverReady_ ? riverLevel_.texture.p : nullptr; }
     void flushSurfaces();
-    bool pendingSurfaces() const { return !surfaceCommands_.empty() || !mirrorDraws_.empty(); }
+    bool pendingSurfaces() const { return !surfaceCommands_.empty() || !mirrorDraws_.empty() || !riverDraws_.empty(); }
     size_t bytes() const;
     bool depthReady() const {
         return depthReady_;

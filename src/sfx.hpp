@@ -365,7 +365,7 @@ class SfxFX {
     }
     bool begin(const Settings &s, bool waterVisible, bool canSnapshot = true,ParticleDraw draw={},
                CharacterLight *light=nullptr) {
-        if ((!s.sfx && !(s.water && s.sfxWake > 0 && waterVisible)) || !camera_ || active_ || captured_)
+        if ((!s.sfx && !(s.waterActive() && s.wakeStrength() > 0 && waterVisible)) || !camera_ || active_ || captured_)
             return false;
         DWORD fvf = 0, z = 0, write = 0, blend = 0, src = 0, dst = 0, lit = 0, test = 0, stage1 = 0,
               coord = 0, transform = 0;
@@ -447,7 +447,7 @@ class SfxFX {
             kind = 1;
         if (!wake && !s.sfx)
             return false;
-        if (wake && (s.sfxWake <= 0 || (!snapshot_ && !canSnapshot) || !snapshotWorld()))
+        if (wake && (s.wakeStrength() <= 0 || (!snapshot_ && !canSnapshot) || !snapshotWorld()))
             return false;
         const bool aura = kind == 6 || kind == 7 || kind == 8;
         const bool refinement = kind == 7 && s.sfxSmoothAura && s.sfxAura > 0 &&
@@ -498,7 +498,7 @@ class SfxFX {
         c[7][0] = width_ ? 1.f / width_ : 0;
         c[7][1] = height_ ? 1.f / height_ : 0;
         c[7][2] = snapshot_ ? 1.f : 0;
-        c[7][3] = kind == 5 ? float(GetTickCount64() % 3600000) * .001f : s.sfxWake;
+        c[7][3] = kind == 5 ? float(GetTickCount64() % 3600000) * .001f : s.wakeStrength();
         if (kind == 7)
             c[7][3] = float(GetTickCount64() % 120000) * (6.28318530718f / 120000);
         DWORD fog = 0, mode = 0, packed = 0, start = 0, end = 0, density = 0;

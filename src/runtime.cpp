@@ -269,7 +269,7 @@ void Runtime::resetFrame() {
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
     season_->beginFrame(effectsEnabled && settings.flarisSummer && flaris_);
     grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
-    sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare,
+    sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare,
                      settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0);
     const bool skateEffects=effectsEnabled&&settings.sfx;
     native_skate::request(this,skateEffects&&(settings.skateTrailStyle>0||grassEnabled));
@@ -279,15 +279,15 @@ void Runtime::resetFrame() {
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), GetTickCount64(), !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
-    bool waterEnabled = settings.enabled && settings.water && !settings.iceWater && !compare;
+    bool waterEnabled = settings.enabled && settings.waterActive() && !settings.iceWater && !compare;
     const bool iceEnabled=settings.enabled&&settings.iceWater&&!compare;
-    water_->beginFrame(waterEnabled && (settings.waterRefraction > 0 || settings.waterDepth > 0 ||
+    water_->beginFrame(waterEnabled && (settings.waterV2 || settings.waterRefraction > 0 || settings.waterDepth > 0 ||
                                         settings.waterSSR > 0 || settings.waterCaustics > 0),
-                       iceEnabled || (waterEnabled && settings.waterSky > 0) ||
+                       iceEnabled || (waterEnabled && (settings.waterV2 || settings.waterSky > 0)) ||
                            (settings.enabled && (settings.fog || settings.surfaceReflections || settings.puddles) && !compare),
                        waterEnabled &&
-                           (settings.waterDepth > 0 || settings.waterSSR > 0 || settings.waterCaustics > 0),
-                       waterEnabled && settings.waterCaustics > 0,iceEnabled);
+                           (settings.waterV2 || settings.waterDepth > 0 || settings.waterSSR > 0 || settings.waterCaustics > 0),
+                       waterEnabled && (settings.waterV2 || settings.waterCaustics > 0),iceEnabled);
     Drop(sceneBackbuffer_);
     drawTarget_ = nullptr;
     sawWorld_ = hudStarted_ = sawScreenSpace_ = false;
@@ -362,6 +362,10 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
             grass_->beforeTranslucency(settings,!inScene_);
         }
     }
+    if (settings.waterV2 && !settings.iceWater && !lost_ && !hudStarted_ && settings.enabled && !compare &&
+        !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
+        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
+        effects_->sceneFX().captureRiver(particle.buffered);
     // Inspect native state before FENB material/tree shaders wrap this draw.
     if (!lost_ && !hudStarted_ && settings.enabled && (settings.ssao || settings.grass) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && sceneBackbuffer_ && drawTarget_==sceneBackbuffer_)
@@ -371,7 +375,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     const bool treeDraw=!lost_&&!hudStarted_&&TreeFX::enabled(settings,flaris_)&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&(drawFVF_==0x112||drawFVF_==0x212)&&
         sceneBackbuffer_&&drawTarget_==sceneBackbuffer_&&trees_->begin(settings,flaris_,particle.buffered);
-    if (!lost_ && settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare && !vertexShaderActive_ &&
+    if (!lost_ && settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_ &&
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
         CharacterLight light;
@@ -400,10 +404,10 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         materials_->begin(settings, flaris_);
-    if (lost_ || hudStarted_ || !settings.enabled || (!settings.water&&!settings.iceWater) || compare || vertexShaderActive_ ||
+    if (lost_ || hudStarted_ || !settings.enabled || (!settings.waterActive()&&!settings.iceWater) || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x152 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return sfx_->skipNativeDraw();
-    if (water_->begin(settings, upStride)) {
+    if (water_->begin(settings, upStride, &effects_->sceneFX(), particle)) {
         ++waterDraws;
         water_->reflect(draw);
 #ifdef FENB_DIAGNOSTICS
@@ -414,10 +418,10 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
 }
 void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
     if (lost_ || hudStarted_ || !settings.enabled ||
-        (!(settings.water && settings.waterSky > 0) && !settings.iceWater && !settings.sky && !settings.snowOvercast && !settings.fog && !settings.surfaceReflections && !settings.puddles) || compare || vertexShaderActive_ ||
+        (!(settings.waterV2 || (settings.water && settings.waterSky > 0)) && !settings.iceWater && !settings.sky && !settings.snowOvercast && !settings.fog && !settings.surfaceReflections && !settings.puddles) || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x142 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return;
-    if (settings.iceWater || (settings.water && settings.waterSky > 0) || settings.fog || settings.surfaceReflections || settings.puddles) {
+    if (settings.iceWater || (settings.waterV2 || (settings.water && settings.waterSky > 0)) || settings.fog || settings.surfaceReflections || settings.puddles) {
         water_->captureEnvironment(type, start, count, &effects_->sceneFX(), &settings);
         if (settings.fog || settings.surfaceReflections || settings.puddles)
             effects_->sceneFX().skyEnvironment(water_->skyEnvironment());
@@ -495,7 +499,7 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
             finishWorld();
             return;
         }
-        if (settings.enabled && (settings.sfx || (settings.water && settings.sfxWake > 0)) && !compare && !vertexShaderActive_)
+        if (settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_)
             sfx_->observe();
         if (settings.enabled && !compare && !vertexShaderActive_)
             effects_->sceneFX().observe(settings);
@@ -541,7 +545,7 @@ void Runtime::finishWorld() {
     grass_->probe(*probe_,true);
 #endif
     if (!settings.postEnabled()) {
-        if(settings.water && settings.sfxWake>0 && waterDraws>0)sfx_->snapshotWorld();
+        if(settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld();
         return;
     }
     StateGuard state(device_);
@@ -558,7 +562,7 @@ void Runtime::finishWorld() {
     effects_->draw(sceneBackbuffer_, settings);
     if (ownScene)
         device_->EndScene();
-    if(settings.water && settings.sfxWake>0 && waterDraws>0)sfx_->snapshotWorld(true);
+    if(settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld(true);
 }
 void Runtime::targetCleared(DWORD flags, DWORD rectangles) {
     if (lost_ || rectangles || !(flags & D3DCLEAR_TARGET)) return;

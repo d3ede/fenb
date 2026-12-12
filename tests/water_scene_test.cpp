@@ -1,4 +1,5 @@
 #include "water.hpp"
+#include "scene_fx.hpp"
 #include <cstdio>
 #include <cstring>
 #define CHECK(x)                                                                                             \
@@ -182,6 +183,8 @@ int main(int argc, char **argv) {
                          {8, 0, -5, 0, 1, 0, 0x00ffffff, 1, 0},
                          {8, 0, 60, 0, 1, 0, 0x00ffffff, 1, 1}};
     WaterFX water(d);
+    SceneFX scene(d);
+    Com<IDirect3DVertexBuffer9> bank;
     Settings settings;
     settings.waterWaves = 0;
     settings.waterRipples = 0;
@@ -239,6 +242,16 @@ int main(int argc, char **argv) {
         d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff9cb8cc, 1, 0);
         d->BeginScene();
+        scene.beginFrame();
+        if (settings.waterV2) {
+            scene.observe(settings);
+            d->SetFVF(0x112);
+            d->SetTexture(0, texture);
+            d->SetStreamSource(0, bank, 0, 32);
+            scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+            d->SetTexture(0, nullptr);
+        }
         Floor floor[] = {{-12, floorY, -5, 0xff827050},
                          {-12, floorY, 60, 0xff827050},
                          {12, floorY, -5, 0xff827050},
@@ -300,7 +313,15 @@ int main(int argc, char **argv) {
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
             d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
             d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-            ok = water.begin(settings, sizeof(Vertex));
+            ok = water.begin(settings, sizeof(Vertex), &scene,
+                             {D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex)});
+            if (settings.waterV2) {
+                DWORD writes = FALSE;
+                d->GetRenderState(D3DRS_ZWRITEENABLE, &writes);
+                float ripple[4]{};
+                d->GetPixelShaderConstantF(1, ripple, 1);
+                ok = ok && writes && ripple[0] == .52f && ripple[2] == 1;
+            }
             float optics[4]{};
             d->GetPixelShaderConstantF(14, optics, 1);
             ok = ok && (settings.iceWater ||
@@ -329,10 +350,40 @@ int main(int argc, char **argv) {
                      SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, skirt, sizeof(Vertex)));
             }
             water.end(true);
+            DWORD writes = TRUE;
+            d->GetRenderState(D3DRS_ZWRITEENABLE, &writes);
+            ok = ok && !writes;
         }
         d->EndScene();
         return ok;
     };
+    {
+        const auto saved=settings;
+        // The second frame replays a rigid bank above a nonzero water plane.
+        const float mesh[][8] = {
+            {-4,0,14,0,0,-1,0,0}, {4,0,14,0,0,-1,1,0}, {-4,6,14,0,0,-1,0,1},
+            {4,0,14,0,0,-1,1,0}, {4,6,14,0,0,-1,1,1}, {-4,6,14,0,0,-1,0,1}};
+        CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(mesh),0,0x112,D3DPOOL_MANAGED,bank.out(),nullptr)));
+        void *dst=nullptr;
+        CHECK(SUCCEEDED(bank->Lock(0,sizeof(mesh),&dst,0)));
+        memcpy(dst,mesh,sizeof(mesh));
+        bank->Unlock();
+        settings.waterV2=true;
+        settings.water=false;
+        translatedScene=true;
+        CHECK(render(-2,false,true));
+        CHECK(!scene.riverReflection());
+        auto first=ReadFrame(d);
+        CHECK(render(-2,false,true));
+        CHECK(scene.riverReflection() && scene.riverPlane() && !scene.pendingSurfaces());
+        auto second=ReadFrame(d);
+        CHECK(first.size()==Width*Height && first.size()==second.size());
+        unsigned reflected=0;
+        for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
+        CHECK(reflected>100);
+        translatedScene=false;
+        settings=saved;
+    }
     {
         const auto saved=settings;
         settings.iceWater=true;sceneLight=1;

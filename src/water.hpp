@@ -34,6 +34,7 @@ class WaterFX {
     IDirect3DDevice9 *device_;
     Com<IDirect3DVertexShader9> vs_;
     Com<IDirect3DPixelShader9> ps_;
+    Com<IDirect3DPixelShader9> waterV2PS_;
     Com<IDirect3DPixelShader9> icePS_;
     Com<IDirect3DTexture9> iceTexture_;
     size_t iceBytes_=0;
@@ -58,6 +59,9 @@ class WaterFX {
     Com<IDirect3DPixelShader9> causticShader_;
     UINT causticWidth_ = 0, causticHeight_ = 0;
     bool causticAttempted_ = false, causticReady_ = false, causticFailed_ = false;
+    Com<IDirect3DTexture9> riverSky_;
+    bool riverSkyReady_ = false;
+    bool captureRiverSky(D3DPRIMITIVETYPE, UINT, UINT, D3DMATRIX, bool);
     Com<IDirect3DCubeTexture9> environment_;
     bool skySeen_ = false, environmentReady_ = false, environmentUpdating_ = false;
     bool environmentFailed_ = false;
@@ -79,7 +83,7 @@ class WaterFX {
   public:
     explicit WaterFX(IDirect3DDevice9 *device) : device_(device), depth_(device) {}
     ~WaterFX();
-    bool begin(const Settings &settings, UINT upStride = 0);
+    bool begin(const Settings &settings, UINT upStride = 0, SceneFX *scene = nullptr, ParticleDraw call = {});
     void reflect(DrawCall);
     DWORD materialTag(IDirect3DTexture9 *texture) {
         return classify(texture);
@@ -101,6 +105,8 @@ class WaterFX {
             causticFailed_ = false;
         }
         depth_.beginFrame(depth);
+        if (!riverSkyReady_ || !sky) riverSky_.out();
+        riverSkyReady_ = false;
         skySeen_ = environmentUpdating_ = false;
         if (!sky) {
             environment_.out();
@@ -118,7 +124,7 @@ class WaterFX {
         return (scene_.p ? size_t(sceneWidth_) * sceneHeight_ * 4 : 0) +
                (reflection_.p ? size_t(reflectionWidth_) * reflectionHeight_ * 4 : 0) +
                (reflectionHits_.p ? size_t(reflectionWidth_) * reflectionHeight_ * 8 : 0) +
-               (environment_.p ? 128 * 128 * 4 * 6 : 0) + depth_.bytes() + normalBytes_ + iceBytes_ +
+               (riverSky_.p ? 512 * 288 * 4 : 0) + (environment_.p ? 128 * 128 * 4 * 6 : 0) + depth_.bytes() + normalBytes_ + iceBytes_ +
                (caustics_.p ? size_t(causticWidth_) * causticHeight_ * 4 : 0);
     }
     void end(bool up = false, bool indexed = false) {

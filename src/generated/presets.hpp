@@ -18,6 +18,7 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.shadows = 0.000000f;
     s.highlights = -0.040000f;
     s.water = true;
+    s.waterV2 = false;
     s.waterWaves = 0.050000f;
     s.waterLength = 9.500000f;
     s.waterSpeed = 0.400000f;

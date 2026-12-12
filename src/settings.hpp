@@ -15,7 +15,9 @@ struct Settings {
     float exposure = 0.f, contrast = 1.f, saturation = 1.f;
     float temperature = 0.f, tint = 0.f, gamma = 1.f;
     float shadows = 0.f, highlights = 0.f;
-    bool water = true;
+    bool water = true, waterV2 = false;
+    bool waterActive() const { return water || waterV2; }
+    float wakeStrength() const { return waterV2 ? .7f : sfxWake; }
     float waterWaves = .035f, waterLength = 5.f, waterSpeed = .7f;
     float waterRipples = .35f, waterRippleScale = 2.f;
     float waterOpacity = .55f, waterSky = .25f, waterGlints = .65f, waterGloss = .65f;

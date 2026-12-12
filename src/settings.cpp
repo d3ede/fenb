@@ -230,7 +230,7 @@ bool Settings::load(const std::wstring &path) {
         READ_FLOAT("saturation", saturation)
         READ_FLOAT("temperature", temperature)
         READ_FLOAT("tint", tint) READ_FLOAT("gamma", gamma) READ_FLOAT("shadows", shadows) READ_FLOAT(
-            "highlights", highlights) READ_BOOL("water", water) READ_FLOAT("water_waves", waterWaves)
+            "highlights", highlights) READ_BOOL("water", water) READ_BOOL("water_v2", waterV2) READ_FLOAT("water_waves", waterWaves)
             READ_FLOAT("water_length", waterLength) READ_FLOAT("water_speed", waterSpeed)
                 READ_FLOAT("water_ripples", waterRipples) READ_FLOAT("water_ripple_scale", waterRippleScale)
                     READ_FLOAT("water_opacity", waterOpacity) READ_FLOAT("water_sky", waterSky) READ_FLOAT(
@@ -288,14 +288,14 @@ bool Settings::save(const std::wstring &path) const {
         "\n[Bloom]\nbloom=%d\nbloom_strength=%.6f\nthreshold=%.6f\nknee=%.6f\nradius=%.6f\nbloom_scale=%d\n"
         "\n[Color]\ncolor=%d\nexposure=%.6f\ncontrast=%.6f\nsaturation=%.6f\ntemperature=%.6f\ntint=%."
         "6f\ngamma=%.6f\nshadows=%.6f\nhighlights=%.6f\n"
-        "\n[WaterFX]\nwater=%d\nwater_waves=%.6f\nwater_length=%.6f\nwater_speed=%.6f\nwater_ripples=%."
+        "\n[WaterFX]\nwater=%d\nwater_v2=%d\nwater_waves=%.6f\nwater_length=%.6f\nwater_speed=%.6f\nwater_ripples=%."
         "6f\nwater_ripple_scale=%.6f\nwater_opacity=%.6f\nwater_sky=%.6f\nwater_glints=%.6f\nwater_gloss=%."
         "6f\nwater_tint=%.6f\nwater_refraction=%.6f\nwater_texture=%.6f\nwater_depth=%.6f\n"
         "water_shore=%.6f\nwater_ssr=%.6f\nwater_ssr_quality=%d\nwater_caustics=%.6f\nwater_dispersion=%."
         "6f\nwater_caustic_scale=%d\n",
         enabled, openOnStart, panelPage, LanguageCodes[LanguageIndex(language)], unlockFps, backgroundActivity,
         preciseWaterDepth, bloom, bloomStrength, threshold, knee, radius, bloomScale, color, exposure,
-        contrast, saturation, temperature, tint, gamma, shadows, highlights, water, waterWaves, waterLength,
+        contrast, saturation, temperature, tint, gamma, shadows, highlights, water, waterV2, waterWaves, waterLength,
         waterSpeed, waterRipples, waterRippleScale, waterOpacity, waterSky, waterGlints, waterGloss,
         waterTint, waterRefraction, waterTexture, waterDepth, waterShore, waterSSR, waterSSRQuality,
         waterCaustics, waterDispersion, waterCausticScale);

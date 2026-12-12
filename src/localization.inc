@@ -365,6 +365,11 @@ UI_TEXT(V2Window, "FENB / UI v2 concept", "FENB / Макет интерфейс�
 UI_TEXT(V2English, "EN", "EN", "EN", "EN")
 UI_TEXT(V2Russian, "RU", "RU", "RU", "RU")
 UI_TEXT(V2CompactStudy, "FENB / COMPACT UI PREVIEW", "FENB / КОМПАКТНЫЙ МАКЕТ ИНТЕРФЕЙСА", "FENB / VISTA PREVIA COMPACTA", "FENB / PRÉVIA COMPACTA")
+UI_TEXT(WaterV2, "WaterFX 2.0", "WaterFX 2.0", "WaterFX 2.0", "WaterFX 2.0")
+UI_TEXT(WaterV2Help, "Automatic reflections, ripples and light on the riverbed. Turn off to restore your manual settings.",
+    "Отражения, рябь и свет на дне настраиваются автоматически. Выключи режим, чтобы вернуться к своим настройкам.",
+    "Reflejos, ondas y luz en el fondo automáticos. Desactiva este modo para recuperar tus ajustes manuales.",
+    "Reflexos, ondulações e luz no fundo são automáticos. Desative este modo para voltar aos seus ajustes manuais.")
 UI_TEXT(V2Water, "WaterFX", "WaterFX", "WaterFX", "WaterFX")
 UI_TEXT(V2Profiles, "Profiles", "Профили", "Perfiles", "Perfis")
 UI_TEXT(V2Appearance, "Appearance", "Оформление", "Apariencia", "Aparência")

@@ -338,6 +338,8 @@ int main() {
     s.shadows = -.25f;
     CHECK(s.unlockFps);
     s.water = false;
+    CHECK(!s.waterV2);
+    s.waterV2 = true;
     s.waterWaves = .075f;
     s.waterGlints = 1.4f;
     s.waterOpacity = .3f;
@@ -406,6 +408,7 @@ int main() {
     CHECK(loaded.ssao && loaded.aoStrength == Settings{}.aoStrength && loaded.fog);
     CHECK(loaded.waterCaustics == .65f && loaded.waterDispersion == .3f && loaded.waterCausticScale == 2);
     CHECK(!loaded.enabled && loaded.temperature == s.temperature && loaded.shadows == s.shadows);
+    CHECK(loaded.waterV2 && loaded.waterActive() && loaded.wakeStrength() == .7f);
     CHECK(!loaded.water && loaded.waterWaves == s.waterWaves && loaded.waterGlints == s.waterGlints &&
           loaded.waterOpacity == s.waterOpacity);
     CHECK(loaded.waterRefraction == s.waterRefraction && loaded.waterTexture == s.waterTexture);

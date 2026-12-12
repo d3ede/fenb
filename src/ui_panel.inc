@@ -956,6 +956,17 @@ void PanelEditor(Runtime &r) {
         r.editorSelection[1] = 6;
     }
     auto &s = r.settings;
+    // The automatic mode owns the water pass. Keep the entire manual profile intact.
+    if (r.editorPage == 1) {
+        ImGui::PushID("water-mode");
+        PanelToggle("water-v2", Tr(UiText::WaterV2), s.waterV2, Tr(UiText::WaterV2Help));
+        ImGui::PopID();
+        if (s.waterV2) {
+            ImGui::Dummy({0, 7});
+            PanelNote(Tr(UiText::WaterV2Help));
+            return;
+        }
+    }
     auto items = PanelItems(r);
     if (items.empty())
         return;

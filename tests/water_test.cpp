@@ -382,6 +382,18 @@ int main(int argc, char **) {
             DWORD beforeCapture = Pixel(d, bb);
             water.beginFrame();
             d->BeginScene();
+            {
+                WaterFX river(d);
+                Settings automatic;
+                automatic.waterV2 = true;
+                river.captureEnvironment(D3DPT_TRIANGLELIST, 0, 2, nullptr, &automatic);
+                CHECK(river.bytes() == 128 * 128 * 4 * 6 + 512 * 288 * 4);
+                D3DMATRIX restored{};
+                d->GetTransform(D3DTS_VIEW, &restored);
+                CHECK(!memcmp(&restored, &id, sizeof(id)));
+                river.beginFrame(false, false, false, false);
+                CHECK(!river.bytes());
+            }
             water.captureEnvironment(D3DPT_TRIANGLELIST, 0, 2);
             // Neuz blends multiple skybox materials at dusk. Both layers must survive the
             // same capture, even though the first draw has just advanced the refresh timer.

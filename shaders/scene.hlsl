@@ -710,6 +710,38 @@ float4 MirrorPS(MirrorOutput i):COLOR0 {
  return float4(art.rgb*saturate(light),1-smoothstep(.78,1,range/Viewport.w));
 }
 
+// Store absolute water height, never the moving camera or screen coordinates.
+// One point from a recognized water tile covers the single FP32 texel.
+struct RiverSample { float4 position:POSITION; float level:TEXCOORD0; };
+RiverSample RiverLevelVS(float3 position:POSITION) {
+ RiverSample o;
+ o.position=float4(-1,1,.5,1);
+ o.level=mul(float4(position,1),SkyWorld).y;
+ return o;
+}
+float4 RiverLevelPS(RiverSample s):COLOR0 { return float4(s.level,0,0,1); }
+MirrorOutput RiverMirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
+ MirrorOutput o;
+ float level=tex2Dlod(Image,float4(.5,.5,0,0)).r;
+ float4 w=mul(float4(position,1),SkyWorld);
+ o.height=float2(w.y-level,0);
+ w.y=2*level-w.y;
+ o.reflected=mul(w,SkyView).xyz;
+ o.position=mul(float4(o.reflected,1),SkyProjection);
+ o.normal=mul(normal,(float3x3)SkyWorld);
+ o.uv=uv;
+ return o;
+}
+float4 RiverMirrorPS(MirrorOutput i):COLOR0 {
+ float4 art=tex2D(Image,i.uv);
+ clip(art.a-Camera.w);
+ clip(i.height.x+.005);
+ float3 light=Camera.rgb+Viewport.rgb*saturate(dot(normalize(i.normal),Texel.xyz));
+ // Keep distant trees. Only tall floating scenery fades back to the sky.
+ float visibility=(1-smoothstep(60,97,i.height.x))*(1-smoothstep(230,320,length(i.reflected)));
+ return float4(art.rgb*saturate(light),visibility);
+}
+
 float2 SurfaceProject(float3 p) {
  return (p.xy*Camera.xy/p.z*float2(.5,-.5)+.5)*Viewport.zw+ProjectionOffset.xy+Texel.xy*.5;
 }
