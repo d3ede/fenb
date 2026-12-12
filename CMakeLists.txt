@@ -94,7 +94,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/caustics.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" CausticFieldPS ps_3_0
   DEPENDS shaderc shaders/caustics.hlsl)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp"
-  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_v2.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp" WaterV2PS ps_3_0
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_v2.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp" water
   DEPENDS shaderc shaders/water_v2.hlsl shaders/water_ps.hlsl)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"

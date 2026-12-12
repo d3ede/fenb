@@ -36,6 +36,8 @@ class WaterFX {
     Com<IDirect3DVertexShader9> vs_;
     Com<IDirect3DPixelShader9> ps_;
     Com<IDirect3DPixelShader9> waterV2PS_;
+    Com<IDirect3DPixelShader9> oceanPS_;
+    bool splitWaterLevel_ = false;
     Com<IDirect3DPixelShader9> icePS_;
     Com<IDirect3DTexture9> iceTexture_;
     size_t iceBytes_=0;
@@ -131,6 +133,7 @@ class WaterFX {
                (caustics_.p ? size_t(causticWidth_) * causticHeight_ * 4 : 0);
     }
     void end(bool up = false, bool indexed = false) {
+        splitWaterLevel_ = false;
         const bool replaced = state_ != nullptr;
         state_.reset();
         // UP calls intentionally clear input bindings. Restoring a state block must not undo that.

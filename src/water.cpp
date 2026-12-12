@@ -22,6 +22,7 @@ void WaterFX::invalidate() {
     vs_.out();
     ps_.out();
     waterV2PS_.out();
+    oceanPS_.out();
     icePS_.out();iceTexture_.out();iceBytes_=0;iceAttempted_=iceFailed_=false;
     reflectionPS_.out();
     reflectionSurface_.out();
@@ -507,10 +508,10 @@ bool WaterFX::prepareCaustics(const Settings &s, const D3DMATRIX &view, const fl
 static const Settings &RiverPreset() {
     static const Settings preset = [] {
         Settings p;
-        p.waterWaves = .042f;
+        p.waterWaves = .071f;
         p.waterLength = 7.25f;
         p.waterSpeed = 1.05f;
-        p.waterRipples = .31f;
+        p.waterRipples = .435f;
         p.waterRippleScale = 1.35f;
         p.waterOpacity = 1;
         p.waterSky = .74f;
@@ -520,7 +521,7 @@ static const Settings &RiverPreset() {
         p.waterTexture = 0;
         p.waterDepth = 2;
         p.waterShore = 2.35f;
-        p.waterCaustics = .12f;
+        p.waterCaustics = .26f;
         p.waterCausticScale = 2;
         p.waterReflectionMethod = 0;
         return p;
@@ -564,8 +565,13 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
     const bool river = profile.waterV2;
     const auto &s = river ? RiverPreset() : profile;
     if (river && scene) scene->finishRiver(call, matrices[0]);
-    auto &pixelShader = river ? waterV2PS_ : ps_;
+    const bool ocean = river && (worldId_ == 2 || worldId_ == 3);
+    // Unknown maps may contain Kronna water. Its level lives in GPU vertices,
+    // including WRITEONLY buffers, so partition those draws on the GPU.
+    const bool splitLevel = river && !ocean && worldId_ != 1;
+    auto &pixelShader = ocean ? oceanPS_ : river ? waterV2PS_ : ps_;
     if ((!vs_.p && FAILED(device_->CreateVertexShader(ShaderWaterVS, vs_.out()))) ||
+        ((ocean || splitLevel) && !oceanPS_.p && FAILED(device_->CreatePixelShader(ShaderOceanPS, oceanPS_.out()))) ||
         (!pixelShader.p && FAILED(device_->CreatePixelShader(river ? ShaderWaterV2PS : ShaderWaterPS, pixelShader.out())))) {
         failed_ = true;
         Log("WaterFX: shader creation failed; original material retained.");
@@ -661,7 +667,7 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
                light.Type == D3DLIGHT_DIRECTIONAL;
     float dir[] = {-light.Direction.x, -light.Direction.y, -light.Direction.z, lit ? 1.f : 0.f};
     float lightColor[] = {light.Diffuse.r, light.Diffuse.g, light.Diffuse.b, 1};
-    bool caustics = depth && prepareCaustics(s, v, eye, camera, viewportUV, dir, lightColor);
+    bool caustics = depth && !ocean && prepareCaustics(s, v, eye, camera, viewportUV, dir, lightColor);
     float absorption = -std::log(std::max(.001f, 1 - s.waterOpacity)) * .14f * s.waterDepth;
     float subsurface[] = {caustics ? 1.f : 0.f, absorption, absorption * .35f, 0};
     DWORD lighting = 0, ambientColor = 0;
@@ -789,9 +795,18 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
     device_->SetSamplerState(4, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
     device_->SetSamplerState(4, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     device_->SetSamplerState(4, D3DSAMP_SRGBTEXTURE, FALSE);
+    splitWaterLevel_ = splitLevel;
     return true;
 }
 void WaterFX::reflect(DrawCall draw) {
+    if (state_ && splitWaterLevel_) {
+        // The two shaders clip complementary levels and sample the same scene copy.
+        if (SUCCEEDED(device_->SetPixelShader(oceanPS_))) {
+            draw();
+            device_->SetPixelShader(waterV2PS_);
+        }
+        return;
+    }
     if (!state_ || !traceReady_)
         return;
     bool ok = false;

@@ -66,7 +66,7 @@ if ($LASTEXITCODE) { throw 'Ice PS compilation failed' }
 if ($LASTEXITCODE) { throw 'Water VS compilation failed' }
 & '.\build\shaderc.exe' 'shaders/water_ps.hlsl' 'src/generated/water_ps.hpp' 'WaterPS' 'ps_3_0'
 if ($LASTEXITCODE) { throw 'Water PS compilation failed' }
-& '.\build\shaderc.exe' 'shaders/water_v2.hlsl' 'src/generated/water_v2.hpp' 'WaterV2PS' 'ps_3_0'
+& '.\build\shaderc.exe' 'shaders/water_v2.hlsl' 'src/generated/water_v2.hpp' 'water'
 if ($LASTEXITCODE) { throw 'WaterFX 2.0 compilation failed' }
 & '.\build\shaderc.exe' 'shaders/reflection_ps.hlsl' 'src/generated/reflection_ps.hpp' 'ReflectionPS' 'ps_3_0'
 if ($LASTEXITCODE) { throw 'Reflection trace compilation failed' }

@@ -324,7 +324,7 @@ int main(int argc, char **argv) {
                 d->GetPixelShaderConstantF(1, ripple, 1);
                 float mode[4]{};
                 d->GetPixelShaderConstantF(24, mode, 1);
-                ok = ok && writes && ripple[0] == .31f && ripple[2] == 1 && mode[3] == float(waterWorld);
+                ok = ok && writes && ripple[0] == .435f && ripple[2] == 1 && mode[3] == float(waterWorld);
             }
             float optics[4]{};
             d->GetPixelShaderConstantF(14, optics, 1);
@@ -399,10 +399,19 @@ int main(int argc, char **argv) {
         };
         const double coral=redSum(3,115), azria=redSum(2,100);
         const double kronna=redSum(0,109), mainland=redSum(1,109);
-        CHECK(coral>0 && kronna>0 && azria>coral+1 && mainland>kronna+1);
+        printf("WaterFX mean red: coral %.2f azria %.2f kronna %.2f mainland %.2f\n",coral,azria,kronna,mainland);
+        CHECK(azria>0 && coral>azria+2 && std::abs(coral-kronna)<.5);
+        CHECK(mainland>kronna+.5 && std::abs(redSum(0,100)-mainland)<.5);
+        // With an identity world matrix the level is only present in the vertices.
+        translatedScene=false;
+        bakedScene=true;
+        const double bakedCoast=redSum(3,109), bakedRiver=redSum(1,109);
+        CHECK(bakedCoast>0 && bakedRiver>bakedCoast+.5);
+        CHECK(std::abs(redSum(0,109)-bakedCoast)<.5);
+        CHECK(std::abs(redSum(0,100)-bakedRiver)<.5);
+        bakedScene=false;
         waterWorld=0;
         level=100;
-        translatedScene=false;
         settings=saved;
     }
     {
