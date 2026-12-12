@@ -9,6 +9,7 @@
 #include "generated/overlay_catalog.hpp"
 #include "generated/surface_catalog.hpp"
 #include <cstring>
+#include <cstdio>
 #include <limits>
 #ifdef FENB_DIAGNOSTICS
 #include "pipeline_probe.hpp"
@@ -368,6 +369,22 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     }
     device_->SetPixelShaderConstantF(44, life[0], 8);
     depthReady_ = geometry && camera_ && worldDepth_.p && depth_.capture(width, height, worldDepth_);
+#ifdef FENB_DIAGNOSTICS
+    // Report transitions only. A capture can then distinguish camera rejection
+    // from a driver resolve or shader failure without logging every draw.
+    const unsigned depthStatus = unsigned(camera_) | (unsigned(worldDepth_.p != nullptr) << 1) |
+                                 (unsigned(depthReady_) << 2);
+    static thread_local unsigned previousDepthStatus = ~0u;
+    static thread_local unsigned depthReports = 0;
+    if (depthStatus != previousDepthStatus && depthReports < 16) {
+        ++depthReports;
+        previousDepthStatus = depthStatus;
+        char line[160]{};
+        std::snprintf(line, sizeof(line), "Scene depth: camera=%u source=%u copied=%u size=%ux%u.",
+                      unsigned(camera_), unsigned(worldDepth_.p != nullptr), unsigned(depthReady_), width, height);
+        Log(line);
+    }
+#endif
     if (!geometry)
         depth_.invalidate();
     if (!depthReady_) {
@@ -381,6 +398,13 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         return false;
     }
     if (!programs() || !output_.make(device_, width, height)) {
+#ifdef FENB_DIAGNOSTICS
+        static thread_local bool reported = false;
+        if (!reported) {
+            Log("Scene depth: post-processing shader or output allocation failed after capture.");
+            reported = true;
+        }
+#endif
         depthReady_ = false;
         return false;
     }
