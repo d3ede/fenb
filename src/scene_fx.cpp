@@ -92,6 +92,7 @@ void SceneFX::beginFrame() {
     surfaceMaskNeedsClear_ = true;
     surfaceCommands_.clear();
     lights_ = emitterDraws_ = 0;
+    memset(characterKinds_, 0, sizeof(characterKinds_));
     ++sourceFrame_;
     depth_.beginFrame(true);
 }
@@ -296,6 +297,37 @@ void SceneFX::observe(const Settings &s) {
             attenuation_[lights_][2] = l.Attenuation2;
             ++lights_;
         }
+}
+void SceneFX::addCharacterLight(const CharacterLight &light) {
+    if (!camera_ || light.power <= 0) return;
+    unsigned slot = lights_, farthest = 8;
+    float farZ = light.position[2];
+    for (unsigned i=0; i<lights_; ++i) {
+        if (!characterKinds_[i]) continue; // Never replace a native point light.
+        if (positions_[i][2] > farZ) { farZ = positions_[i][2]; farthest = i; }
+        if (characterKinds_[i] != light.kind) continue;
+        float distance = 0;
+        for (int axis=0; axis<3; ++axis) {
+            const float d = positions_[i][axis] - light.position[axis];
+            distance += d*d;
+        }
+        if (distance > 2.25f) continue;
+        // Layered glows from one item must not add their brightness together.
+        if (colors_[i][3] >= light.power) return;
+        slot = i;
+        break;
+    }
+    if (slot == 8) slot = farthest;
+    if (slot == 8) return;
+    if (slot == lights_) ++lights_;
+    characterKinds_[slot] = light.kind;
+    for (int i=0; i<3; ++i) {
+        positions_[slot][i] = light.position[i];
+        colors_[slot][i] = light.color[i]*light.power;
+        attenuation_[slot][i] = i == 0 ? 1.f : 0.f;
+    }
+    positions_[slot][3] = 2.f + 3.f*light.power;
+    colors_[slot][3] = light.power;
 }
 bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.fog) {

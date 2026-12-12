@@ -85,6 +85,7 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.adaptBright = 1.800000f;
     s.adaptDark = 0.650000f;
     s.localLighting = true;
+    s.characterLights = false;
     s.localStrength = 2.000000f;
     s.localRange = 1.550000f;
     s.sceneQuality = false;

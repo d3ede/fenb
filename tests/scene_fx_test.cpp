@@ -270,6 +270,7 @@ int main(int argc, char **argv) {
     emitter->UnlockRect(0);
     DWORD tag = 1;
     emitter->SetPrivateData(EmitterTag, &tag, 4, 0); // Synthetic recognized source.
+    bool character = false;
     bool emit = false, nativePoint = true, occluded = false, foreground = false;
     float cameraYaw = 0, cameraHeight = 4, cameraRadius=12;
     bool cameraOrbit = false;
@@ -519,6 +520,14 @@ int main(int argc, char **argv) {
             if (FAILED(d->SetDepthStencilSurface(world))) return false;
         }
         fx.sceneFX().observe(settings);
+        if (character) {
+            CharacterLight glow{{}, {0, .35f, 1}, CharacterLight::intensity(20,1), 7};
+            for (int i=0;i<3;++i)
+                glow.position[i] = (sceneOffset[0]-2)*currentView.m[0][i]+(sceneOffset[1]+1.1f)*currentView.m[1][i]+
+                                   (sceneOffset[2]+2)*currentView.m[2][i]+currentView.m[3][i];
+            fx.sceneFX().addCharacterLight(glow);
+            fx.sceneFX().addCharacterLight(glow);
+        }
         if (horizonCube)
             fx.sceneFX().skyEnvironment(fogSky);
         if (FAILED(d->BeginScene()))
@@ -1209,6 +1218,33 @@ int main(int argc, char **argv) {
     CHECK(render());
     auto emitterOff = Read(d);
     settings.localLighting = true;
+    // A flat receiver isolates the light from MSAA coverage variation on tile edges.
+    emit=false;
+    planeOnly=true;
+    CHECK(render());
+    auto characterOff=Read(d);
+    character=true;
+    CHECK(render() && fx.sceneFX().lightCount()==1);
+    auto characterOn=Read(d);
+    CHECK(Difference(characterOn, characterOff)>100);
+    int blueGain=0, redGain=0;
+    for (size_t i=0;i<characterOn.size();++i) {
+        blueGain+=int(characterOn[i]&255)-int(characterOff[i]&255);
+        redGain+=int((characterOn[i]>>16)&255)-int((characterOff[i]>>16)&255);
+    }
+    CHECK(blueGain>redGain && blueGain>1000);
+    CHECK(Save(characterOn,L"build/scene-character-light.bmp"));
+    character=false;
+    CHECK(render() && fx.sceneFX().lightCount()==0);
+    const auto afterCharacter=Read(d);
+    unsigned residual=0;
+    for (size_t i=0;i<afterCharacter.size();++i)
+        for (int shift : {0,8,16})
+            residual+=abs(int((afterCharacter[i]>>shift)&255)-int((characterOff[i]>>shift)&255));
+    printf("Character light blue gain=%d red gain=%d residual=%u\n",blueGain,redGain,residual);
+    CHECK(residual==0 || (pp.MultiSampleType && residual<unsigned(blueGain)/10));
+    planeOnly=false;
+    emit=true;
     CHECK(render());
     auto emitterOn = Read(d);
     unsigned illuminated = 0;

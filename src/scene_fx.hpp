@@ -1,5 +1,6 @@
 #pragma once
 #include "depth_copy.hpp"
+#include "character_light.hpp"
 #include "settings.hpp"
 #include "draw_call.hpp"
 #include <bcrypt.h>
@@ -123,6 +124,7 @@ class SceneFX {
     D3DLIGHT9 sun_{};
     float eye_[4]{}, illumination_[4]{1, 1, 1, 0};
     float positions_[8][4]{}, colors_[8][4]{}, attenuation_[8][4]{};
+    unsigned characterKinds_[8]{};
     unsigned lights_ = 0, exposureIndex_ = 0, balanceIndex_ = 0;
     ULONGLONG exposureTime_ = 0, balanceTime_ = 0;
     bool camera_ = false, sunValid_ = false, depthReady_ = false;
@@ -149,6 +151,7 @@ class SceneFX {
         puddleRain_ = active && s.enabled ? rain : 0.f;
     }
     void observe(const Settings &);
+    void addCharacterLight(const CharacterLight &);
     bool worldOverlay();
     void invalidate();
     void releasePost();

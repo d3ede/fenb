@@ -427,6 +427,11 @@ int main() {
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-understory.png").c_str()));
         control("understory","bush-varieties");
         CHECK(!r.settings.understoryBushVarieties);
+        r.editorPage=2;r.editorSelection[2]=3;r.sceneSelection=3;
+        r.settings.localLighting=true;r.settings.characterLights=false;frame();frame();
+        control("local","character-lights");CHECK(r.settings.characterLights);
+        CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-character-lights.png").c_str()));
+        control("local","reset-section");CHECK(!r.settings.characterLights);
         r.editorPage=2;r.editorSelection[2]=10;r.sceneSelection=10;r.settings.sfx=true;frame();frame();
         r.settings.sceneQuality=false;r.settings.sfxSmoothAura=true;
         control("particles","smooth-aura");CHECK(!r.settings.sfxSmoothAura&&!r.settings.sceneQuality);

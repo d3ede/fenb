@@ -135,6 +135,8 @@ void SceneParameters(Runtime &r) {
     case 3:
         RR(Strength, LocalStrengthHelp, localStrength, 0, 3, "%.2f", .05f);
         RR(Distance, LocalRangeHelp, localRange, .25f, 3, "%.2f", .05f);
+        PanelToggle("character-lights", Tr(UiText::CharacterLights), s.characterLights,
+                    Tr(UiText::CharacterLightsHelp), true);
         break;
     case 4:
         RR(Atmosphere, SkyStrengthHelp, skyStrength, 0, 1, "%.2f", .05f);

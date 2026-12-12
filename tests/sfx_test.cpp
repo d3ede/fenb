@@ -233,6 +233,7 @@ int main(int argc, char **argv) {
             d->Clear(1, &r, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff202020, 0, 0);
         }
     };
+    CharacterLight sampled;
     auto render = [&](bool enhance, bool canSnapshot = true) {
         sfx.beginFrame(settings.sfx);
         background();
@@ -250,7 +251,9 @@ int main(int argc, char **argv) {
             }
             d->SetTransform(D3DTS_WORLD,&world);
         }
-        bool applied = enhance && sfx.begin(settings, water, canSnapshot);
+        sampled = {};
+        bool applied = enhance && sfx.begin(settings, water, canSnapshot,
+            {D3DPT_TRIANGLESTRIP,2,quad,sizeof(V)}, &sampled);
         if (applied && fixedCurtainTime) {
             float screen[4]{};
             d->GetPixelShaderConstantF(7, screen, 1); screen[3] = 17;
@@ -274,6 +277,48 @@ int main(int argc, char **argv) {
             puts("Draw failed");
         return applied;
     };
+    {
+        const Settings original = settings;
+        settings.localLighting = true;
+        settings.sfxWeaponCustomColor = settings.sfxAuraCustomColor = true;
+        settings.sfxWeaponR=1; settings.sfxWeaponB=0;
+        settings.sfxAuraR=0; settings.sfxAuraB=1;
+        auto material = [&](DWORD value) { texture->SetPrivateData(SfxTag,&value,4,0); };
+        material(8);
+        CHECK(render(true) && sampled.power==0);
+        settings.characterLights=true;
+        CHECK(render(true) && sampled.power>0 && sampled.color[0]==1 && sampled.color[2]==0);
+        CHECK(sampled.position[2]==3);
+        settings.sfxWeaponCustomColor=false;
+        float previous=0;
+        for (DWORD tier=6;tier<=10;++tier) {
+            const DWORD glow=(tier<<24)|0xff4400;
+            texture->SetPrivateData(GlowTag,&glow,4,0);
+            CHECK(render(true) && sampled.power>previous && sampled.color[0]==1 && sampled.color[2]==0);
+            previous=sampled.power;
+        }
+        for (auto &vertex:quad) vertex.color &= 0xffffff;
+        CHECK(render(true) && sampled.power==0);
+        for (auto &vertex:quad) vertex.color=0x80ff8040;
+        texture->FreePrivateData(GlowTag);
+        material(7);
+        CHECK(render(true) && sampled.power>0 && sampled.color[0]==0 && sampled.color[2]==1);
+        settings.sfxAura=0;
+        CHECK(render(true) && sampled.power==0);
+        settings.sfxAura=1;
+        material(6);
+        CHECK(render(true) && sampled.power==0);
+        material(8);
+        settings.sfx=false;
+        CHECK(!render(true) && sampled.power==0);
+        CHECK(CharacterLight::intensity(0,1)==0);
+        for(int level=1;level<=20;++level)
+            CHECK(CharacterLight::intensity(level,2)>CharacterLight::intensity(level-1,2));
+        CHECK(CharacterLight::intensity(21,2)==CharacterLight::intensity(20,2));
+        CHECK(CharacterLight::intensity(20,2)<.46f);
+        settings=original;
+        material(tag);
+    }
     settings.sfxIntensity = 1;
     settings.sfxGlow = 0;
     settings.sfxSaturation = 1;

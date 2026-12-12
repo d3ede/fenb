@@ -366,6 +366,7 @@ int main() {
     s.dof = true;
     s.adaptation = true;
     s.localLighting = true;
+    s.characterLights = true;
     s.surfaceReflections = true;
     s.surfaceStrength = .7f;
     s.surfaceRoughness = .8f;
@@ -388,12 +389,14 @@ int main() {
     CHECK(loaded.msaaSamples == 4 && loaded.fxaa && loaded.smaa && loaded.fxaaStrength == .8f &&
           loaded.nightFoliage == .55f);
     CHECK(loaded.ssao && loaded.sunRays && loaded.sky && loaded.fog && loaded.dof && loaded.adaptation &&
-          loaded.localLighting);
+          loaded.localLighting && loaded.characterLights);
     CHECK(loaded.surfaceReflections && loaded.surfaceStrength==.7f && loaded.surfaceRoughness==.8f &&
           loaded.surfaceDistance==65);
     loaded.surfaceStrength=2; loaded.surfaceRoughness=-1; loaded.surfaceDistance=1000;
     loaded.sanitize();
     CHECK(loaded.surfaceStrength==1 && loaded.surfaceRoughness==0 && loaded.surfaceDistance==100);
+    loaded.resetSceneSection(6);
+    CHECK(loaded.localLighting && !loaded.characterLights);
     loaded.resetSceneSection(13);
     CHECK(loaded.surfaceReflections && loaded.surfaceStrength==Settings{}.surfaceStrength &&
           loaded.surfaceRoughness==Settings{}.surfaceRoughness && loaded.surfaceDistance==Settings{}.surfaceDistance);

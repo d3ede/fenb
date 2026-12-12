@@ -1,5 +1,6 @@
 #pragma once
 #include "settings.hpp"
+#include "character_light.hpp"
 #include "scene_tags.hpp"
 #include "generated/sfx_catalog.hpp"
 #include <generated/sfx_shaders.hpp>
@@ -109,6 +110,52 @@ class SfxFX {
         }
         return true;
     }
+    std::vector<refinement_trail::Puff> lightPuffs_;
+    void sampleGlow(CharacterLight &light, ParticleDraw draw, DWORD fvf, const D3DMATRIX &worldView,
+                    IDirect3DTexture9 *texture, const float c[][4], const Settings &s) {
+        particle_buffer::Snapshot snapshot;
+        if (!draw.data && !particle_buffer::read(device_, draw.buffered, draw, snapshot)) return;
+        lightPuffs_.clear();
+        if (!refinement_trail::extract(draw, fvf, worldView, {1,1,1,1}, lightPuffs_)) return;
+        DWORD tag = 0xffffff, bytes = sizeof(tag);
+        texture->GetPrivateData(GlowTag, &tag, &bytes);
+        for (const auto &p : lightPuffs_) {
+            if (p.position.z <= 0) continue;
+            auto stage = [&](int i, float op, float a, float b) {
+                auto arg = [&](int key) {
+                    const float art = i == 3 ? 1.f : float((tag >> (16-8*i)) & 255) / 255;
+                    float value = (key&15)==2 ? art : (key&15)==3 ? c[3][i] :
+                                  (key&15)==6 ? c[4][i] : p.color[i];
+                    return key & D3DTA_COMPLEMENT ? 1.f-value : value;
+                };
+                const float x = arg(int(a)), y = arg(int(b));
+                return std::clamp(op==2 ? x : op==3 ? y : op==7 ? x+y :
+                                  x*y*(op==6 ? 4 : op==5 ? 2 : 1), 0.f, 1.f);
+            };
+            float rgb[3];
+            for (int i=0;i<3;++i) rgb[i]=stage(i,c[1][0],c[1][1],c[1][2]);
+            const float peak = std::max({rgb[0],rgb[1],rgb[2]});
+            const float fade = c[2][2] && c[1][3]>1 ? stage(3,c[1][3],c[2][0],c[2][1]) : 1.f;
+            const unsigned tier = tag >> 24;
+            const float level = tier ? float(10+tier) : 20.f*peak;
+            const float power = CharacterLight::intensity(level,s.sfxAura)*fade*(tier ? peak : 1.f);
+            if (power <= light.power || peak <= 0) continue;
+            light = {{p.position.x,p.position.y,p.position.z}, {}, power, unsigned(c[6][2])};
+            for (int i=0;i<3;++i) light.color[i] = c[10][2] ? c[7][i] : rgb[i]/peak;
+            // Keep the light on the actor while older mist particles trail behind.
+            const auto *context = native_refinement::current;
+            if (light.kind==7 && context && context->hasOrigin) {
+                const auto *o = context->origin;
+                const auto head = refinement_trail::transform({o[0],o[1],o[2]},view_);
+                if (refinement_trail::finite(head) && head.z>0 &&
+                    refinement_trail::length(head-p.position)<4.f) {
+                    light.position[0]=head.x;
+                    light.position[1]=head.y;
+                    light.position[2]=head.z;
+                }
+            }
+        }
+    }
     Com<IDirect3DTexture9> background_;
     Com<IDirect3DSurface9> backgroundSurface_;
     UINT width_ = 0, height_ = 0;
@@ -205,6 +252,8 @@ class SfxFX {
                        !memcmp(SfxIdentities[lo].hash, digest, 32)
                    ? SfxIdentities[lo].kind
                    : 4;
+        if (kind == 7 || kind == 8)
+            texture->SetPrivateData(GlowTag, &SfxIdentities[lo].glow, sizeof(DWORD), 0);
         texture->SetPrivateData(SfxTag, &kind, 4, 0);
         return kind == 4 ? 0 : kind;
     }
@@ -295,7 +344,8 @@ class SfxFX {
         used_ |= snapshot_;
         return snapshot_;
     }
-    bool begin(const Settings &s, bool waterVisible, bool canSnapshot = true,ParticleDraw draw={}) {
+    bool begin(const Settings &s, bool waterVisible, bool canSnapshot = true,ParticleDraw draw={},
+               CharacterLight *light=nullptr) {
         if ((!s.sfx && !(s.water && s.sfxWake > 0 && waterVisible)) || !camera_ || active_ || captured_)
             return false;
         DWORD fvf = 0, z = 0, write = 0, blend = 0, src = 0, dst = 0, lit = 0, test = 0, stage1 = 0,
@@ -453,6 +503,9 @@ class SfxFX {
             c[7][1]=kind==8?s.sfxWeaponG:s.sfxAuraG;
             c[7][2]=kind==8?s.sfxWeaponB:s.sfxAuraB;
         }
+        if (light && s.localLighting && s.characterLights && s.sfx && s.sfxAura>0 &&
+            (kind==7 || kind==8))
+            sampleGlow(*light,draw,fvf,worldView,texture,c,s);
         const bool fullTexture=std::abs(c[5][0])+std::abs(c[5][1])+std::abs(c[5][2]-1)+std::abs(c[5][3]-1)<.00001f;
         if(refinement&&fullTexture&&captureTrail(draw,fvf,world,texture,c,src,dst)){
             captured_=true;++draws_;return true;

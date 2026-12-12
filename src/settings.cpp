@@ -149,6 +149,7 @@ void Settings::sanitize() {
     skateParticleStyle=std::round(skateParticleStyle);
 }
 void Settings::resetSceneSection(int group) {
+    if(group==6)characterLights=Settings{}.characterLights;
     if(group==11)sfxAuraCustomColor=sfxWeaponCustomColor=skateTrailCustomColor=skateParticleCustomColor=false;
     if(group==11)sfxSmoothAura=Settings{}.sfxSmoothAura;
     if(group==16)grassGroundTint=Settings{}.grassGroundTint;
