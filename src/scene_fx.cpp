@@ -92,12 +92,17 @@ void SceneFX::beginFrame() {
     surfaceCaptured_ = false;
     surfaceMaskNeedsClear_ = true;
     surfaceCommands_.clear();
+    mirrorDraws_.clear();
+    mirrorCount_ = mirrorTriangles_ = 0;
+    mirrorReady_ = mirrorFailed_ = false;
     lights_ = emitterDraws_ = 0;
     memset(characterKinds_, 0, sizeof(characterKinds_));
     ++sourceFrame_;
     depth_.beginFrame(true);
 }
 void SceneFX::invalidate() {
+    releaseMirror();
+    mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
     surfaceMask_.clear(); surfaceOutput_.clear();
     surfaceVS_.out(); surfaceMaskPS_.out(); surfacePS_.out(); surfaceResolvePS_.out(); puddleRipplePS_.out();
@@ -153,6 +158,7 @@ void SceneFX::invalidate() {
     beginFrame();
 }
 void SceneFX::releasePost() {
+    releaseMirror();
     terrainCloudCoverage_.clear();
     surfaceCommands_.clear();
     surfaceMask_.clear(); surfaceOutput_.clear(); surfaceCaptured_ = false;
@@ -198,7 +204,8 @@ size_t SceneFX::bytes() const {
     for (auto &t : emitterPosition_)
         n += t.bytes();
     n += terrainCloudArtBytes_;
-    return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes();
+    return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes() +
+           mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
 void SceneFX::observe(const Settings &s) {
     if (camera_ || (!s.ssao && !s.sunRays && !s.fog && !s.dof && !s.localLighting && !s.lightingBalance &&
@@ -341,6 +348,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.smaa)
         smaa_.invalidate();
     const bool geometry = s.ssao || s.sunRays || s.fog || s.dof || s.localLighting || s.surfaceReflections || s.puddles;
+    if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) releaseMirror();
     if ((!s.surfaceReflections || s.surfaceStrength<=0) && !s.puddles) {
         surfaceCommands_.clear();
         surfaceMask_.clear(); surfaceOutput_.clear(); surfaceCaptured_ = false;
@@ -437,6 +445,9 @@ bool SceneFX::pass(Target &t, IDirect3DPixelShader9 *ps, IDirect3DTexture9 *imag
         FAILED(device_->SetPixelShader(ps)) || FAILED(device_->SetTexture(0, image)) ||
         FAILED(device_->SetTexture(1, depth)) || FAILED(device_->SetTexture(2, mask)))
         return false;
+    if (ps == surfacePS_.p && mirrorReady_ &&
+        (FAILED(device_->SetTexture(3, mirrorColor_.texture)) ||
+         FAILED(device_->SetTexture(4, mirrorPlane_.texture)))) return false;
     struct V {
         float x, y, z, w, u, v;
     };
@@ -575,7 +586,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         (surfacePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceReflectionPS, surfacePS_.out()))) &&
         (surfaceResolvePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceResolvePS, surfaceResolvePS_.out()))) &&
         surfaceOutput_.make(device_, output_.width, output_.height)) {
-        float control[] = {0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
+        float control[] = {mirrorReady_ ? 1.f : 0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
                            s.sceneQuality ? 40.f : 24.f};
         device_->SetPixelShaderConstantF(56, control, 1);
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
@@ -910,6 +921,158 @@ void SceneFX::beginFoliage(const Settings &s, IDirect3DTexture9 *nativeTexture) 
     device_->SetRenderState(D3DRS_AMBIENT, brighter);
     foliageActive_ = true;
 }
+void SceneFX::releaseMirror() {
+    mirrorDraws_.clear();
+    mirrorDepth_.out();
+    mirrorPlane_.clear();
+    mirrorColor_.clear();
+    mirrorReady_ = false;
+}
+
+void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float distance) {
+    // Limit both CPU submission and GPU work even in crowded towns. UP draws
+    // and skinned/instanced geometry cannot safely be replayed as rigid meshes.
+    if (mirrorFailed_ || mirrorCount_ >= 1536 || !draw.primitives ||
+        draw.primitives > 500000 - mirrorTriangles_ || draw.type != D3DPT_TRIANGLELIST) return;
+    DWORD z = 0, write = 0, blend = 0, test = 0;
+    device_->GetRenderState(D3DRS_ZENABLE, &z);
+    device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
+    device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    if (!z || !write || (blend && !test)) return;
+    Com<IDirect3DVertexShader9> vs;
+    Com<IDirect3DPixelShader9> ps;
+    D3DMATRIX view{}, projection{};
+    D3DVIEWPORT9 vp{};
+    UINT frequency = 0;
+    D3DSURFACE_DESC info{};
+    if (FAILED(device_->GetVertexShader(vs.out())) || vs.p ||
+        FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
+        FAILED(device_->GetStreamSourceFreq(0, &frequency)) || frequency != 1 ||
+        FAILED(device_->GetViewport(&vp)) || vp.X != viewport_.X || vp.Y != viewport_.Y ||
+        vp.Width != viewport_.Width || vp.Height != viewport_.Height ||
+        FAILED(device_->GetTransform(D3DTS_VIEW, &view)) ||
+        FAILED(device_->GetTransform(D3DTS_PROJECTION, &projection)) ||
+        FAILED(static_cast<IDirect3DTexture9 *>(art)->GetLevelDesc(0, &info)) ||
+        (info.Usage & D3DUSAGE_RENDERTARGET)) return;
+    // The game can rebase translations between terrain and object draws.
+    // Keep each object's own view, but reject other lenses and orientations.
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            if (std::abs(projection.m[i][j] - projection_.m[i][j]) > .00001f ||
+                (i < 3 && j < 3 && std::abs(view.m[i][j] - view_.m[i][j]) > .00001f)) return;
+    auto cmd = std::make_unique<MirrorDraw>();
+    if (FAILED(device_->GetTransform(D3DTS_WORLD, &cmd->world)) ||
+        FAILED(device_->GetStreamSource(0, cmd->vertices.out(), &cmd->offset, &cmd->stride)) ||
+        !cmd->vertices.p || cmd->stride < 32 ||
+        (draw.indexed && (FAILED(device_->GetIndices(cmd->indices.out())) || !cmd->indices.p))) return;
+    cmd->view = view;
+    cmd->draw = draw;
+    cmd->art.p = art;
+    art->AddRef();
+    device_->GetRenderState(D3DRS_CULLMODE, &cmd->cull);
+    DWORD lit = 0, ambient = 0, ref = 0;
+    device_->GetRenderState(D3DRS_LIGHTING, &lit);
+    device_->GetRenderState(D3DRS_AMBIENT, &ambient);
+    if (test) device_->GetRenderState(D3DRS_ALPHAREF, &ref);
+    auto &light = cmd->lighting;
+    light[0][3] = test ? std::max(1u, unsigned(ref & 255)) / 255.f : 0.f;
+    light[1][3] = distance;
+    D3DMATERIAL9 mat{};
+    D3DLIGHT9 sun{};
+    BOOL enabled = FALSE;
+    if (lit && SUCCEEDED(device_->GetMaterial(&mat))) {
+        light[0][0] = mat.Emissive.r + mat.Ambient.r * ((ambient >> 16) & 255) / 255.f;
+        light[0][1] = mat.Emissive.g + mat.Ambient.g * ((ambient >> 8) & 255) / 255.f;
+        light[0][2] = mat.Emissive.b + mat.Ambient.b * (ambient & 255) / 255.f;
+        if (SUCCEEDED(device_->GetLightEnable(0, &enabled)) && enabled &&
+            SUCCEEDED(device_->GetLight(0, &sun)) && sun.Type == D3DLIGHT_DIRECTIONAL) {
+            light[1][0] = mat.Diffuse.r * sun.Diffuse.r;
+            light[1][1] = mat.Diffuse.g * sun.Diffuse.g;
+            light[1][2] = mat.Diffuse.b * sun.Diffuse.b;
+            light[2][0] = -sun.Direction.x;
+            light[2][1] = -sun.Direction.y;
+            light[2][2] = -sun.Direction.z;
+        }
+    } else light[0][0] = light[0][1] = light[0][2] = 1;
+    mirrorDraws_.push_back(std::move(cmd));
+    ++mirrorCount_;
+    mirrorTriangles_ += draw.primitives;
+    if (mirrorDraws_.size() == 256) flushSurfaces();
+}
+
+// Called inside the same StateGuard and resource barriers as the material replay.
+// Keep the plane and depth across batches, never across frames.
+bool SceneFX::replayMirror() {
+    if (surfaceMaskNeedsClear_) return false;
+    const UINT w = surfaceMask_.width, h = surfaceMask_.height;
+    if (!mirrorReady_) {
+        if (mirrorColor_.width != w || mirrorColor_.height != h) mirrorDepth_.out();
+        if ((!mirrorPlanePS_.p && FAILED(device_->CreatePixelShader(ShaderMirrorPlanePS, mirrorPlanePS_.out()))) ||
+            (!mirrorVS_.p && FAILED(device_->CreateVertexShader(ShaderMirrorVS, mirrorVS_.out()))) ||
+            (!mirrorPS_.p && FAILED(device_->CreatePixelShader(ShaderMirrorPS, mirrorPS_.out()))) ||
+            !mirrorPlane_.make(device_, 1, 1, D3DFMT_A32B32G32R32F) || !mirrorColor_.make(device_, w, h) ||
+            (!mirrorDepth_.p && FAILED(device_->CreateDepthStencilSurface(
+                w, h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, mirrorDepth_.out(), nullptr)))) return false;
+    }
+    for (auto key : {D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE, D3DRS_STENCILENABLE,
+                     D3DRS_SCISSORTESTENABLE, D3DRS_SRGBWRITEENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_WRAP0,
+                     D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS}) device_->SetRenderState(key, 0);
+    device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
+    device_->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+    device_->SetRenderState(D3DRS_MULTISAMPLEMASK, 0xffffffff);
+    device_->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    if (!mirrorReady_) {
+        const float region[] = {float(viewport_.X)/w, float(viewport_.Y)/h,
+                                float(viewport_.Width)/w, float(viewport_.Height)/h};
+        device_->SetPixelShaderConstantF(1, region, 1);
+        device_->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        device_->SetRenderState(D3DRS_ZENABLE, FALSE);
+        device_->SetVertexShader(nullptr);
+        device_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
+        PointSampler point(device_, 0);
+        if (!pass(mirrorPlane_, mirrorPlanePS_, surfaceMask_.texture)) return false;
+    }
+    if (FAILED(device_->SetRenderTarget(0, mirrorColor_.surface)) ||
+        FAILED(device_->SetDepthStencilSurface(mirrorDepth_)) ||
+        FAILED(device_->SetViewport(&viewport_)) ||
+        FAILED(device_->SetVertexShader(mirrorVS_)) || FAILED(device_->SetPixelShader(mirrorPS_)) ||
+        FAILED(device_->SetFVF(0x112))) return false;
+    if (!mirrorReady_ && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0, 1, 0)))
+        return false;
+    constexpr DWORD plane = D3DVERTEXTEXTURESAMPLER0;
+    device_->SetSamplerState(plane, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    device_->SetSamplerState(plane, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    device_->SetSamplerState(plane, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    if (FAILED(device_->SetTexture(plane, mirrorPlane_.texture))) return false;
+    for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER})
+        device_->SetSamplerState(0, key, D3DTEXF_LINEAR);
+    for (auto key : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
+        device_->SetSamplerState(0, key, D3DTADDRESS_WRAP);
+    device_->SetRenderState(D3DRS_ZENABLE, TRUE);
+    device_->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    device_->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    device_->SetVertexShaderConstantF(8, &projection_.m[0][0], 4);
+    for (const auto &cmd : mirrorDraws_) {
+        device_->SetRenderState(D3DRS_CULLMODE, cmd->cull == D3DCULL_CW ? D3DCULL_CCW :
+                                cmd->cull == D3DCULL_CCW ? D3DCULL_CW : D3DCULL_NONE);
+        device_->SetVertexShaderConstantF(0, &cmd->world.m[0][0], 4);
+        device_->SetVertexShaderConstantF(4, &cmd->view.m[0][0], 4);
+        device_->SetPixelShaderConstantF(0, cmd->lighting[0], 3);
+        if (FAILED(device_->SetTexture(0, cmd->art)) ||
+            FAILED(device_->SetStreamSource(0, cmd->vertices, cmd->offset, cmd->stride))) return false;
+        const auto &draw = cmd->draw;
+        if (draw.indexed) {
+            if (FAILED(device_->SetIndices(cmd->indices)) ||
+                FAILED(device_->DrawIndexedPrimitive(draw.type, draw.baseVertex, draw.minVertex,
+                                                     draw.vertices, draw.first, draw.primitives))) return false;
+        } else if (FAILED(device_->DrawPrimitive(draw.type, draw.first, draw.primitives))) return false;
+    }
+    device_->SetTexture(plane, nullptr);
+    mirrorReady_ = true;
+    return true;
+}
+
 void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geometry) {
     if ((!s.surfaceReflections || s.surfaceStrength <= 0) && !s.puddles) return;
     if (!camera_) return;
@@ -922,6 +1085,8 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     DWORD tag=0,size=4;
     texture->GetPrivateData(EmitterTag,&tag,&size);
     unsigned kind=tag&512?3:tag&64?2:tag&32?1:0;
+    if (fvf == 0x112 && surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
+        captureMirror(geometry, texture, s.surfaceDistance);
     const unsigned ground=tag&2048?1:tag&4096?2:0;
     if (!kind && s.puddles && ground && fvf==0x212) kind=3+ground;
     if(!kind && (fvf!=0x212 || !surfaceCaptured_)) return;
@@ -1067,11 +1232,11 @@ void SceneFX::applySurface(const SurfaceCommand &command) {
         device_->SetSamplerState(sampler,keys[i],command.samplers[sampler][i]);
 }
 void SceneFX::flushSurfaces() {
-    if(surfaceCommands_.empty())return;
+    if(!pendingSurfaces())return;
     StateGuard state(device_);
     if(state.valid()) {
         state.isolateTargets();
-        if(beginSurfaceMask())for(const auto &command:surfaceCommands_) {
+        if(!surfaceCommands_.empty() && beginSurfaceMask())for(const auto &command:surfaceCommands_) {
             applySurface(*command);
             device_->SetStreamSource(0,command->vertices,command->offset,command->stride);
             const auto &draw=command->draw;
@@ -1088,7 +1253,10 @@ void SceneFX::flushSurfaces() {
                 replay();
             }
         }
-    }
+        if (!mirrorDraws_.empty() && !replayMirror()) mirrorFailed_ = true;
+    } else if (!mirrorDraws_.empty()) mirrorFailed_ = true;
+    if (mirrorFailed_) mirrorReady_ = false;
+    mirrorDraws_.clear();
     surfaceCommands_.clear();
 }
 void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {

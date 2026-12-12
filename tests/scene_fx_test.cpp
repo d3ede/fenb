@@ -387,6 +387,8 @@ int main(int argc, char **argv) {
     unsigned surfaceTiles=1, surfaceUnknownTiles=0, surfaceLayers=1;
     bool surfaceBuffered=true, surfaceBlend=false, surfaceBadNormals=false, surfaceGradient=false;
     bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false;
+    Com<IDirect3DVertexBuffer9> mirrorWall;
+    Com<IDirect3DTexture9> mirrorRed;
     bool pavingChecker=false;
     bool absoluteWorldVertices=false;
     float absoluteWorldStep=1;
@@ -628,6 +630,17 @@ int main(int argc, char **argv) {
                     d->SetTexture(1,nullptr);d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_DISABLE);
                 }
                 d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
+                if (mirrorWall.p) {
+                    // This red mesh is absent from the source image. Only the
+                    // reflected camera can contribute red to the paving.
+                    d->SetTexture(0,mirrorRed);
+                    d->SetFVF(0x112);
+                    d->SetStreamSource(0,mirrorWall,0,32);
+                    fx.sceneFX().captureSurface(settings,[] { return E_FAIL; },
+                                                {D3DPT_TRIANGLELIST,0,2});
+                    fx.sceneFX().flushSurfaces();
+                    if (fx.sceneFX().pendingSurfaces()) return false;
+                }
                 d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE);d->SetTexture(0,nullptr);
             }
             d->SetTransform(D3DTS_WORLD,&sceneWorld);
@@ -1505,6 +1518,36 @@ int main(int argc, char **argv) {
     }
     printf("Off-center paving reflection: %u pixels\n",shiftedBlue);
     CHECK(shiftedBlue>200);
+    {
+        const bool quality=settings.sceneQuality;
+        const float wall[][8]={{-3,0,18,0,0,-1,0,0},{3,0,18,0,0,-1,1,0},{-3,7,18,0,0,-1,0,1},
+                               {-3,7,18,0,0,-1,0,1},{3,0,18,0,0,-1,1,0},{3,7,18,0,0,-1,1,1}};
+        CHECK(SUCCEEDED(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,mirrorRed.out(),nullptr)));
+        CHECK(SUCCEEDED(mirrorRed->LockRect(0,&lock,nullptr,0)));
+        *static_cast<DWORD *>(lock.pBits)=0xffff1010;
+        mirrorRed->UnlockRect(0);
+        CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(wall),D3DUSAGE_WRITEONLY,0x112,D3DPOOL_MANAGED,
+                                              mirrorWall.out(),nullptr)));
+        void *vertices=nullptr;
+        CHECK(SUCCEEDED(mirrorWall->Lock(0,0,&vertices,0)));
+        memcpy(vertices,wall,sizeof(wall));
+        mirrorWall->Unlock();
+        for (bool detailed : {true,false}) {
+            settings.sceneQuality=detailed;
+            CHECK(render());
+            const auto image=Read(d);
+            unsigned red=0;
+            for(UINT y=145;y<H;++y)for(UINT x=0;x<W;++x) {
+                DWORD pixel=image[y*W+x];
+                red+=int((pixel>>16)&255)>int(pixel&255)+70;
+            }
+            printf("Planar-only red reflection (quality %d): %u pixels\n",int(detailed),red);
+            CHECK(detailed ? red>200 : red==0);
+        }
+        mirrorWall.out();
+        mirrorRed.out();
+        settings.sceneQuality=quality;
+    }
     projection._32=0;
     CHECK(render());
     auto maximumDelta=[](const auto &a,const auto &b) {

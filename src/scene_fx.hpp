@@ -69,6 +69,27 @@ class SceneFX {
         bool blend=false;
     };
     std::vector<std::unique_ptr<SurfaceCommand>> surfaceCommands_;
+    // Rigid meshes are replayed before the next resource write, like the paving mask.
+    struct MirrorDraw {
+        Com<IDirect3DVertexBuffer9> vertices;
+        Com<IDirect3DIndexBuffer9> indices;
+        Com<IDirect3DBaseTexture9> art;
+        SurfaceDraw draw;
+        UINT offset = 0, stride = 0;
+        D3DMATRIX world{}, view{};
+        DWORD cull = 0;
+        float lighting[3][4]{}; // ambient + alpha cut, directional + range, light direction
+    };
+    std::vector<std::unique_ptr<MirrorDraw>> mirrorDraws_;
+    Target mirrorPlane_, mirrorColor_;
+    Com<IDirect3DSurface9> mirrorDepth_;
+    Com<IDirect3DPixelShader9> mirrorPlanePS_, mirrorPS_;
+    Com<IDirect3DVertexShader9> mirrorVS_;
+    UINT mirrorCount_ = 0, mirrorTriangles_ = 0;
+    bool mirrorReady_ = false, mirrorFailed_ = false;
+    void releaseMirror();
+    void captureMirror(SurfaceDraw, IDirect3DBaseTexture9 *, float distance);
+    bool replayMirror();
     bool beginSurfaceMask();
     void applySurface(const SurfaceCommand &);
     Com<IDirect3DPixelShader9> aoPS_, rayPS_, raySourcePS_, compositePS_, lumaPS_, reducePS_, adaptPS_, skyPS_;
@@ -201,7 +222,7 @@ class SceneFX {
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void flushSurfaces();
-    bool pendingSurfaces() const { return !surfaceCommands_.empty(); }
+    bool pendingSurfaces() const { return !surfaceCommands_.empty() || !mirrorDraws_.empty(); }
     size_t bytes() const;
     bool depthReady() const {
         return depthReady_;

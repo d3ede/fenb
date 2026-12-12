@@ -7,7 +7,7 @@ sampler2D SkyBackdrop : register(s5);
 sampler2D MeanSky : register(s6);
 sampler2D TerrainCloudCoverage : register(s7);
 samplerCUBE Atmosphere : register(s7);
-float4 SurfaceControls : register(c56); // reserved, filter radius in pixels, trace distance, steps
+float4 SurfaceControls : register(c56); // planar replay, filter radius in pixels, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
 float4 SurfaceEnvironment : register(c58); // captured sky available
 float4 SurfaceDepth : register(c59); // projection _43, native depth bias, native slope-scale bias
@@ -628,6 +628,53 @@ float4 SurfaceMaskPS(float2 blendUV:TEXCOORD0,float depth:TEXCOORD1,float3 world
  clip(coverage-.00001);
  return float4(response,world.y*(receiver/depth),coverage);
 }
+// Select one camera-relative paving height entirely on the GPU. Prefer the
+// street below the camera centre over small raised trim across the square.
+float4 MirrorPlanePS():COLOR0 {
+ float best=0,plane=0;
+ [loop]for(int i=0;i<35;++i) {
+  float2 offset=float2((i%7)-3,(i/7)-2)*float2(.137,.115);
+  float2 uv=Viewport.xy+(float2(.5,.71)+offset)*Viewport.zw;
+  float4 m=tex2Dlod(Image,float4(uv,0,0));
+  float score=1-dot(offset,offset);
+  if(m.r>.001 && m.a>.01 && m.g>=0 && m.b<-.04 && score>best) {
+   best=score;plane=m.b;
+  }
+ }
+ return float4(plane,best,0,1);
+}
+
+struct MirrorOutput {
+ float4 position:POSITION;
+ float2 uv:TEXCOORD0;
+ float3 normal:TEXCOORD1;
+ float3 reflected:TEXCOORD2;
+ float2 height:TEXCOORD3;
+};
+MirrorOutput MirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
+ MirrorOutput o;
+ float plane=tex2Dlod(Image,float4(.5,.5,0,0)).r;
+ float3 view=mul(mul(float4(position,1),SkyWorld),SkyView).xyz;
+ float3 up=SkyView[1].xyz;
+ float above=dot(view,up)-plane;
+ o.reflected=view-2*above*up;
+ o.position=mul(float4(o.reflected,1),SkyProjection);
+ o.normal=mul(normal,(float3x3)SkyWorld);
+ o.height=float2(above,plane);
+ o.uv=uv;
+ return o;
+}
+// Mirror pass c0..c2 hold material-modulated ambient, direct light and direction.
+float4 MirrorPS(MirrorOutput i):COLOR0 {
+ float4 art=tex2D(Image,i.uv);
+ clip(art.a-Camera.w);
+ clip(i.height.x-.065);
+ float range=length(i.reflected)*i.height.x/max(.001,i.height.x-i.height.y);
+ clip(Viewport.w-range);
+ float3 light=Camera.rgb+Viewport.rgb*saturate(dot(normalize(i.normal),Texel.xyz));
+ return float4(art.rgb*saturate(light),1-smoothstep(.78,1,range/Viewport.w));
+}
+
 float2 SurfaceProject(float3 p) {
  return (p.xy*Camera.xy/p.z*float2(.5,-.5)+.5)*Viewport.zw+ProjectionOffset.xy+Texel.xy*.5;
 }
@@ -644,6 +691,16 @@ float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
  float plane=material.b;
  float receiverZ=ReceiverDepth(raw,plane,ray,n);
  if(receiverZ<=0)return 0;
+ // A reprojected rigid object remains valid even when its source pixels are
+ // outside the main camera. Keep SSR for other levels, gaps and moving actors.
+ if(SurfaceControls.x>.5 && material.g>=0) {
+  float2 selected=tex2Dlod(LocalField,float4(.5,.5,0,0)).rg;
+  float4 mirror=tex2Dlod(Rays,float4(uv,0,0));
+  if(selected.y>0 && abs(plane-selected.x)<.065 && mirror.a>0) {
+   float weight=mirror.a*(254./255.);
+   return float4(mirror.rgb*weight,weight+1./255.);
+  }
+ }
  float3 p=ray*receiverZ;
  // The material replay accepts horizontal surfaces only. Their geometry normal avoids
  // differentiating quantized or multisample-resolved depth into a noisy mirror direction.
@@ -692,20 +749,37 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  if(center.a<.5/255.)return base;
  float4 material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
  float rough=saturate(abs(material.g)/max(.0001,material.a));
+ bool planar=SurfaceControls.x>.5 && material.g>=0;
+ float3 n=normalize(View[1].xyz),ray=Point(uv,1);
+ float z=material.b/min(-.0001,dot(ray,n));
+ float2 sampleUV=uv;
  float radius=rough*rough*SurfaceControls.y;
+ if(planar) {
+  // Warp only the reflection. The native stone grain and the HUD stay sharp.
+  float2 dx=float2(Texel.x,0)*2,dy=float2(0,Texel.y)*2;
+  float4 sides=float4(tex2Dlod(AO,float4(uv-dx,0,0)).r,tex2Dlod(AO,float4(uv+dx,0,0)).r,
+                      tex2Dlod(AO,float4(uv-dy,0,0)).r,tex2Dlod(AO,float4(uv+dy,0,0)).r);
+  float farStone=smoothstep(11,23,z);
+  float2 offset=clamp((sides.yw-sides.xz)*float2(12,17),-3,3);
+  if(all(sides>.001))sampleUV+=offset*Texel.xy*(1-.45*farStone)*saturate(rough*3);
+  float4 warped=tex2Dlod(Image,float4(sampleUV,0,0));
+  if(warped.a<.5/255.)sampleUV=uv;else center=warped;
+  radius*=.79+.36*farStone;
+ }
  float4 sum=center*2;
  float weight=2;
  if(radius>.5) {
-  [loop]for(int i=0;i<12;++i) {
-   float f=(i+.5)/12;
-   float2 at=uv+Kernel(i)*sqrt(f)*radius*Texel.xy;
+  int count=planar?32:12;
+  [loop]for(int i=0;i<count;++i) {
+   float f=(i+.5)/count;
+   float2 at=sampleUV+Kernel(i)*sqrt(f)*radius*Texel.xy;
    float4 tap=tex2Dlod(Image,float4(at,0,0));
    float w=(1-.7*f)*saturate(tap.a*255);
    sum+=tap*w;
    weight+=w;
   }
  }
- float3 n=normalize(View[1].xyz),direction=reflect(normalize(Point(uv,1)),n);
+ float3 direction=reflect(normalize(ray),n);
  float fresnel=pow(1-saturate(dot(n,direction)),5);
  float polish=saturate(material.r);
  float3 environment=base.rgb;
@@ -723,6 +797,29 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  float3 reflection=sky*(1-coverage)+reflected;
  // Approximate linear-light mixing for bright facades on darker paving.
  float3 rgb=sqrt(lerp(base.rgb*base.rgb,reflection*reflection,strength));
+ if(planar) {
+  float3 worldRay=mul(direction,transpose((float3x3)View));
+  float3 pos=Eye.xyz+mul(ray*z,transpose((float3x3)View));
+  float patch=PuddleNoise(pos.xz*.58);
+  float grain=dot(base.rgb,float3(.2126,.7152,.0722));
+  float face=smoothstep(.33,.69,grain);
+  // Use the same captured world-space sky as water. With no sky draw, keep
+  // the fallback proportional to scene brightness, including at night.
+  float daylight=smoothstep(.07,.5,grain);
+  if(SurfaceEnvironment.x<.5)
+   environment=lerp(float3(.88,.9,.91),float3(.37,.49,.56),smoothstep(.06,.48,worldRay.y))*daylight;
+  float3 object=reflected/max(.01,coverage);
+  float3 chroma=object-dot(object,float3(.2126,.7152,.0722));
+  float3 tint=saturate(object+(.37-.83*saturate(11*(object.g-object.b)))*chroma);
+  float wet=saturate(polish*(.78+.58*face+.35*(patch-.5)));
+  float3 stone=base.rgb*lerp(1,float3(.708,.73,.72),saturate(polish*2));
+  float3 skyStone=lerp(stone,environment,wet*.70);
+  float sheen=exp(-pow(abs(worldRay.y-.277)*9.8,2))*(.5+.5*patch);
+  skyStone+=float3(.98,.995,1)*wet*sheen*.23*daylight;
+  float3 objectStone=lerp(base.rgb*(1-.14*polish),tint,wet*.91);
+  rgb=lerp(skyStone,objectStone,smoothstep(.01,.97,coverage)*.72);
+  rgb+=face*wet*(float3(.054,.065,.074)+(patch-.5)*float3(.14,.125,.1)+(grain-.57)*.32);
+ }
  if(SurfaceLight.w>0) {
   float3 light=normalize(SurfaceLight.xyz);
   float alignment=saturate(dot(direction,light));
