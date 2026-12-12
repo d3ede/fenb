@@ -391,6 +391,7 @@ int main(int argc, char **argv) {
     bool surfaceFixture = false, surfaceGrass = false, atlasGrass = false, surfacePattern = false;
     unsigned surfaceTiles=1, surfaceUnknownTiles=0, surfaceLayers=1;
     bool surfaceBuffered=true, surfaceBlend=false, surfaceBadNormals=false, surfaceGradient=false;
+    bool bridgeUV=false;
     bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false, surfaceModel=false;
     Com<IDirect3DVertexBuffer9> mirrorWall;
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false;
@@ -566,7 +567,7 @@ int main(int argc, char **argv) {
                 struct PavingVertex {float x,y,z,nx,ny,nz,u,v,u1,v1;};
                 std::vector<PavingVertex> maskFloor;
                 for(const auto &v:floor)maskFloor.push_back({v.x,v.y,v.z,surfaceBadNormals && v.x>0?.3f:0.f,1,0,
-                    atlasGrass?.9f:.3f,atlasGrass?.77f:.3f,v.x*.12f,v.z*.12f});
+                    atlasGrass?.9f:bridgeUV?.12f:.3f,atlasGrass?.77f:.3f,v.x*.12f,v.z*.12f});
                 d->SetFVF(surfaceModel?0x112:0x212); d->SetTexture(0,paving);
                 if(surfaceTerrainAlpha)d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
                 if(surfaceBlend) {
@@ -1823,11 +1824,37 @@ int main(int argc, char **argv) {
     // Its planter grass shares one texture with the paving and must remain matte.
     Com<IDirect3DTexture9> syntheticPaving;
     syntheticPaving.p=paving.p;syntheticPaving->AddRef();
-    for(const wchar_t *name:{L"Model/Texture/Obj_NewFlsenCent01.dds",L"Model/Texture/Obj_NewFlEastCent01.dds",
+    for(const wchar_t *name:{L"Model/Texture/Obj_NewFlbrdg01.dds",
+                            L"World/Texture/flaris_winter_cobble.dds",L"World/Texture/flaris_winter_pavers.dds",
+                            L"World/Texture/brick_MaFl01.dds",L"World/Texture/brick_MaFl01_new.dds",
+                            L"Model/Texture/Obj_NewFlsenCent01.dds",L"Model/Texture/Obj_NewFlEastCent01.dds",
                             L"Model/Texture/Obj_NewFlNorthCent01.dds",L"World/Texture/5da3e18d.tga",
                             L"World/Texture/Darkon_Iron03.dds",L"Model/Texture/Obj_market_floor01.dds"}) {
         auto path=std::wstring(L"X:/Games/Homesickness/")+name;
         if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
+        const bool bridge=std::wcsstr(name,L"brdg")!=nullptr;
+        const bool snowy=std::wcsstr(name,L"winter")!=nullptr;
+        if(bridge || snowy || std::wcsstr(name,L"brick_MaFl")) {
+            surfaceModel=bridge;
+            for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}) {
+                CHECK(LoadMaterial(d,path.c_str(),paving,format));
+                bridgeUV=bridge;
+                surfaceVerticesReady=false;
+                CHECK(render());
+                DWORD tag=0,size=4;
+                CHECK(SUCCEEDED(paving->GetPrivateData(EmitterTag,&tag,&size)));
+                CHECK((tag&32) && bool(tag&8192)==bridge && bool(tag&16384)==snowy);
+                CHECK(SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d)>0);
+                if(bridge) {
+                    bridgeUV=false;
+                    surfaceVerticesReady=false;
+                    CHECK(render());
+                    CHECK(SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d)==0);
+                }
+            }
+            surfaceModel=false;
+            continue;
+        }
         const bool market=std::wcsstr(name,L"market_floor")!=nullptr;
         if(market || std::wcsstr(name,L"Darkon_Iron")) {
             surfaceModel=market;

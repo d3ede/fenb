@@ -8,7 +8,8 @@ const identities=new Map();
 for(const item of JSON.parse(fs.readFileSync(new URL('./surface-materials.json',import.meta.url),'utf8'))){
  const {kind,reflectance,roughness}=item;
  const custom=reflectance!==undefined || roughness!==undefined;
- if(![1,2,3].includes(kind) || (custom && ![reflectance,roughness].every(v=>Number.isInteger(v)&&v>=1&&v<=100)))
+ // 4 limits the bridge to deck UVs. 5 tracks the seasonal Flaris road swaps.
+ if(![1,2,3,4,5].includes(kind) || (custom && ![reflectance,roughness].every(v=>Number.isInteger(v)&&v>=1&&v<=100)))
   throw Error('Invalid surface response: '+item.file);
  const response=custom?[kind,reflectance,roughness].join(', '):String(kind);
  function register(hash) {

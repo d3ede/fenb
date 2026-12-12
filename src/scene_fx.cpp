@@ -773,7 +773,8 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
             tag |= 16;
     for (const auto &known : SurfaceIdentities)
         if (!memcmp(digest, known.hash, 32)) {
-            tag |= known.kind == 1 ? 32 : known.kind == 3 ? 512 : 64;
+            tag |= known.kind == 4 ? (8192 | 32) : known.kind == 5 ? (16384 | 32) :
+                   known.kind == 1 ? 32 : known.kind == 3 ? 512 : 64;
             // Cache both material percentages above the existing identity flags.
             tag |= (DWORD(known.reflectance)<<16) | (DWORD(known.roughness)<<24);
             break;
@@ -1172,7 +1173,8 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     device_->GetRenderState(D3DRS_DESTBLEND,&dst);
     // Native foliage can leave alpha testing enabled on opaque terrain layers.
     // Include recognized reflective paving even with puddles disabled.
-    const bool opaqueTerrain=fvf==0x212 && kind;
+    const bool bridgeDeck = (tag & 8192) != 0;
+    const bool opaqueTerrain = (fvf == 0x212 && kind) || (fvf == 0x112 && bridgeDeck);
     if (!z || !write || (test && !opaqueTerrain) || (blend && (fvf!=0x212 || src!=D3DBLEND_SRCALPHA ||
                                                           dst!=D3DBLEND_INVSRCALPHA))) return;
     Com<IDirect3DVertexShader9> vs;
@@ -1221,10 +1223,15 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     auto command=std::make_unique<SurfaceCommand>();
     command->draw=geometry; command->fvf=fvf; command->blend=blend!=0;
     memcpy(command->matrices,matrices,sizeof(matrices));
-    float material[]={kind>=4?0.f:kind>=2?.8f:kind==1?.55f:0.f,kind>=2?.4f:.8f,blendMap?1.f:0.f,kind==3?1.f:0.f};
+    float material[]={kind>=4?0.f:kind>=2?.8f:kind==1?.55f:0.f,kind>=2?.4f:.8f,blendMap?1.f:0.f,bridgeDeck?-1.f:kind==3?1.f:0.f};
     if (kind && kind<=3 && (tag>>16)) {
         material[0]=float((tag>>16)&255)/100.f;
         material[1]=float(tag>>24)/100.f;
+    }
+    // The mask is captured before SeasonFX replaces the winter texture.
+    if ((tag & 16384) && s.flarisSummer && flaris_) {
+        material[0] = .55f;
+        material[1] = .8f;
     }
     material[0]*=s.surfaceReflections?s.surfaceStrength:0.f;
     const float puddleParameters[]={s.puddles?puddles_.water:0.f,s.puddleSize,s.puddleCoverage,s.puddleStrength,

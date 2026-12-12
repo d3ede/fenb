@@ -358,5 +358,29 @@
     "kind": 1,
     "reflectance": 46,
     "roughness": 67
+  },
+  {
+    "file": "Model/Texture/Obj_NewFlbrdg01.dds",
+    "sourceHash": "1d84d530c992d8b7a1e189e5c48b1f418745498b253e6d6c5ab70a501d3dad46",
+    "sha256": "02d23d266627bc944a9bcae6c211a2c8f0775a4b9c0e683c9e230c3ede08b0c1",
+    "kind": 4,
+    "reflectance": 55,
+    "roughness": 67
+  },
+  {
+    "file": "World/Texture/flaris_winter_cobble.dds",
+    "sourceHash": "b110ff36a749eb8cda9dadefa1b1b338a25955ff8013cae9c5a5b9e6c79c3e07",
+    "sha256": "b7cef4961be5bb956d4fdaba6989a88318085609c1257ce1061e2ddca4db97ce",
+    "kind": 5,
+    "reflectance": 24,
+    "roughness": 90
+  },
+  {
+    "file": "World/Texture/flaris_winter_pavers.dds",
+    "sourceHash": "87ca92be34919bacee7bb33a4a14c3f7ed1763c04ce1130ebdfb08ccb0b76426",
+    "sha256": "e5cec76b0db263902640dd6f050ab1070973b254626c8fb06acaf0ce707c6055",
+    "kind": 5,
+    "reflectance": 38,
+    "roughness": 76
   }
 ]

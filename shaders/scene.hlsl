@@ -612,6 +612,9 @@ float4 SurfaceMaskPS(float2 blendUV:TEXCOORD0,float depth:TEXCOORD1,float3 world
  // Authored smooth normals can cross the ground cutoff inside a flat triangle.
  // Classify its actual plane instead; walls and slopes remain excluded.
  clip(abs(normalize(cross(ddx(world),ddy(world))).y)-.995);
+ // Northern Flaris bridge: only the inset cobble strip shares the road response.
+ // The stone caps, bell, wood and trim use other regions of this same atlas.
+ if(Camera.w<-.5) clip(min(.195-materialUV.x,.51-materialUV.y));
  // This verified plaza atlas also contains a planter's grass patch. Its material
  // response must follow the sampled atlas region rather than the entire texture.
  bool atlasGrass=Camera.w>.5 && materialUV.x>.805 && materialUV.y>.69 && materialUV.y<.86;
