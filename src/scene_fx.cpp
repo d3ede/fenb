@@ -222,19 +222,22 @@ void SceneFX::observe(const Settings &s) {
             if (std::abs(dot - (i == j ? 1.f : 0.f)) > .01f)
                 return;
         }
-    if (FAILED(device_->GetViewport(&viewport_)))
+    // ZENABLE can remain set while the client temporarily detaches its depth
+    // surface. Do not latch that pass as the only camera for the entire frame.
+    Com<IDirect3DSurface9> target;
+    D3DSURFACE_DESC color{}, depth{};
+    if (FAILED(device_->GetViewport(&viewport_)) ||
+        FAILED(device_->GetDepthStencilSurface(worldDepth_.out())) || !worldDepth_.p ||
+        FAILED(worldDepth_->GetDesc(&depth)) || FAILED(device_->GetRenderTarget(0, target.out())) ||
+        FAILED(target->GetDesc(&color)) || depth.Width != color.Width || depth.Height != color.Height)
         return;
     view_ = v;
     projection_ = p;
-    device_->GetDepthStencilSurface(worldDepth_.out());
     camera_ = true;
     // This call precedes the first opaque world draw, so the target still contains the real sky.
     if (s.fog) {
-        Com<IDirect3DSurface9> target;
-        D3DSURFACE_DESC desc{};
         skyBackdropReady_ =
-            SUCCEEDED(device_->GetRenderTarget(0, target.out())) && SUCCEEDED(target->GetDesc(&desc)) &&
-            skyBackdrop_.make(device_, desc.Width, desc.Height) &&
+            skyBackdrop_.make(device_, color.Width, color.Height) &&
             SUCCEEDED(device_->StretchRect(target, nullptr, skyBackdrop_.surface, nullptr, D3DTEXF_NONE));
         DWORD enabled = 0, mode = 0, start = 0, end = 0, range = 0;
         device_->GetRenderState(D3DRS_FOGENABLE, &enabled);
@@ -866,8 +869,8 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     device_->GetRenderState(D3DRS_SRCBLEND,&src);
     device_->GetRenderState(D3DRS_DESTBLEND,&dst);
     // Native foliage can leave alpha testing enabled on opaque terrain layers.
-    // Only exact grass/soil terrain identities admit this inherited state.
-    const bool opaqueTerrain=s.puddles && ground && fvf==0x212;
+    // Include recognized reflective paving even with puddles disabled.
+    const bool opaqueTerrain=fvf==0x212 && kind;
     if (!z || !write || (test && !opaqueTerrain) || (blend && (fvf!=0x212 || src!=D3DBLEND_SRCALPHA ||
                                                           dst!=D3DBLEND_INVSRCALPHA))) return;
     Com<IDirect3DVertexShader9> vs;

@@ -511,6 +511,13 @@ int main(int argc, char **argv) {
             D3DRECT moon{LONG(W/2-30+moonShift),50,LONG(W/2+30+moonShift),110};
             d->Clear(1,&moon,D3DCLEAR_TARGET,0xffd0e8ff,1,0);
         }
+        if (swapHudDepth) {
+            Com<IDirect3DSurface9> world;
+            if (FAILED(d->GetDepthStencilSurface(world.out())) ||
+                FAILED(d->SetDepthStencilSurface(nullptr))) return false;
+            fx.sceneFX().observe(settings);
+            if (FAILED(d->SetDepthStencilSurface(world))) return false;
+        }
         fx.sceneFX().observe(settings);
         if (horizonCube)
             fx.sceneFX().skyEnvironment(fogSky);
@@ -1434,6 +1441,9 @@ int main(int argc, char **argv) {
     CHECK(render()); const auto pavingOn=Read(d);
     printf("Paving reflection pixels: %u\n",Difference(pavingOff,pavingOn));
     CHECK(Difference(pavingOff,pavingOn)>100);
+    surfaceTerrainAlpha=true;
+    CHECK(render() && Difference(pavingOff,Read(d))>100);
+    surfaceTerrainAlpha=false;
     unsigned reflectedBlue=0;
     for(UINT y=145;y<H;++y)for(UINT x=0;x<W;++x) {
         const auto a=pavingOff[y*W+x],b=pavingOn[y*W+x];

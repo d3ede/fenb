@@ -922,7 +922,7 @@ UiText SceneNotice(Runtime &r, int item) {
     const auto status = r.sceneStatus();
     if (!effect.enabled || !(r.settings.*effect.enabled) || !r.settings.enabled)
         return UiText::None;
-    if ((item == 0 || item == 3 || item == 5 || item == 9) && !status.depth)
+    if ((item == 0 || item == 3 || item == 5 || item == 6 || item == 7 || item == 9) && !status.depth)
         return UiText::SceneDepthUnavailable;
     if (item == 4 && !status.sky)
         return UiText::SkyNotDetected;

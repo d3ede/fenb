@@ -79,19 +79,31 @@ class DepthCopy {
     };
     IDirect3DDevice9 *device_;
     std::shared_ptr<Backend> backend_;
-    bool tried_ = false, attempted_ = false, ready_ = false;
+    bool attempted_ = false, ready_ = false;
     bool sourceRegistered_ = false, destinationRegistered_ = false;
-    bool disabled_ = false;
+    ULONGLONG retryAfter_ = 0;
+    bool retry(const char *reason) {
+        invalidate();
+        attempted_ = true;
+        retryAfter_ = GetTickCount64() + 2000;
+        Log(reason);
+        return false;
+    }
     Com<IDirect3DSurface9> source_;
     Com<IDirect3DTexture9> texture_;
     UINT width_ = 0, height_ = 0;
     unsigned bits_ = 16;
     bool driver() {
-        if (!tried_) {
-            tried_ = true;
+        if (!backend_) {
             backend_ = Backend::get();
+            if (!backend_) {
+                // Initialization can precede driver availability during startup.
+                // Keep unsupported systems off the per-frame initialization path.
+                retryAfter_ = GetTickCount64() + 30000;
+                return false;
+            }
         }
-        return backend_ != nullptr;
+        return true;
     }
 
   public:
@@ -100,7 +112,7 @@ class DepthCopy {
         invalidate();
     }
     void invalidate() {
-        disabled_ = false;
+        retryAfter_ = 0;
         if (sourceRegistered_)
             backend_->release(source_);
         if (destinationRegistered_)
@@ -117,8 +129,10 @@ class DepthCopy {
             invalidate();
     }
     bool capture(UINT width, UINT height, IDirect3DSurface9 *worldSource = nullptr) {
-        if (disabled_)
-            return false;
+        if (retryAfter_) {
+            if (GetTickCount64() < retryAfter_) return false;
+            retryAfter_ = 0;
+        }
         if (attempted_)
             return ready_;
         attempted_ = true;
@@ -137,18 +151,14 @@ class DepthCopy {
             if (FAILED(device_->CreateTexture(width, height, 1, D3DUSAGE_DEPTHSTENCIL,
                                               D3DFORMAT(MAKEFOURCC('I', 'N', 'T', 'Z')), D3DPOOL_DEFAULT,
                                               texture_.out(), nullptr))) {
-                disabled_ = true;
-                return false;
+                return retry("Depth: INTZ allocation failed, retrying in two seconds.");
             }
             source_.p = source.p;
             source_->AddRef();
             sourceRegistered_ = backend_->acquire(source_);
             destinationRegistered_ = backend_->acquire(texture_);
             if (!sourceRegistered_ || !destinationRegistered_) {
-                invalidate();
-                attempted_ = true;
-                disabled_ = true;
-                return false;
+                return retry("Depth: NVIDIA registration failed, retrying in two seconds.");
             }
             width_ = width;
             height_ = height;
@@ -163,7 +173,7 @@ class DepthCopy {
         if (worldSource && FAILED(device_->SetDepthStencilSurface(source_)))
             return false;
         ready_ = backend_->copy(device_, source_, nullptr, texture_, nullptr, D3DTEXF_NONE) == 0;
-        return ready_;
+        return ready_ || retry("Depth: NVIDIA resolve failed, refreshing registrations in two seconds.");
     }
     IDirect3DTexture9 *texture() const {
         return ready_ ? texture_.p : nullptr;
