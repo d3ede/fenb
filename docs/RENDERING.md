@@ -226,8 +226,10 @@ This additional receiver is limited to Flaris with Snowdrifts enabled; paving,
 water, steep slopes and solid contacts remain masked. The native ambient
 and directional light colors apply without a minimum brightness, an added
 directional fill term or gray conversion. Surface normals combine the bank
-profile with the captured hillside slope, and the restrained snow albedo
-adapts to the local ground palette. Four neighboring terrain samples lower
+profile with the captured hillside slope. Snow uses a consistent white albedo
+with a restrained blue tint; it does not inherit the ground texture's hue or
+brightness. Native ambient light, directional light and fog still apply.
+Four neighboring terrain samples lower
 boundary vertices before missing ground is clipped. Valid banks follow local
 terrain even when it differs from their origin by more than 4.5 height units;
 the old origin-height cutoff could leave floating shelves on hillsides.

@@ -375,8 +375,7 @@ DriftOutput SnowDriftVS(DriftInput i) {
 
 float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float2 uv=DriftUV(i.world.xz);
-    float4 groundColor;
-    float4 surface=Surface(uv,groundColor);
+    float4 surface=Surface(uv);
     float depth=i.shape.x;
     clip(min(uv,1-uv));
     // Discard fragments which interpolate across a discontinuity in the terrain map.
@@ -395,10 +394,5 @@ float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*diffuse;
     float3 light=lerp(float3(.88,.90,.93),float3(.92,.935,.95),diffuse)*saturate(sceneLight);
     float3 snow=saturate(light*(.99+.027*softness+.039*grains*grainFade));
-    if(GroundControl.y>.5&&GroundControl.x>.5){
-        float groundLight=max(.08,dot(groundColor.rgb,float3(.2126,.7152,.0722)));
-        float3 materialTint=clamp(groundColor.rgb/groundLight,.88,1.12);
-        snow*=lerp(1,materialTint,.65)*lerp(.88,1,saturate(groundLight));
-    }
     return float4(lerp(FogColor.rgb,snow,i.shape.z),alpha);
 }

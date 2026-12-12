@@ -1028,6 +1028,37 @@ int main(int argc,char **argv){
     // The existing MSAA fixture permits localized resolve/raster differences.
     printf("Repeated snow frame: %zu changed pixels above eight levels.\n",driftChanges);
     CHECK(driftChanges<=(msaa?drifts.size()/500:0));
+    // Opaque bank interiors must retain the same color over green and brown
+    // ground. Probe the actual snow geometry, excluding its blended fringe.
+    {
+        Com<IDirect3DTexture9> brown;
+        CHECK(SUCCEEDED(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,brown.out(),nullptr)));
+        D3DLOCKED_RECT lock{};CHECK(SUCCEEDED(brown->LockRect(0,&lock,nullptr,0)));
+        *static_cast<DWORD *>(lock.pBits)=0xffb56b38;CHECK(SUCCEEDED(brown->UnlockRect(0)));
+        const DWORD kind=1;CHECK(SUCCEEDED(brown->SetPrivateData(GrassTag,&kind,sizeof(kind),0)));
+        std::swap(art.p,brown.p);const auto overBrown=render(true);
+        const char source[]=R"(
+            float4 main(float4 shape:TEXCOORD1):COLOR0 {
+                clip(shape.x-.2);clip(shape.y-.999);return float4(1,0,1,1);
+            })";
+        const auto compiler=LoadLibraryExW(L"d3dcompiler_47.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);CHECK(compiler);
+        const auto compile=reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(compiler,"D3DCompile"));CHECK(compile);
+        Com<ID3DBlob> code,errors;
+        CHECK(SUCCEEDED(compile(source,sizeof(source)-1,nullptr,nullptr,nullptr,"main","ps_3_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.out(),errors.out())));
+        Com<IDirect3DPixelShader9> probe;
+        CHECK(SUCCEEDED(d->CreatePixelShader(static_cast<const DWORD *>(code->GetBufferPointer()),probe.out())));
+        code.out();errors.out();FreeLibrary(compiler);
+        GrassFXFixture::swapSnowProgram(grass,probe);const auto mask=render(true);
+        GrassFXFixture::swapSnowProgram(grass,probe);std::swap(art.p,brown.p);
+        size_t samples=0,changed=0;
+        for(size_t i=0;i<mask.size();++i)if((mask[i]&0xffffff)==0xff00ff){
+            ++samples;unsigned difference=0;
+            for(unsigned shift:{0u,8u,16u})difference=std::max(difference,unsigned(std::abs(int((overBrown[i]>>shift)&255)-int((repeatedDrifts[i]>>shift)&255))));
+            changed+=difference>6;
+        }
+        printf("Snow ground-color independence: samples=%zu changed=%zu\n",samples,changed);
+        CHECK(samples>1000&&changed==0);
+    }
     // Both snowy ground cover passes must retain native blue night lighting,
     // including ambient levels below the old 0.12 gray floor.
     lightingCase=2;const auto nightDrifts=render(true);
