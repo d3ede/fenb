@@ -1,6 +1,7 @@
 sampler2D Depth : register(s0);
 sampler2D Normals : register(s1);
 float4 EyeTime : register(c0);
+float4 ProjectionOffset : register(c23);
 float4 Camera : register(c1);
 float4 Viewport : register(c2);
 row_major float4x4 View : register(c3);
@@ -37,7 +38,7 @@ float4 CausticFieldPS(float2 uv:TEXCOORD0):COLOR0 {
     float raw=tex2Dlod(Depth,float4(uv,0,0)).r;
     float z=Camera.w/min(-.000001,raw-Camera.z);
     float2 ndc=((uv-Viewport.xy)/Viewport.zw)*float2(2,-2)+float2(-1,1);
-    float3 pointView=float3(ndc/Camera.xy,1)*z;
+    float3 pointView=float3((ndc-ProjectionOffset.xy)/Camera.xy,1)*z;
     float3 relative=mul((float3x3)View,pointView);
     float3 world=relative+EyeTime.xyz;
     float3 receiver=cross(ddx(relative),ddy(relative));

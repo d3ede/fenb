@@ -53,7 +53,7 @@ float4 ResolveReflection(float2 hitUV,float3 start,float3 direction,float minimu
     float2 gradient=float2(errors.x<=errors.y?slopes.x:slopes.y,errors.z<=errors.w?slopes.z:slopes.w);
     gradient=lerp(gradient,float2((outer.y-outer.x)*.25,(outer.w-outer.z)*.25),
                   float2(max(errors.x,errors.y),max(errors.z,errors.w))<quantum*3);
-    float2 ndc=(hitUV-Screen.xy*.5-Viewport.xy)/Viewport.zw*2-1;
+    float2 ndc=(hitUV-Screen.xy*.5-Viewport.xy)/Viewport.zw*2-1-ProjectionOffset.xy*float2(1,-1);
     float2 scaled=gradient/Screen.xy*Viewport.zw*.5;
     float3 plane=float3(scaled*Camera.xy*float2(1,-1),hitRaw-Camera.z-dot(scaled,ndc));
     float denominator=dot(plane,direction);

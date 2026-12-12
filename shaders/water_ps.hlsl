@@ -24,6 +24,7 @@ float4 BodyAmbient : register(c18);
 float4 BodyDiffuse : register(c19);
 float4 Subsurface : register(c20);
 float4 ReflectionControl : register(c21); // ray start, depth tolerance, confidence floor, refinements
+float4 ProjectionOffset : register(c23);
 float4 ReflectionTarget : register(c22); // inverse trace dimensions
 
 float DepthZ(float2 uv) {
@@ -33,11 +34,11 @@ float DepthZ(float2 uv) {
 float3 ViewPoint(float2 uv,float z) {
     // DX9 raster centers are integer screen coordinates; texture centers are +0.5.
     float2 ndc=((uv-Screen.xy*.5-Viewport.xy)/Viewport.zw)*float2(2,-2)+float2(-1,1);
-    return float3(ndc/Camera.xy,1)*z;
+    return float3((ndc-ProjectionOffset.xy)/Camera.xy,1)*z;
 }
 float3 WorldPoint(float3 p) { return EyeTime.xyz+mul((float3x3)View,p); }
 float2 ProjectUV(float3 p) {
-    return ((p.xy*Camera.xy/p.z)*float2(.5,-.5)+.5)*Viewport.zw+Viewport.xy+Screen.xy*.5;
+    return ((p.xy*Camera.xy/p.z+ProjectionOffset.xy)*float2(.5,-.5)+.5)*Viewport.zw+Viewport.xy+Screen.xy*.5;
 }
 float4 WaterPS(float2 uv:TEXCOORD0,float3 relative:TEXCOORD1,float3 normal:TEXCOORD2,float fogDepth:TEXCOORD3,float4 color:COLOR0,float2 pixel:VPOS):COLOR0 {
     float t=EyeTime.w*Sun.w;

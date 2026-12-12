@@ -214,7 +214,7 @@ void SceneFX::observe(const Settings &s) {
     D3DMATRIX v{}, p{};
     if (FAILED(device_->GetTransform(D3DTS_VIEW, &v)) ||
         FAILED(device_->GetTransform(D3DTS_PROJECTION, &p)) || std::abs(p._34 - 1) > .001f ||
-        std::abs(p._44) > .001f || std::abs(p._31) + std::abs(p._32) > .001f || p._11 <= 0 || p._22 <= 0)
+        std::abs(p._44) > .001f || !std::isfinite(p._31) || !std::isfinite(p._32) || p._11 <= 0 || p._22 <= 0)
         return;
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) {
@@ -482,6 +482,10 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         device_->SetTexture(7, nullptr);
     }
     const float w = float(output_.width), h = float(output_.height);
+    const float projectionOffset[] = {
+        (viewport_.X + projection_._31 * viewport_.Width * .5f) / w,
+        (viewport_.Y - projection_._32 * viewport_.Height * .5f) / h, 0, 0};
+    device_->SetPixelShaderConstantF(64, projectionOffset, 1);
     float c[20][4]{};
     c[0][0] = projection_._11;
     c[0][1] = projection_._22;
@@ -517,8 +521,8 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         for (int j = 0; j < 3; ++j)
             viewSun[i] += dir[j] * view_.m[j][i];
     if (sunValid_ && dir[1] > 0 && viewSun[2] > .05f) {
-        c[8][0] = (viewSun[0] * projection_._11 / viewSun[2] * .5f + .5f) * c[1][2] + c[1][0];
-        c[8][1] = (-viewSun[1] * projection_._22 / viewSun[2] * .5f + .5f) * c[1][3] + c[1][1];
+        c[8][0] = ((viewSun[0] * projection_._11 / viewSun[2] + projection_._31) * .5f + .5f) * c[1][2] + c[1][0];
+        c[8][1] = (-(viewSun[1] * projection_._22 / viewSun[2] + projection_._32) * .5f + .5f) * c[1][3] + c[1][1];
         c[8][2] = Daylight(sun_.Diffuse);
         sunOnScreen_ = c[8][2] > .01f && c[8][0] >= c[1][0] && c[8][0] <= c[1][0] + c[1][2] &&
                        c[8][1] >= c[1][1] && c[8][1] <= c[1][1] + c[1][3];

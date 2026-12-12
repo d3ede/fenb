@@ -1491,6 +1491,22 @@ int main(int argc, char **argv) {
     CHECK(pavingOn[50*W+20]==pavingOff[50*W+20]);
     CHECK(Save(pavingOff,L"build/surface-reflections-off.bmp"));
     CHECK(Save(pavingOn,L"build/surface-reflections-on.bmp"));
+    // Off-center perspective used by the alternative camera.
+    projection._32=-.18f;
+    settings.surfaceReflections=false;
+    CHECK(render()); const auto shiftedOff=Read(d);
+    settings.surfaceReflections=true;
+    CHECK(render() && fx.sceneFX().depthReady());
+    const auto shiftedOn=Read(d);
+    unsigned shiftedBlue=0;
+    for(UINT y=145;y<H;++y)for(UINT x=0;x<W;++x) {
+        const auto a=shiftedOff[y*W+x],b=shiftedOn[y*W+x];
+        shiftedBlue+=int(b&255)>int(a&255)+4 && int((a>>16)&255)>int((b>>16)&255)+2;
+    }
+    printf("Off-center paving reflection: %u pixels\n",shiftedBlue);
+    CHECK(shiftedBlue>200);
+    projection._32=0;
+    CHECK(render());
     auto maximumDelta=[](const auto &a,const auto &b) {
         unsigned maximum=0;
         for(size_t i=0;i<a.size();++i)for(unsigned shift:{0u,8u,16u})

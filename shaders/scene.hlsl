@@ -15,6 +15,7 @@ float4 DepthPrecision : register(c60); // quantum, mask available, quantum / abs
 float4 PuddleControls : register(c61); // accumulated rain, world size, coverage, reflection strength
 float4 PuddleMaterial : register(c62); // material coverage, 0 city / 1 grass / 2 soil, grass coverage
 float4 PuddleWeather : register(c63); // seconds, rain, ripple strength
+float4 ProjectionOffset : register(c64); // shifted viewport origin for off-center perspective
 float4 Camera : register(c0);
 float4 Viewport : register(c1);
 float4 Texel : register(c2);
@@ -46,7 +47,7 @@ float RawDepth(float2 uv) {return tex2Dlod(Depth,float4(DepthUV(uv),0,0)).r;}
 float Z(float2 uv) {return min(10000,Camera.w/min(-.000001,RawDepth(uv)-Camera.z));}
 float3 Point(float2 uv,float z) {
     uv=DepthUV(uv)-Texel.xy*.5;
-    float2 ndc=(uv-Viewport.xy)/Viewport.zw*float2(2,-2)+float2(-1,1);
+    float2 ndc=(uv-ProjectionOffset.xy)/Viewport.zw*float2(2,-2)+float2(-1,1);
     return float3(ndc/Camera.xy,1)*z;
 }
 float DepthUncertainty(float z) {
@@ -627,7 +628,7 @@ float4 SurfaceMaskPS(float2 blendUV:TEXCOORD0,float depth:TEXCOORD1,float3 world
  return float4(response,world.y*(receiver/depth),coverage);
 }
 float2 SurfaceProject(float3 p) {
- return (p.xy*Camera.xy/p.z*float2(.5,-.5)+.5)*Viewport.zw+Viewport.xy+Texel.xy*.5;
+ return (p.xy*Camera.xy/p.z*float2(.5,-.5)+.5)*Viewport.zw+ProjectionOffset.xy+Texel.xy*.5;
 }
 float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
  float4 base=tex2D(Image,uv),material=tex2Dlod(AO,float4(DepthUV(uv),0,0));

@@ -438,6 +438,7 @@ bool WaterFX::prepareCaustics(const Settings &s, const D3DMATRIX &view, const fl
         FAILED(device_->SetPixelShader(causticShader_)) ||
         FAILED(device_->SetPixelShaderConstantF(0, eye, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(1, camera, 1)) ||
+        FAILED(device_->SetPixelShaderConstantF(23, camera + 4, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(2, viewport, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(3, &view.m[0][0], 4)) ||
         FAILED(device_->SetPixelShaderConstantF(7, waves, 1)) ||
@@ -535,7 +536,7 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
     float detail[] = {s.waterTexture, s.waterWaves, s.waterLength, environment ? 1.f : 0.f};
     const auto &projection = matrices[2];
     bool perspective = std::abs(projection._34 - 1) < .001f && std::abs(projection._44) < .001f &&
-                       std::abs(projection._31) + std::abs(projection._32) < .001f && projection._11 > 0 &&
+                       std::isfinite(projection._31) && std::isfinite(projection._32) && projection._11 > 0 &&
                        projection._22 > 0;
     bool depth = refract && perspective && (s.waterDepth > 0 || worldSSR > 0 || s.waterCaustics > 0) &&
                  depth_.capture(sceneWidth_, sceneHeight_);
@@ -576,7 +577,8 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
     }
     if (!traceReady_)
         optics[3] = 0;
-    float camera[] = {projection._11, projection._22, projection._33, projection._43};
+    const float camera[] = {projection._11, projection._22, projection._33, projection._43,
+                            projection._31, projection._32, 0, 0};
     D3DVIEWPORT9 viewport{};
     device_->GetViewport(&viewport);
     float viewportUV[] = {viewport.X * screen[0], viewport.Y * screen[1], viewport.Width * screen[0],
@@ -668,6 +670,7 @@ bool WaterFX::begin(const Settings &s, UINT upStride) {
         FAILED(device_->SetPixelShaderConstantF(10, &matrices[1].m[0][0], 4)) ||
         FAILED(device_->SetPixelShaderConstantF(14, optics, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(15, camera, 1)) ||
+        FAILED(device_->SetPixelShaderConstantF(23, camera + 4, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(16, viewportUV, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(17, trace, 1)) ||
         FAILED(device_->SetPixelShaderConstantF(18, ambient, 1)) ||
