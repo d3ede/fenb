@@ -340,6 +340,42 @@ int main(int argc, char **argv) {
             CHECK(CharacterLight::intensity(level,2)>CharacterLight::intensity(level-1,2));
         CHECK(CharacterLight::intensity(21,2)==CharacterLight::intensity(20,2));
         CHECK(CharacterLight::intensity(20,2)<.46f);
+        CharacterLightFilter filter;
+        const float eye[]={8400,100,3600};
+        CharacterLight armor{{0,1,10},{0,.4f,1},.3f,7};
+        CharacterLight weapon{{.5f,.7f,10},{1,.1f,0},.3f,8};
+        filter.add(armor);
+        armor.position[0]=.2f;
+        filter.add(armor);
+        filter.add(weapon);
+        filter.resolve(id,eye,1000);
+        CHECK(filter.count==2 && std::abs(filter.lights[0].position[0]-.1f)<.001f);
+        filter.beginFrame();
+        const float moved[]={8401,100,3600};
+        filter.resolve(id,moved,1030);
+        CHECK(filter.count==2 && filter.lights[0].power==.3f);
+        CHECK(std::abs(filter.lights[0].position[0]+.9f)<.001f);
+        filter.beginFrame();
+        armor.position[0]=0;
+        armor.power=.1f;
+        filter.add(armor);
+        filter.resolve(id,moved,1090);
+        CHECK(filter.count==2 && filter.lights[0].power>.1f && filter.lights[0].power<.3f);
+        CHECK(std::abs(filter.lights[0].position[0])<.101f);
+        CHECK(filter.lights[1].power>0 && filter.lights[1].power<.3f);
+        filter.beginFrame();
+        filter.resolve(id,moved,1300);
+        CHECK(!filter.count);
+        for(int i=0;i<8;++i) {
+            weapon.position[0]=6.f+i*2;
+            weapon.position[2]=8;
+            filter.add(weapon);
+        }
+        filter.add(armor);
+        CHECK(filter.count==8 && filter.lights[7].kind==7);
+        filter.clear();
+        filter.resolve(id,moved,1301);
+        CHECK(!filter.count);
         settings=original;
         material(tag);
     }

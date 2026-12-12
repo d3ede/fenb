@@ -116,13 +116,16 @@ class SfxFX {
         particle_buffer::Snapshot snapshot;
         const auto buffered = draw.buffered;
         lightPuffs_.clear();
-        const bool available = draw.data || particle_buffer::read(device_, buffered, draw, snapshot);
-        if (!available || !refinement_trail::extract(draw, fvf, worldView, {1,1,1,1}, lightPuffs_)) {
+        const bool fan = !buffered.indexed && !buffered.first && buffered.primitives == 2 &&
+                         buffered.type == D3DPT_TRIANGLEFAN;
+        // The native armor fan carries only XYZ and UVs. Its corners rotate
+        // with the camera. Use the emitter transform even on a readable upload.
+        const bool armorFan = kind==7 && fvf==0x102 && fan;
+        if (armorFan || (!draw.data && !particle_buffer::read(device_, buffered, draw, snapshot)) ||
+            !refinement_trail::extract(draw, fvf, worldView, {1,1,1,1}, lightPuffs_)) {
             // Native XYZ/TEX1 fans have no vertex tint. The world matrix
             // places the emitter even when its WRITEONLY upload was missed
             // or cropped UVs prevent reconstructing the full trail quad.
-            const bool fan = !buffered.indexed && !buffered.first && buffered.primitives == 2 &&
-                             buffered.type == D3DPT_TRIANGLEFAN;
             const bool ribbon = kind == 9 && draw.data && draw.type == D3DPT_TRIANGLESTRIP &&
                                 draw.primitives == 40 && draw.stride == 20;
             if (fvf != 0x102 || (!fan && !ribbon)) return;
@@ -135,7 +138,18 @@ class SfxFX {
         DWORD tag = 0xffffff, bytes = sizeof(tag);
         texture->GetPrivateData(GlowTag, &tag, &bytes);
         for (const auto &p : lightPuffs_) {
-            if (p.position.z <= 0) continue;
+            auto position = p.position;
+            const auto *context = native_refinement::current;
+            if (kind==7 && context && context->hasOrigin) {
+                const auto *o = context->origin;
+                const auto head = refinement_trail::transform({o[0],o[1],o[2]},view_);
+                // Ignore old trail particles left far behind a moving actor.
+                if (refinement_trail::finite(head)) {
+                    if (refinement_trail::length(head-position)>=4.f) continue;
+                    position=head;
+                }
+            }
+            if (position.z <= 0) continue;
             auto stage = [&](int i, float op, float a, float b) {
                 auto arg = [&](int key) {
                     const float art = i == 3 ? 1.f : float((tag >> (16-8*i)) & 255) / 255;
@@ -155,23 +169,11 @@ class SfxFX {
             const float level = tier ? float(10+tier) : 20.f*peak;
             const float power = CharacterLight::intensity(level,s.sfxAura)*fade*(tier ? peak : 1.f);
             if (power <= light.power || peak <= 0) continue;
-            light = {{p.position.x,p.position.y,p.position.z}, {}, power, kind == 7 ? 7u : 8u};
+            light = {{position.x,position.y,position.z}, {}, power, kind == 7 ? 7u : 8u};
             const float weapon[] = {s.sfxWeaponR, s.sfxWeaponG, s.sfxWeaponB};
             for (int i=0;i<3;++i)
                 light.color[i] = kind == 9 && s.sfxWeaponCustomColor ? weapon[i] :
                                  c[10][2] ? c[7][i] : rgb[i]/peak;
-            // Keep the light on the actor while older mist particles trail behind.
-            const auto *context = native_refinement::current;
-            if (light.kind==7 && context && context->hasOrigin) {
-                const auto *o = context->origin;
-                const auto head = refinement_trail::transform({o[0],o[1],o[2]},view_);
-                if (refinement_trail::finite(head) && head.z>0 &&
-                    refinement_trail::length(head-p.position)<4.f) {
-                    light.position[0]=head.x;
-                    light.position[1]=head.y;
-                    light.position[2]=head.z;
-                }
-            }
         }
     }
     Com<IDirect3DTexture9> background_;

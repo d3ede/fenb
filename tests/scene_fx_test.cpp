@@ -1255,6 +1255,8 @@ int main(int argc, char **argv) {
     planeOnly=true;
     CHECK(render());
     auto characterOff=Read(d);
+    const auto beforeCharacter=settings;
+    settings.characterLights=settings.sfx=true;
     character=true;
     CHECK(render() && fx.sceneFX().lightCount()==1);
     auto characterOn=Read(d);
@@ -1271,6 +1273,7 @@ int main(int argc, char **argv) {
     CHECK(Difference(Read(d),characterOff)>100);
     fullNativeLights=false;
     character=false;
+    settings.characterLights=false;
     CHECK(render() && fx.sceneFX().lightCount()==0);
     const auto afterCharacter=Read(d);
     unsigned residual=0;
@@ -1279,6 +1282,7 @@ int main(int argc, char **argv) {
             residual+=abs(int((afterCharacter[i]>>shift)&255)-int((characterOff[i]>>shift)&255));
     printf("Character light blue gain=%d red gain=%d residual=%u\n",blueGain,redGain,residual);
     CHECK(residual==0 || (pp.MultiSampleType && residual<unsigned(blueGain)/10));
+    settings=beforeCharacter;
     planeOnly=false;
     emit=true;
     CHECK(render());

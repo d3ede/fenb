@@ -96,10 +96,12 @@ void SceneFX::beginFrame() {
     mirrorCount_ = mirrorTriangles_ = 0;
     mirrorReady_ = mirrorFailed_ = false;
     lights_ = glows_ = emitterDraws_ = 0;
+    characterFilter_.beginFrame();
     ++sourceFrame_;
     depth_.beginFrame(true);
 }
 void SceneFX::invalidate() {
+    characterFilter_.clear();
     releaseMirror();
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
@@ -157,6 +159,7 @@ void SceneFX::invalidate() {
     beginFrame();
 }
 void SceneFX::releasePost() {
+    characterFilter_.clear();
     releaseMirror();
     terrainCloudCoverage_.clear();
     surfaceCommands_.clear();
@@ -307,33 +310,7 @@ void SceneFX::observe(const Settings &s) {
         }
 }
 void SceneFX::addCharacterLight(const CharacterLight &light) {
-    if (!camera_ || light.power <= 0) return;
-    unsigned slot = glows_, farthest = 8;
-    float farZ = light.position[2];
-    for (unsigned i=0; i<glows_; ++i) {
-        if (glowPositions_[i][2] > farZ) { farZ = glowPositions_[i][2]; farthest = i; }
-        if (characterKinds_[i] != light.kind) continue;
-        float distance = 0;
-        for (int axis=0; axis<3; ++axis) {
-            const float d = glowPositions_[i][axis] - light.position[axis];
-            distance += d*d;
-        }
-        if (distance > 2.25f) continue;
-        // Layered glows from one item must not add their brightness together.
-        if (glowColors_[i][3] >= light.power) return;
-        slot = i;
-        break;
-    }
-    if (slot == 8) slot = farthest;
-    if (slot == 8) return;
-    if (slot == glows_) ++glows_;
-    characterKinds_[slot] = light.kind;
-    for (int i=0; i<3; ++i) {
-        glowPositions_[slot][i] = light.position[i];
-        glowColors_[slot][i] = light.color[i]*light.power;
-    }
-    glowPositions_[slot][3] = 2.2f + 3.f*light.power;
-    glowColors_[slot][3] = light.power;
+    if (camera_) characterFilter_.add(light);
 }
 bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.fog) {
@@ -361,6 +338,23 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         sourceOriginValid_ = false;
     }
     const auto now = GetTickCount64();
+    if (!camera_ || !s.localLighting || !s.characterLights || !s.sfx || s.sfxAura<=0)
+        characterFilter_.clear();
+    else
+        characterFilter_.resolve(view_,eye_,now);
+    glows_=characterFilter_.count;
+    for (unsigned slot=0; slot<glows_; ++slot) {
+        const auto &light=characterFilter_.lights[slot];
+        const bool armor=light.kind==7;
+        // Body particles sit higher than weapon particles. Give the aura
+        // a wider footprint without raising the elemental intensity cap.
+        for (int i=0; i<3; ++i) {
+            glowPositions_[slot][i]=light.position[i];
+            glowColors_[slot][i]=light.color[i]*light.power*(armor?1.32f:1.f);
+        }
+        glowPositions_[slot][3]=(armor?2.85f:2.2f)+3.f*light.power;
+        glowColors_[slot][3]=light.power;
+    }
     float life[8][4]{};
     for (unsigned i = 0; i < 32; ++i) {
         const auto age = now - sources_[i].seen;
