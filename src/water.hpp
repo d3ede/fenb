@@ -32,6 +32,7 @@ class WaterFX {
 #endif
     friend struct WaterFXFixture;
     IDirect3DDevice9 *device_;
+    uint32_t worldId_ = 0;
     Com<IDirect3DVertexShader9> vs_;
     Com<IDirect3DPixelShader9> ps_;
     Com<IDirect3DPixelShader9> waterV2PS_;
@@ -93,7 +94,9 @@ class WaterFX {
     }
     void captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, SceneFX *sky = nullptr,
                             const Settings *settings = nullptr);
-    void beginFrame(bool refraction = true, bool sky = true, bool depth = true, bool caustics = true,bool ice=false) {
+    void beginFrame(bool refraction = true, bool sky = true, bool depth = true, bool caustics = true,
+                    bool ice = false, uint32_t worldId = 0) {
+        worldId_ = worldId;
         reflectionCleared_ = false;
         sceneAttempted_ = sceneReady_ = false;
         causticAttempted_ = causticReady_ = false;

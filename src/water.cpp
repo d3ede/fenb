@@ -503,14 +503,14 @@ bool WaterFX::prepareCaustics(const Settings &s, const D3DMATRIX &view, const fl
     causticReady_ = SUCCEEDED(device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex)));
     return causticReady_;
 }
-// The approved river study is independent of every manual water slider.
+// WaterFX 2.0 stays independent of every manual water slider.
 static const Settings &RiverPreset() {
     static const Settings preset = [] {
         Settings p;
-        p.waterWaves = .08f;
+        p.waterWaves = .042f;
         p.waterLength = 7.25f;
         p.waterSpeed = 1.05f;
-        p.waterRipples = .52f;
+        p.waterRipples = .31f;
         p.waterRippleScale = 1.35f;
         p.waterOpacity = 1;
         p.waterSky = .74f;
@@ -520,7 +520,7 @@ static const Settings &RiverPreset() {
         p.waterTexture = 0;
         p.waterDepth = 2;
         p.waterShore = 2.35f;
-        p.waterCaustics = .32f;
+        p.waterCaustics = .12f;
         p.waterCausticScale = 2;
         p.waterReflectionMethod = 0;
         return p;
@@ -717,7 +717,7 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
         auto *mirror = scene ? scene->riverReflection() : nullptr;
         const float warmth = std::clamp(std::max(fogColor[0] - fogColor[2],
             lit ? lightColor[0] - lightColor[2] : 0.f) * 2.4f, 0.f, 1.f);
-        const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? 1.f : 0.f, 0};
+        const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? 1.f : 0.f, float(worldId_)};
         if (FAILED(device_->SetTexture(6, mirror)) ||
             FAILED(device_->SetTexture(7, mirror ? scene->riverPlane() : nullptr)) ||
             FAILED(device_->SetTexture(8, riverSkyReady_ ? riverSky_.p : nullptr)) ||

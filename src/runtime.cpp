@@ -263,7 +263,8 @@ void Runtime::resetFrame() {
     uint64_t worldKey=0;
     const bool planarPaving = effectsEnabled && settings.sceneQuality && settings.surfaceReflections &&
                               settings.surfaceStrength > 0;
-    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving) &&
+    const bool coastalWater = effectsEnabled && settings.waterV2 && !settings.iceWater;
+    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving || coastalWater) &&
                            environment_.playerPosition(player, &worldKey);
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
@@ -287,7 +288,8 @@ void Runtime::resetFrame() {
                            (settings.enabled && (settings.fog || settings.surfaceReflections || settings.puddles) && !compare),
                        waterEnabled &&
                            (settings.waterV2 || settings.waterDepth > 0 || settings.waterSSR > 0 || settings.waterCaustics > 0),
-                       waterEnabled && (settings.waterV2 || settings.waterCaustics > 0),iceEnabled);
+                       waterEnabled && (settings.waterV2 || settings.waterCaustics > 0),iceEnabled,
+                       coastalWater ? uint32_t(worldKey) : 0);
     Drop(sceneBackbuffer_);
     drawTarget_ = nullptr;
     sawWorld_ = hudStarted_ = sawScreenSpace_ = false;

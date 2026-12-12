@@ -204,8 +204,10 @@ int main(int argc, char **argv) {
     bool translatedScene = false;
     bool bakedScene = false, distantWall = false;
     bool cutoutFoliage = false;
+    uint32_t waterWorld = 0;
+    float level = 100;
     auto render = [&](float floorY, bool wall, bool replace) {
-        water.beginFrame(!settings.iceWater, true, !settings.iceWater, settings.waterCaustics > 0, settings.iceWater);
+        water.beginFrame(!settings.iceWater, true, !settings.iceWater, settings.waterCaustics > 0, settings.iceWater, waterWorld);
         d->SetRenderState(D3DRS_ZENABLE, TRUE);
         d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
         d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
@@ -218,16 +220,16 @@ int main(int argc, char **argv) {
         if (translatedScene || bakedScene) {
             if (!bakedScene) {
                 sceneWorld._41 = 7000;
-                sceneWorld._42 = 100;
+                sceneWorld._42 = level;
                 sceneWorld._43 = 3300;
             }
             for (int axis = 0; axis < 3; ++axis)
                 sceneView.m[3][axis] -=
-                    7000 * view.m[0][axis] + 100 * view.m[1][axis] + 3300 * view.m[2][axis];
+                    7000 * view.m[0][axis] + level * view.m[1][axis] + 3300 * view.m[2][axis];
         }
         auto bake = [&](auto &list) {
             if (bakedScene) for (auto &vertex : list) {
-                vertex.x += 7000; vertex.y += 100; vertex.z += 3300;
+                vertex.x += 7000; vertex.y += level; vertex.z += 3300;
             }
         };
         d->SetTransform(D3DTS_WORLD, &sceneWorld);
@@ -320,7 +322,9 @@ int main(int argc, char **argv) {
                 d->GetRenderState(D3DRS_ZWRITEENABLE, &writes);
                 float ripple[4]{};
                 d->GetPixelShaderConstantF(1, ripple, 1);
-                ok = ok && writes && ripple[0] == .52f && ripple[2] == 1;
+                float mode[4]{};
+                d->GetPixelShaderConstantF(24, mode, 1);
+                ok = ok && writes && ripple[0] == .31f && ripple[2] == 1 && mode[3] == float(waterWorld);
             }
             float optics[4]{};
             d->GetPixelShaderConstantF(14, optics, 1);
@@ -381,6 +385,23 @@ int main(int argc, char **argv) {
         unsigned reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
         CHECK(reflected>100);
+        // Compare identical submerged geometry after each world change. A cold inlet
+        // and a tropical beach must not retain the last world's color.
+        auto redSum=[&](uint32_t world, float height) {
+            waterWorld=world;
+            level=height;
+            if(!render(-8,false,true) || !render(-8,false,true))return -1.;
+            const auto pixels=ReadFrame(d);
+            if(pixels.size()!=Width*Height)return -1.;
+            double red=0;
+            for(auto pixel:pixels)red+=(pixel>>16)&255;
+            return red/pixels.size();
+        };
+        const double coral=redSum(3,115), azria=redSum(2,100);
+        const double kronna=redSum(0,109), mainland=redSum(1,109);
+        CHECK(coral>0 && kronna>0 && azria>coral+1 && mainland>kronna+1);
+        waterWorld=0;
+        level=100;
         translatedScene=false;
         settings=saved;
     }
