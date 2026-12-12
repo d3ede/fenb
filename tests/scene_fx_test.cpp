@@ -393,6 +393,7 @@ int main(int argc, char **argv) {
     bool surfaceBuffered=true, surfaceBlend=false, surfaceBadNormals=false, surfaceGradient=false;
     bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false;
     Com<IDirect3DVertexBuffer9> mirrorWall;
+    bool buriedPaving=false, raisedTrim=false;
     Com<IDirect3DTexture9> mirrorRed;
     bool pavingChecker=false;
     bool absoluteWorldVertices=false;
@@ -596,6 +597,18 @@ int main(int argc, char **argv) {
                         return surfaceBuffered?d->DrawPrimitive(D3DPT_TRIANGLELIST,first*3,end-first):
                             d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,end-first,maskFloor.data()+first*3,sizeof(PavingVertex));
                     },surfaceBuffered?SurfaceDraw{D3DPT_TRIANGLELIST,first*3,end-first}:SurfaceDraw{});
+                }
+                if(buriedPaving || raisedTrim) {
+                    // A later UP submission forces a batch boundary. Either a
+                    // buried patch or narrow raised trim covers the centre tap.
+                    for(auto &v:maskFloor) {
+                        v.y+=buriedPaving?-3.f:.35f;
+                        if(raisedTrim)v.x*=.035f;
+                    }
+                    fx.sceneFX().captureSurface(settings,[&] {
+                        return d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(maskFloor.size()/3),
+                                                  maskFloor.data(),sizeof(PavingVertex));
+                    });
                 }
                 if(surfaceInvisibleLayer) {
                     // A zero-alpha layer at another height must not replace the receiver.
@@ -1542,8 +1555,11 @@ int main(int argc, char **argv) {
         CHECK(SUCCEEDED(mirrorWall->Lock(0,0,&vertices,0)));
         memcpy(vertices,wall,sizeof(wall));
         mirrorWall->Unlock();
-        for (bool detailed : {true,false}) {
-            settings.sceneQuality=detailed;
+        unsigned baseline=0;
+        for (int pass=0;pass<4;++pass) {
+            settings.sceneQuality=pass!=3;
+            buriedPaving=pass==1;
+            raisedTrim=pass==2;
             CHECK(render());
             const auto image=Read(d);
             unsigned red=0;
@@ -1551,8 +1567,12 @@ int main(int argc, char **argv) {
                 DWORD pixel=image[y*W+x];
                 red+=int((pixel>>16)&255)>int(pixel&255)+70;
             }
-            printf("Planar-only red reflection (quality %d): %u pixels\n",int(detailed),red);
-            CHECK(detailed ? red>200 : red==0);
+            printf("Planar red reflection (quality %d, buried %d, trim %d): %u pixels\n",
+                   int(settings.sceneQuality),int(buriedPaving),int(raisedTrim),red);
+            if(pass==0){baseline=red;CHECK(red>200);}
+            if(buriedPaving)CHECK(red>=baseline*99/100);
+            if(raisedTrim)CHECK(red>baseline/2);
+            if(!settings.sceneQuality)CHECK(red==0);
         }
         mirrorWall.out();
         mirrorRed.out();

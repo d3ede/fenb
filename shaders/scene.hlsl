@@ -647,19 +647,35 @@ float4 SurfaceMaskPS(float2 blendUV:TEXCOORD0,float depth:TEXCOORD1,float3 world
  clip(coverage-.00001);
  return float4(response,world.y*(receiver/depth),coverage);
 }
-// Select one camera-relative paving height entirely on the GPU. Prefer the
-// street below the camera centre over small raised trim across the square.
+// Prefer the majority street level. A single sample crossing a step or
+// planter must not change the reflection camera for the whole square.
+float MirrorSample(int i,out float score) {
+ float2 offset=float2((i%7)-3,(i/7)-2)*float2(.137,.115);
+ float2 uv=Viewport.xy+(float2(.5,.71)+offset)*Viewport.zw;
+ float4 m=tex2Dlod(Image,float4(uv,0,0));
+ score=1-dot(offset,offset);
+ return m.r>.001 && m.a>.01 && m.g>=0 && m.b<-.04?m.b:0;
+}
 float4 MirrorPlanePS():COLOR0 {
- float best=0,plane=0;
+ float best=0,plane=0,candidate=0;
+ int votes=0,total=0;
  [loop]for(int i=0;i<35;++i) {
-  float2 offset=float2((i%7)-3,(i/7)-2)*float2(.137,.115);
-  float2 uv=Viewport.xy+(float2(.5,.71)+offset)*Viewport.zw;
-  float4 m=tex2Dlod(Image,float4(uv,0,0));
-  float score=1-dot(offset,offset);
-  if(m.r>.001 && m.a>.01 && m.g>=0 && m.b<-.04 && score>best) {
-   best=score;plane=m.b;
-  }
+  float score,height=MirrorSample(i,score);
+  if(height==0)continue;
+  if(score>best){best=score;plane=height;}
+  if(votes==0)candidate=height;
+  votes+=abs(height-candidate)<.035?1:-1;
+  ++total;
  }
+ // Verify the candidate and average small transform errors. If the street
+ // has several distinct levels with no majority, keep the central choice.
+ int count=0;
+ float sum=0;
+ [loop]for(int j=0;j<35;++j) {
+  float score,height=MirrorSample(j,score);
+  if(height<0 && abs(height-candidate)<.035){sum+=height;++count;}
+ }
+ if(count*2>total)plane=sum/max(count,1);
  return float4(plane,best,0,1);
 }
 
@@ -835,6 +851,12 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
   float3 skyStone=lerp(stone,environment,wet*.70);
   float sheen=exp(-pow(abs(worldRay.y-.277)*9.8,2))*(.5+.5*patch);
   skyStone+=float3(.98,.995,1)*wet*sheen*.23*daylight;
+  // Seen from above, stone keeps its own colour under a blue sky. Retain
+  // the sky's luminance variation and leave reflected objects independent.
+  float cool=smoothstep(.02,.17,environment.b-environment.r);
+  float overhead=smoothstep(.24,.62,worldRay.y);
+  float skyLuma=dot(skyStone,float3(.2126,.7152,.0722));
+  skyStone=lerp(skyStone,base.rgb+.72*(skyLuma-grain),cool*lerp(.14,.86,overhead));
   float3 objectStone=lerp(base.rgb*(1-.14*polish),tint,wet*.91);
   rgb=lerp(skyStone,objectStone,smoothstep(.01,.97,coverage)*.72);
   rgb+=face*wet*(float3(.054,.065,.074)+(patch-.5)*float3(.14,.125,.1)+(grain-.57)*.32);

@@ -103,7 +103,7 @@ void SceneFX::invalidate() {
     releaseMirror();
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
-    surfaceMask_.clear(); surfaceOutput_.clear();
+    surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear();
     surfaceVS_.out(); surfaceMaskPS_.out(); surfacePS_.out(); surfaceResolvePS_.out(); puddleRipplePS_.out();
     smaa_.invalidate();
     endSky();
@@ -160,7 +160,7 @@ void SceneFX::releasePost() {
     releaseMirror();
     terrainCloudCoverage_.clear();
     surfaceCommands_.clear();
-    surfaceMask_.clear(); surfaceOutput_.clear(); surfaceCaptured_ = false;
+    surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceCaptured_ = false;
     skyEnvironment_.out();
     smaa_.invalidate();
     depth_.invalidate();
@@ -203,6 +203,7 @@ size_t SceneFX::bytes() const {
     for (auto &t : emitterPosition_)
         n += t.bytes();
     n += terrainCloudArtBytes_;
+    if (surfaceMaskDepth_.p) n += size_t(surfaceMask_.width) * surfaceMask_.height * 4;
     return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes() +
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
@@ -348,7 +349,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) releaseMirror();
     if ((!s.surfaceReflections || s.surfaceStrength<=0) && !s.puddles) {
         surfaceCommands_.clear();
-        surfaceMask_.clear(); surfaceOutput_.clear(); surfaceCaptured_ = false;
+        surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceCaptured_ = false;
     }
     if (!s.localLighting) {
         for (auto &t : emitterColor_)
@@ -1142,8 +1143,12 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     D3DVIEWPORT9 vp{};
     if(FAILED(device_->GetRenderTarget(0,target.out())) || FAILED(target->GetDesc(&desc)) ||
        FAILED(device_->GetViewport(&vp)) || vp.X!=viewport_.X || vp.Y!=viewport_.Y ||
-       vp.Width!=viewport_.Width || vp.Height!=viewport_.Height ||
-       !surfaceMask_.make(device_,desc.Width,desc.Height,D3DFMT_A32B32G32R32F)) return;
+       vp.Width!=viewport_.Width || vp.Height!=viewport_.Height) return;
+    if (surfaceMask_.width != desc.Width || surfaceMask_.height != desc.Height) {
+        surfaceMaskDepth_.out();
+        surfaceMaskNeedsClear_ = true;
+    }
+    if (!surfaceMask_.make(device_,desc.Width,desc.Height,D3DFMT_A32B32G32R32F)) return;
     auto command=std::make_unique<SurfaceCommand>();
     command->draw=geometry; command->fvf=fvf; command->blend=blend!=0;
     memcpy(command->matrices,matrices,sizeof(matrices));
@@ -1196,14 +1201,26 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
 }
 bool SceneFX::beginSurfaceMask() {
     if(!surfaceMask_.surface.p || FAILED(device_->SetRenderTarget(0,surfaceMask_.surface)))return false;
+    // A lower patch submitted later can project onto the visible street. Keep
+    // the nearest receiver across batches, allowing layers at equal depth.
+    // Never bind or clear the client's depth buffer during material replay.
+    if (!surfaceMaskDepth_.p && FAILED(device_->CreateDepthStencilSurface(
+            surfaceMask_.width, surfaceMask_.height, D3DFMT_D24S8, D3DMULTISAMPLE_NONE,
+            0, FALSE, surfaceMaskDepth_.out(), nullptr))) return false;
+    if (FAILED(device_->SetDepthStencilSurface(surfaceMaskDepth_))) return false;
+    device_->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
     if(surfaceMaskNeedsClear_) {
-        if(FAILED(device_->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0)))return false;
+        if(FAILED(device_->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0)))return false;
         surfaceMaskNeedsClear_=false;
     }
     device_->SetViewport(&viewport_);
     device_->SetVertexShader(surfaceVS_); device_->SetPixelShader(surfaceMaskPS_);
-    for(auto key:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHATESTENABLE,D3DRS_FOGENABLE,
-                  D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE,
+    device_->SetRenderState(D3DRS_ZENABLE,TRUE);
+    device_->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+    device_->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
+    // Compare geometry. The mask shader separately accounts for native depth bias.
+    for(auto key:{D3DRS_DEPTHBIAS,D3DRS_SLOPESCALEDEPTHBIAS,D3DRS_ALPHATESTENABLE,D3DRS_FOGENABLE,
+                  D3DRS_STENCILENABLE,D3DRS_SRGBWRITEENABLE,
                   D3DRS_CLIPPLANEENABLE}) device_->SetRenderState(key,FALSE);
     // Coverage and roughness accumulate together. Receiver height is written separately
     // without blending so varying terrain alpha cannot accumulate FP16 height error.
