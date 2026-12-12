@@ -1,5 +1,7 @@
 #include "common.hpp"
+#include "mod_update.hpp"
 #include "settings.hpp"
+#include "version.hpp"
 #include "state_guard.hpp"
 #include "generated/shaders.hpp"
 #include "refinement_preview.hpp"
@@ -201,6 +203,30 @@ bool ParticleFanSubmission(IDirect3DDevice9 *d, DWORD fvf) {
 }
 }
 int main(int argc,char** argv) {
+    if (argc > 1 && (!strcmp(argv[1], "--update-contract") ||
+                     !strcmp(argv[1], "--diagnostic-update-contract"))) {
+        const auto dll = LoadLibraryW((Directory() + L"FENB.dll").c_str());
+        if (!Check(dll != nullptr, "load local FENB module")) return 2;
+        const auto describe = reinterpret_cast<mod_update::GetInfo>(GetProcAddress(dll, "FlyffMod_GetUpdateInfo"));
+        if (!Check(describe != nullptr, "modloader update export")) return 2;
+        mod_update::Info info{};
+        info.abi = mod_update::Abi;
+        Check(!describe(nullptr) && !describe(&info), "reject null and wrong descriptor size");
+        info.size = sizeof(info);
+        ++info.abi;
+        Check(!describe(&info), "reject unknown update ABI");
+        info.abi = mod_update::Abi;
+        if (!strcmp(argv[1], "--diagnostic-update-contract")) {
+            Check(!describe(&info) && !info.build, "diagnostic module declines enrollment");
+        } else {
+            Check(describe(&info) && info.size == sizeof(info) && info.abi == mod_update::Abi &&
+                info.build == FENBUpdateBuild &&
+                !wmemcmp(info.manifestUrl, mod_update::ManifestUrl, std::size(mod_update::ManifestUrl)),
+                "release module advertises build and HTTPS manifest");
+        }
+        FreeLibrary(dll);
+        return failures ? 1 : 0;
+    }
     if(argc>1 && (!strcmp(argv[1],"--skate-preview") || !strcmp(argv[1],"--skate-capture")))
         return skate_preview::run(!strcmp(argv[1],"--skate-capture"),Wnd,Screenshot);
     if(argc>1 && (!strcmp(argv[1],"--refinement-preview") || !strcmp(argv[1],"--refinement-capture")))

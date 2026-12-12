@@ -81,14 +81,29 @@ foreach($name in @('d3d9.dll','FENB.ini','INSTALL.txt','LICENSES.txt')) {
     else{[IO.File]::WriteAllText((Join-Path $package $name),'shipped default')}
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$publicVersion=[regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'src/version.hpp')),'FENBVersion\[\]\s*=\s*"(\d\.\d[a-h])"').Groups[1].Value
+$versionSource=[IO.File]::ReadAllText((Join-Path $repo 'src/version.hpp'))
+$publicVersion=[regex]::Match($versionSource,'FENBVersion\[\]\s*=\s*"(\d\.\d[a-h])"').Groups[1].Value
+$updateBuild=[regex]::Match($versionSource,'FENBUpdateBuild\s*=\s*([1-9]\d*)\s*;').Groups[1].Value
+$dllAsset="FENB-$publicVersion-win32.dll"
+& node (Join-Path $repo 'tools/prepare-update.mjs') $binaryPath $fixture
+Assert ($LASTEXITCODE -eq 0) 'Modloader manifest generation failed'
+$expectedManifest=@(
+    'format=1'
+    "build=$updateBuild"
+    "size=$((Get-Item -LiteralPath $binaryPath).Length)"
+    "url=https://github.com/d3ede/fenb/releases/download/v$publicVersion/$dllAsset"
+    "sha256=$(Hash $binaryPath)"
+    ''
+) -join "`n"
+$generatedManifest=[IO.File]::ReadAllText((Join-Path $fixture 'FENB-mod-update.ini'))
+Assert ($generatedManifest -ceq $expectedManifest) 'Modloader manifest fields do not match the binary'
+Assert ((Hash (Join-Path $fixture $dllAsset)) -ceq (Hash $binaryPath)) 'Modloader release DLL was changed'
+Assert (-not (Test-Path -LiteralPath (Join-Path $fixture 'FENB-update.json'))) 'Unexpected legacy update feed'
 $zip=Join-Path $fixture ("FENB-"+$publicVersion+"-win32.zip")
 [IO.Compression.ZipFile]::CreateFromDirectory($package,$zip)
-& node (Join-Path $repo 'tools/prepare-update.mjs') $fixture
-Assert ($LASTEXITCODE -eq 0) 'Release manifest generation failed'
-$generated=Read-Manifest (Join-Path $fixture 'FENB-update.json')
-Assert ($generated.version -eq $publicVersion) 'Release manifest version mismatch'
-Verify-Archive $zip $generated
+$legacyManifest=Join-Path $fixture 'legacy.json'
+[IO.File]::WriteAllText($legacyManifest,(@{schema=1;version=$publicVersion;bytes=(Get-Item -LiteralPath $zip).Length;sha256=(Hash $zip)}|ConvertTo-Json))
+Verify-Archive $zip (Read-Manifest $legacyManifest)
 Extract-Payload $zip
 Assert ((Hash (Join-Path $Root 'FENB.ini')) -eq $ini) 'Extract overwrote settings'
 [IO.File]::WriteAllText((Join-Path $package 'unexpected.ps1'),'untrusted')
@@ -134,5 +149,5 @@ $fixturePath=[IO.Path]::GetFullPath($fixture)
 $buildRoot=[IO.Path]::GetFullPath((Join-Path $repo 'build'))
 if([IO.Path]::GetDirectoryName($fixturePath) -ne $buildRoot -or [IO.Path]::GetFileName($fixturePath) -notmatch '^update-test-[a-f0-9]{32}$'){throw 'Invalid fixture cleanup path'}
 Remove-Item -LiteralPath $fixturePath -Recurse -Force
-Write-Output 'PASS: update install, real file lock, automatic/manual rollback, single generation, settings/profiles, PE and ZIP validation, HTTPS allowlist.'
+Write-Output 'PASS: modloader feed artifacts and legacy install, file lock, recovery, settings preservation, PE and ZIP validation, HTTPS allowlist.'
 exit 0

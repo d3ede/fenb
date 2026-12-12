@@ -3,7 +3,8 @@ param()
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
-$versionMatch=[regex]::Match((Get-Content -LiteralPath 'src/version.hpp' -Raw),'FENBVersion\[\]\s*=\s*"(\d\.\d[a-h])"')
+$versionSource=Get-Content -LiteralPath 'src/version.hpp' -Raw
+$versionMatch=[regex]::Match($versionSource,'FENBVersion\[\]\s*=\s*"(\d\.\d[a-h])"')
 if(-not $versionMatch.Success){throw 'Invalid public version in src/version.hpp'}
 $version=$versionMatch.Groups[1].Value
 
@@ -11,8 +12,8 @@ $staging=Join-Path $PSScriptRoot ('build/release-'+[guid]::NewGuid().ToString('N
 & './build.ps1' -Tests -OutputDirectory $staging
 node tools/verify-binary.mjs (Join-Path $staging 'FENB.dll')
 if($LASTEXITCODE){throw 'Release binary verification failed'}
-if((Get-Content -LiteralPath 'src/version.hpp' -Raw) -notmatch ('FENBVersion\[\]\s*=\s*"'+[regex]::Escape($version)+'"')){
-    throw 'Version changed during the build; run release.ps1 again'
+if((Get-Content -LiteralPath 'src/version.hpp' -Raw) -cne $versionSource){
+    throw 'Version or update counter changed during the build; run release.ps1 again'
 }
 
 # Native fixtures may save settings beside their DLL. Always ship pristine defaults.
@@ -57,7 +58,6 @@ try{
 }finally{
     if(Test-Path -LiteralPath $temporary){Remove-Item -LiteralPath $temporary}
 }
-Get-Item -LiteralPath $destination | Select-Object FullName,Length
-node tools/prepare-update.mjs dist
+node tools/prepare-update.mjs (Join-Path $staging 'mods/FENB.dll') dist
 if($LASTEXITCODE){throw 'Update manifest generation failed'}
-Get-Item -LiteralPath 'dist/FENB-update.json' | Select-Object FullName,Length
+Get-Item -LiteralPath $destination,"dist/FENB-$version-win32.dll",'dist/FENB-mod-update.ini' | Select-Object FullName,Length

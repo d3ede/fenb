@@ -9,6 +9,8 @@ and live coexistence with other mods still require verification. Depth effects
 need a supported NVIDIA depth-copy path; unsupported effects remain inactive.
 
 1. Close the game. Install the separate flyff-modloader's d3d9.dll beside Neuz.exe.
+   Graphics filtering works with f1 and f2. Automatic updates require f2.
+   Loader releases: https://github.com/d3ede/flyff-modloader/releases
 2. Put this build's FENB.dll in mods/. Keep FENB's LICENSES.txt in the game root.
 3. For a new installation copy the shipped FENB.ini to the game root. Preserve
    an existing FENB.ini and FENB-presets/ there: the mod continues using them.
@@ -22,10 +24,11 @@ old FENB-owned root d3d9.dll with the modloader and add mods/FENB.dll. Do not
 rename the old proxy into mods/ or overwrite another tool's files. Keep settings
 and custom profiles. Compatible FTools builds may also be placed in mods/.
 
-Updates: version checking remains available. Automatic installation and rollback
-are disabled in modloader builds because legacy archives replace root d3d9.dll.
-Close the game and replace only mods/FENB.dll and its license notices manually,
-using a compatible build. Do not overwrite your configuration. Keep the loader.
+Automatic updates: with f2, create an empty flyff-modloader.updates beside
+Neuz.exe. The loader downloads updates for enrolled mods in the background
+and installs them on the next game launch. To opt out for FENB, create an empty
+mods/FENB.dll.updates-disabled. For a manual update, close the game and replace
+mods/FENB.dll and its license notices. Preserve the loader and your configuration.
 
 Uninstall: close the game and remove mods/FENB.dll. Configuration and profiles
 may remain. Preserve the modloader while other mods use it.
@@ -39,6 +42,8 @@ x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; �
 поддерживаемый путь копирования NVIDIA; неподдерживаемые эффекты не включаются.
 
 1. Закройте игру. Положите d3d9.dll отдельного flyff-modloader рядом с Neuz.exe.
+   Графические эффекты работают с f1 и f2. Для автообновления нужен f2.
+   Релизы загрузчика: https://github.com/d3ede/flyff-modloader/releases
 2. Положите FENB.dll этой сборки в mods/. LICENSES.txt FENB сохраните в корне игры.
 3. Для новой установки скопируйте стандартный FENB.ini в корень игры. Существующие
    FENB.ini и FENB-presets/ сохраняйте: мод продолжает использовать их там же.
@@ -52,10 +57,11 @@ FENB корневой d3d9.dll загрузчиком и добавьте mods/F
 старый прокси для помещения в mods/ и не заменяйте чужие файлы. Сохраните настройки
 и свои профили. Совместимую сборку FTools также можно положить в mods/.
 
-Обновления: проверка версий работает. Автоустановка и откат в сборках modloader
-отключены, поскольку старые архивы заменяют корневой d3d9.dll. Закройте игру и
-вручную замените только mods/FENB.dll и его лицензии совместимой сборкой.
-Не заменяйте свою конфигурацию. Загрузчик сохраните.
+Автообновление: с f2 создайте пустой файл flyff-modloader.updates рядом с Neuz.exe.
+Загрузчик скачивает обновления подключённых модов в фоне и устанавливает их при
+следующем запуске игры. Чтобы отключить обновления FENB, создайте пустой файл
+mods/FENB.dll.updates-disabled. Для ручного обновления закройте игру и замените
+mods/FENB.dll и его лицензии. Сохраните загрузчик и свою конфигурацию.
 
 Удаление: закройте игру и удалите mods/FENB.dll. Настройки и профили можно оставить.
 Сохраняйте modloader, пока он используется другими модами.

@@ -42,6 +42,7 @@ bool Updater::busy() const {
 }
 void Updater::menuOpened(Language language) {
     status_.modLayout=FENBModInstallation();
+    if (status_.modLayout) return;
 #ifdef FENB_UPDATER_OFFLINE_TESTS
     return;
 #endif
@@ -55,12 +56,12 @@ void Updater::poll() {
 #ifdef FENB_UPDATER_OFFLINE_TESTS
     return;
 #endif
-    if (localFailure_) return;
+    if (!opened_ || status_.modLayout || localFailure_) return;
     auto now = GetTickCount();
     if (now - lastPoll_ < 500) return;
     lastPoll_ = now;
-    auto directory = ModuleDirectory() + (status_.modLayout ? L"FENB-mod-update\\" : L"FENB-update\\");
-    status_.rollback = !status_.modLayout && GetFileAttributesW((directory + L"rollback.json").c_str()) != INVALID_FILE_ATTRIBUTES &&
+    auto directory = ModuleDirectory() + L"FENB-update\\";
+    status_.rollback = GetFileAttributesW((directory + L"rollback.json").c_str()) != INVALID_FILE_ATTRIBUTES &&
                        GetFileAttributesW((directory + L"rollback.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
     FILE *file = _wfopen((directory + L"state.txt").c_str(), L"rb");
     if (file) {
@@ -95,11 +96,11 @@ void Updater::poll() {
 }
 void Updater::start(const wchar_t *mode, UpdateState pending, Language language) {
     status_.modLayout=FENBModInstallation();
-    // Published legacy packages replace d3d9.dll. Never overwrite the modloader.
-    if(status_.modLayout && wcscmp(mode,L"Check")!=0) return;
+    // Only the loader manages updates for modules.
+    if (status_.modLayout) return;
     poll();
     if (busy()) return;
-    auto root = ModuleDirectory(), work = root + (status_.modLayout ? L"FENB-mod-update\\" : L"FENB-update\\");
+    auto root = ModuleDirectory(), work = root + L"FENB-update\\";
     if (!CreateDirectoryW(work.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
         status_.state = UpdateState::Failed; localFailure_ = true; return;
     }
@@ -125,8 +126,7 @@ void Updater::start(const wchar_t *mode, UpdateState pending, Language language)
         L"' -OwnerId " + std::to_wstring(GetCurrentProcessId()) + L" -OwnerStart " + std::to_wstring(start.QuadPart) +
         L" -InstalledMessage " + Literal(Wide(Translate(language,UiText::UpdateFinishedNotice))) +
         L" -RestoredMessage " + Literal(Wide(Translate(language,UiText::RollbackFinishedNotice))) +
-        L" -FailureMessage " + Literal(Wide(Translate(language,UiText::UpdateFailureNotice))) +
-        (status_.modLayout ? L" -CheckOnly" : L"");
+        L" -FailureMessage " + Literal(Wide(Translate(language,UiText::UpdateFailureNotice)));
     auto args = L"\"" + executable + L"\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Base64(command);
     STARTUPINFOW info{}; info.cb = sizeof(info); info.dwFlags = STARTF_USESHOWWINDOW; info.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION process{};

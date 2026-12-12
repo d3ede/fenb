@@ -268,6 +268,9 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'MSAA sky detail tests failed'}
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/dx9_test.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-lgdi32' '-lgdiplus' '-lpsapi' '-lbcrypt' '-o' "$outputDirectory/FENB-preview.exe"
     if ($LASTEXITCODE) { throw 'DX9 test build failed' }
+    $updateTest=if($Diagnostics){'--diagnostic-update-contract'}else{'--update-contract'}
+    & (Join-Path $outputDirectory 'FENB-preview.exe') $updateTest
+    if ($LASTEXITCODE) { throw 'Modloader update ABI tests failed' }
     & (Join-Path $outputDirectory 'FENB-preview.exe') '--aa-test'
     if ($LASTEXITCODE) { throw 'Live MSAA recovery tests failed' }
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/hud_test.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-o' "$outputDirectory/hud-test.exe"

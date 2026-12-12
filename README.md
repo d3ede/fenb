@@ -49,7 +49,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 | **Optimization** | Faster submission of native particle quads and cached resource lookups. Optional shop-sign and native effect filters, plus separate visibility switches and 1–200% draw-distance controls for other players, monsters and pets. 100% keeps native distance, your character and peaceful NPCs stay visible, and gameplay keeps running. |
 | **Profiles** | Five translated built-in profiles, ordered Default, High-end PC, Mid-range PC, Low-end PC and Potato. High-end PC enables local lighting, detailed grass, particle processing, paving reflections, full-resolution 48-step water SSR and subtle caustics. Mid-range PC keeps SSAO enabled and adds simple grass. Both enable surface appearance (strength 0.85, snow 0.9) and microcontrast (detail 0.45, texture contrast 0.65). Low-end PC disables SSAO; Potato uses FXAA and disables costly water and scene effects. Save your own profiles alongside them. Settings save automatically. |
 | **In-game controls** | Grouped navigation and a dedicated settings pane in English, Russian, Spanish and Brazilian Portuguese. Inactive effect names stay readable, with status indicators, individual switches, numeric inputs and parameter resets. Small windows use a section dropdown. Tahoma typography, muted violet accents and the optional compact cursor are retained. FPS unlock and background activity stay together in the footer and remain independent between running clients. Processing preserves the game HUD. |
-| **Panel updates** | Version checks in the panel. Modloader builds are updated manually while the game is closed; older proxy releases retain their legacy installer. Settings and profiles stay in place. |
+| **Automatic updates** | Optional background downloads through flyff-modloader f2. The loader applies updates on the next launch and restores the previous DLL if the new one fails to load. |
 
 ## Effects in action
 
@@ -126,7 +126,7 @@ Three water configurations in the same scene, showing different surface color an
 
 ### Current source: flyff-modloader (unreleased)
 
-**Runtime dependency:** [flyff-modloader f1](https://github.com/d3ede/flyff-modloader/releases/tag/f1) is required for this installation format. Install the loader separately before adding FENB to `mods/`.
+**Runtime dependency:** Install [flyff-modloader](https://github.com/d3ede/flyff-modloader/releases) separately before adding FENB to `mods/`. Graphics filtering supports f1 and f2. Automatic updates require f2.
 
 PowerShell and CMake builds now produce **`FENB.dll`** for the separate **flyff-modloader**. Put the
 loader's `d3d9.dll` beside `Neuz.exe` and FENB in **`mods/FENB.dll`**. Keep
@@ -139,11 +139,16 @@ optional filters before the game receives them.
 
 For migration, close the game, replace only the old FENB-owned root `d3d9.dll`
 with the loader, then add `mods/FENB.dll`. Keep another tool's files intact.
-Published 1.0a packages still use the legacy installation below; this source
-change is not a new published release. Modloader builds retain version checks,
-but disable automatic installation/rollback because legacy updates replace the
-root graphics DLL. Update `mods/FENB.dll` manually while the game is closed.
-In-game coexistence still needs verification on the target client.
+**Updating:** With f2, create an empty `flyff-modloader.updates` beside `Neuz.exe`
+to enable updates for enrolled mods. FENB enrolls automatically. The loader
+downloads in the background and applies the verified DLL the next time the game
+launches. Create `mods/FENB.dll.updates-disabled` to opt out for FENB. Manual
+updates replace `mods/FENB.dll` while the game is closed. Keep your configuration
+and profiles. See [update and recovery details](docs/RENDERING.md#modloader-updates-and-recovery).
+
+Published 1.0a packages use the legacy installation below. Install a modloader
+build manually once to start using loader-managed updates. In-game coexistence
+still needs verification on the target client.
 
 ### Previously published proxy packages
 
@@ -156,7 +161,7 @@ In-game coexistence still needs verification on the target client.
 
 The combined `LICENSES.txt` preserves FENB and third-party license notices, including the original rights to bundled game artwork. If the game folder already contains another `d3d9.dll`, back it up first; loading multiple graphics proxies together is not currently supported.
 
-**Updating:** open the panel to check for a new version, or choose **FENB updates** in the **…** menu. Download the update, close the game when prompted, wait for the completion message, then launch normally. The panel uses Windows PowerShell in the background and needs Internet access and write access to the game folder. Your `FENB.ini` and `FENB-presets/` are preserved. **Restore previous version** schedules a rollback after exit; installation errors trigger automatic restoration. Manual updates remain available by replacing the DLL with the game closed. See [update and recovery details](docs/RENDERING.md#panel-updates-and-recovery).
+**Updating legacy proxy releases:** the **FENB updates** menu can install compatible proxy releases. The panel uses Windows PowerShell in the background and needs Internet access and write access to the game folder. **Restore previous version** schedules a rollback after exit. Moving to a modloader build requires the manual migration above. See [legacy update and recovery details](docs/RENDERING.md#legacy-panel-updates-and-recovery).
 
 **Upgrading from 0.4a or earlier:** replace the DLL manually once to install the panel updater introduced in 0.5a. Keep your existing configuration and custom profiles.
 

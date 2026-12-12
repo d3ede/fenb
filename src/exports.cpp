@@ -1,6 +1,9 @@
 #include "proxy.hpp"
 #include "mod_layout.hpp"
+#include "mod_update.hpp"
+#include "version.hpp"
 #include <cstdio>
+#include <cstring>
 namespace { HMODULE selfModule=nullptr; }
 std::wstring ModuleDirectory() {
     wchar_t file[32768]{};GetModuleFileNameW(selfModule,file,32768);
@@ -18,3 +21,20 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {
 // ABI v1 consumes one owned factory reference and replaces it in place.
 extern "C" void WINAPI FlyffMod_WrapDirect3D9(IDirect3D9** result) {Adopt(result,nullptr);}
 extern "C" void WINAPI FlyffMod_WrapDirect3D9Ex(IDirect3D9Ex** result) {Adopt(result,nullptr);}
+
+extern "C" BOOL WINAPI FlyffMod_GetUpdateInfo(mod_update::Info *info) noexcept {
+#ifdef FENB_DIAGNOSTICS
+    // Keep diagnostic installations on their explicitly selected binary.
+    (void)info;
+    return FALSE;
+#else
+    if (!info || info->size != sizeof(*info) || info->abi != mod_update::Abi)
+        return FALSE;
+
+    static_assert(FENBUpdateBuild > 0);
+    static_assert(sizeof(mod_update::ManifestUrl) <= sizeof(info->manifestUrl));
+    info->build = FENBUpdateBuild;
+    std::memcpy(info->manifestUrl, mod_update::ManifestUrl, sizeof(mod_update::ManifestUrl));
+    return TRUE;
+#endif
+}

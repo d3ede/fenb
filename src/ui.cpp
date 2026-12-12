@@ -479,7 +479,7 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
     const auto &update = r.updater.status();
     const bool readyNotice = update.state == UpdateState::Ready || update.state == UpdateState::RollbackReady;
     const auto notice = (readyNotice ? "ready-" : "available-") + update.version;
-    if ((readyNotice || update.state == UpdateState::Available) && r.updateNotified != notice) {
+    if (!update.modLayout && (readyNotice || update.state == UpdateState::Available) && r.updateNotified != notice) {
         r.updateNotified = notice;
         r.updateDialog = true;
     }
@@ -518,12 +518,16 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
         case UpdateState::Failed: message = UiText::UpdateFailed; break;
         default: break;
         }
-        ImGui::TextWrapped("%s", Tr(message));
-        if (!update.version.empty() && update.state != UpdateState::Installed)
-            ImGui::Text("%s  >  %s", FENBVersion, update.version.c_str());
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Muted));
-        ImGui::TextWrapped("%s", Tr(update.modLayout ? UiText::ModUpdateHint : UiText::UpdateSettingsSafe));
-        ImGui::PopStyleColor();
+        if (update.modLayout) {
+            ImGui::TextWrapped("%s", Tr(UiText::ModUpdateHint));
+        } else {
+            ImGui::TextWrapped("%s", Tr(message));
+            if (!update.version.empty() && update.state != UpdateState::Installed)
+                ImGui::Text("%s  >  %s", FENBVersion, update.version.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Muted));
+            ImGui::TextWrapped("%s", Tr(UiText::UpdateSettingsSafe));
+            ImGui::PopStyleColor();
+        }
         ImGui::PopTextWrapPos();
         const float buttonWidth = width-40;
         auto flushSettings = [&]() {
@@ -541,7 +545,7 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
             if (ImGui::Button(Label(update.state == UpdateState::RollbackReady ? UiText::RollbackCloseGame : UiText::UpdateCloseGame).c_str(), {buttonWidth,30})) {
                 if (flushSettings()) r.closeForUpdate();
             }
-        } else if (!r.updater.busy()) {
+        } else if (!update.modLayout && !r.updater.busy()) {
             if (ImGui::Button(Label(UiText::UpdateCheck).c_str(), {buttonWidth,30})) r.updater.check(r.settings.language);
         }
         ImGui::PopStyleColor(3);
@@ -551,7 +555,8 @@ void UpdateDialog(Runtime &r, ImVec2 origin, ImVec2 panelSize) {
             }
         }
         if (r.message == UiText::ConfigWriteFailed) ImGui::TextWrapped("%s",Tr(r.message));
-        if (ImGui::Button(Label(UiText::UpdateLater).c_str(), {buttonWidth,28})) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(Label(update.modLayout ? UiText::ModUpdateClose : UiText::UpdateLater).c_str(), {buttonWidth,28}))
+            ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);

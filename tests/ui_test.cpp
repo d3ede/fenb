@@ -646,7 +646,14 @@ int main() {
         const auto installId="###text-"+std::to_string(static_cast<int>(UiText::UpdateInstall));
         activate(modal,installId.c_str());frame();
         CHECK(r.updater.status().state==UpdateState::Available);
-        activate(modal,later.c_str());frame();
+        io.DisplaySize={360,400};frame();frame();
+        CHECK(modal->Pos.x>=0 && modal->Pos.x+modal->Size.x<=360);
+        CHECK(modal->Pos.y>=0 && modal->Pos.y+modal->Size.y<=400);
+        path=std::wstring(L"build/ui-integrated/")+(locale+L"-update-modloader-narrow.png");
+        CHECK(Screenshot(d,path.c_str()));
+        const auto closeId="###text-"+std::to_string(static_cast<int>(UiText::ModUpdateClose));
+        activate(modal,closeId.c_str());frame();CHECK(!modal->WasActive);
+        io.DisplaySize={800,600};frame();
         UpdateTestAccess::set(r.updater,UpdateState::Idle);
     }
     ImGui_ImplDX9_Shutdown();ImGui::DestroyContext();DestroyWindow(window);DeleteFileW(r.configPath.c_str());

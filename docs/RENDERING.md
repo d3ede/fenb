@@ -392,7 +392,24 @@ The DLL belongs beside `Neuz.exe`. Keep an existing `FENB.ini` when updating. A 
 
 Already-running clients keep their own **Effects**, **Unlock FPS** and **Run in background** switch states. Automatic reloads of the shared `FENB.ini` retain these three in-memory values, so another window's autosave cannot enable or disable them. Image tuning and profile files remain shared. Newly started clients read the saved switches as their initial values; explicitly choosing **Reload FENB.ini** applies the file's values only to the requesting client. No per-character configuration files or process IDs are persisted. Runtime tests exercise two instances reading/writing the same disposable configuration, independent switches, shared image changes and explicit reload.
 
-### Panel updates and recovery
+### Modloader updates and recovery
+
+[flyff-modloader f2](https://github.com/d3ede/flyff-modloader/releases/tag/f2)
+calls the optional `FlyffMod_GetUpdateInfo` export after loading `mods/FENB.dll`.
+The callback provides the installed build counter and the stable HTTPS feed URL.
+Players opt in with `flyff-modloader.updates` beside `Neuz.exe`. To opt out for
+FENB, create `mods/FENB.dll.updates-disabled`. Diagnostic builds decline
+enrollment. The panel explains how to enable updates.
+
+The loader checks the declared size, SHA-256 and x86 DLL format before staging
+a download. On the next launch it validates the staged update again, keeps one
+previous binary and replaces `mods/FENB.dll` before loading mods. A DLL load
+failure triggers automatic restoration. For manual recovery, close all game
+instances, opt out for FENB and copy `mods/.updates/FENB.dll/previous.dll`
+over `mods/FENB.dll`. The loader preserves game-root settings, profiles and
+license notices. See the [loader update protocol](https://github.com/d3ede/flyff-modloader/blob/f2/docs/UPDATES.md).
+
+### Legacy panel updates and recovery
 
 Opening the panel starts one background check per game session against the official repository's `releases/latest/download/FENB-update.json`. A newer stable release opens a centered modal in the selected language: English, Russian, Spanish or Brazilian Portuguese. The actions menu also exposes checking, download status and rollback. No network requests run on the rendering thread, and closed panels do not poll status. The DLL embeds the local PowerShell worker; it writes its working files into `FENB-update/` beside the DLL and runs the system Windows PowerShell hidden, without a separate updater executable. If PowerShell, networking or folder writes are unavailable, the panel reports failure and manual updates remain available.
 
@@ -408,7 +425,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\FENB-update\worker.ps1
 
 Keep `FENB-update/` until the new version has been verified; it contains the rollback snapshot and an `error.txt` with local failure details. Deleting it removes rollback history. The worker serializes operations with an exclusive lock, verifies backup hashes again before restoration and never installs into a different game directory.
 
-For update-enabled releases, run `release.ps1` and publish both `FENB-<version>-win32.zip` and the generated `FENB-update.json` under the stable GitHub tag `v<version>`. Publish the manifest only with the matching verified ZIP. Old releases without the manifest remain installable manually; the panel cannot offer them as automatic updates. Packaging generates local artifacts only and does not publish anything.
+The legacy panel consumes `FENB-update.json` and a matching proxy-format ZIP.
+Current packages enroll through the modloader feed below. Migration from a
+published proxy release is manual.
 
 ### Local release packaging
 
@@ -424,6 +443,15 @@ The current-source ZIP contains exactly four files: `mods/FENB.dll`, the shipped
 The packager verifies each archived payload against its source with SHA-256.
 It never includes the rest of `dist/`, so preview/test executables, logs,
 captures, old DLLs and custom profiles cannot enter through a directory glob.
+
+For an update-enabled release, increase `FENBUpdateBuild` in `src/version.hpp`
+above the previous published feed counter. In addition to the manual ZIP,
+`release.ps1` produces `FENB-<version>-win32.dll` and `FENB-mod-update.ini`.
+The manifest describes the exact DLL shipped inside the ZIP. Attach the
+versioned DLL and then its manifest to the stable GitHub release `v<version>`.
+The installed mod uses `releases/latest/download/FENB-mod-update.ini`, which
+points to the release-tagged DLL. Attach the feed assets only when existing
+installations can update the DLL without new supporting files or notices.
 All nine built-in profiles are embedded; no presets folder is shipped. After
 tests finish, the packager recopies `config/FENB.ini` to avoid shipping settings
 temporarily saved by the native fixtures. Shared `dist/` output is not an input.
@@ -455,9 +483,9 @@ Diagnostic grass capture is opt-in and compiled only with `FENB_DIAGNOSTICS`. Cr
 
 ## Modloader builds
 
-Default builds produce FENB.dll for mods/, with FlyffMod_WrapDirect3D9 and FlyffMod_WrapDirect3D9Ex filters (void WINAPI, owned interface pointer-to-pointer). The separate flyff-modloader owns game-root d3d9.dll and waits for mod discovery before filtering the first factory. FENB reuses its COM wrappers without runtime detours. DllMain only records the module handle. The module exports exactly the two filters; system DX9 exports belong only to the loader. Developer previews explicitly load the module and apply its filters to system factories. Game-root settings/profiles stay in place. The old updater's install/rollback operations are blocked in modloader builds; checking versions remains available. Migration from published proxy releases is manual. No game files are modified by a build.
+Default builds produce FENB.dll for mods/, with FlyffMod_WrapDirect3D9 and FlyffMod_WrapDirect3D9Ex filters (void WINAPI, owned interface pointer-to-pointer) and the separate update descriptor FlyffMod_GetUpdateInfo. The separate flyff-modloader owns game-root d3d9.dll and waits for mod discovery before filtering the first factory. FENB reuses its COM wrappers without runtime detours. DllMain records the module handle. Developer previews explicitly load the module and apply its filters to system factories. Migration from published proxy releases is manual.
 
-An explicit local compiler may be passed with `./build.ps1 -Tests -Compiler '<toolchain>/bin/i686-w64-mingw32-clang++.exe'`, which also supports isolated source snapshots. Modloader version checks use FENB-mod-update/ and a check-only worker; they never read legacy transaction/recovery state from FENB-update/ or replace the root DLL.
+An explicit local compiler may be passed with `./build.ps1 -Tests -Compiler '<toolchain>/bin/i686-w64-mingw32-clang++.exe'`, which also supports isolated source snapshots.
 
 CMake developer hosts and native fixtures link to the Windows Direct3D import library explicitly, rather than the FENB module target. Preview/HUD fixtures load FENB.dll and apply its factory filters themselves. This keeps system factory imports resolvable with the two-export module ABI.
 

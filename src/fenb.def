@@ -2,3 +2,4 @@ LIBRARY FENB
 EXPORTS
     FlyffMod_WrapDirect3D9 @1
     FlyffMod_WrapDirect3D9Ex @2
+    FlyffMod_GetUpdateInfo @3

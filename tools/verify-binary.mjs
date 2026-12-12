@@ -12,7 +12,7 @@ function pe(path) {
 }
 const binary=pe(process.argv[2] ?? 'dist/FENB.dll');
 if(binary.machine!==0x14c)throw Error('DLL is not x86');
-const filters=['FlyffMod_WrapDirect3D9','FlyffMod_WrapDirect3D9Ex'];
-if(JSON.stringify(binary.exports)!==JSON.stringify(filters.map((name,index)=>({name,ordinal:index+1}))))throw Error('Expected only the two modloader factory-filter exports');
+const callbacks=['FlyffMod_WrapDirect3D9','FlyffMod_WrapDirect3D9Ex','FlyffMod_GetUpdateInfo'];
+if(JSON.stringify(binary.exports)!==JSON.stringify(callbacks.map((name,index)=>({name,ordinal:index+1}))))throw Error('Expected two modloader factory filters and one update descriptor');
 if(binary.imports.some(x=>/libc\+\+|libwinpthread|libgcc|msvcp|vcruntime|d3dcompiler|mscoree/i.test(x)))throw Error('Unexpected runtime dependency');
 console.log(JSON.stringify({status:'PASS',architecture:'x86',bytes:binary.bytes,exports:binary.exports.length,imports:binary.imports},null,2));
