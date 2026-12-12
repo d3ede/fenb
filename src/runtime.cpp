@@ -261,7 +261,9 @@ void Runtime::resetFrame() {
                                  (settings.treeBark || settings.treeFoliage);
     float player[3]{};
     uint64_t worldKey=0;
-    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle) &&
+    const bool planarPaving = effectsEnabled && settings.sceneQuality && settings.surfaceReflections &&
+                              settings.surfaceStrength > 0;
+    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving) &&
                            environment_.playerPosition(player, &worldKey);
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
@@ -273,7 +275,7 @@ void Runtime::resetFrame() {
     native_skate::request(this,skateEffects&&(settings.skateTrailStyle>0||grassEnabled));
     native_skate_particles::request(this,skateEffects&&(settings.skateParticleStyle>0||
                                     settings.skateParticleCustomColor||grassEnabled));
-    effects_->sceneFX().beginFrame();
+    effects_->sceneFX().beginFrame(flaris_);
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), GetTickCount64(), !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;

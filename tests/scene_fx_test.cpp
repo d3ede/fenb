@@ -393,7 +393,7 @@ int main(int argc, char **argv) {
     bool surfaceBuffered=true, surfaceBlend=false, surfaceBadNormals=false, surfaceGradient=false;
     bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false;
     Com<IDirect3DVertexBuffer9> mirrorWall;
-    bool buriedPaving=false, raisedTrim=false;
+    bool buriedPaving=false, raisedTrim=false, flarisPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
     bool pavingChecker=false;
     bool absoluteWorldVertices=false;
@@ -431,7 +431,7 @@ int main(int argc, char **argv) {
         DWORD color;
     };
     auto render = [&](bool solid = false) {
-        fx.sceneFX().beginFrame();
+        fx.sceneFX().beginFrame(flarisPaving);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
         d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
@@ -1578,6 +1578,34 @@ int main(int argc, char **argv) {
             if(raisedTrim)CHECK(red>baseline/2);
             if(!settings.sceneQuality)CHECK(red==0);
         }
+        // The Flaris correction is local to this frame, including when
+        // sky capture falls back to the daylight gradient.
+        settings.sceneQuality=true;
+        cameraOrbit=true;
+        cameraHeight=20; // Reflect the blue zenith of the test cube.
+        for (bool captured : {false,true}) {
+            horizonCube=captured;
+            CHECK(render()); const auto saint=Read(d);
+            flarisPaving=true;
+            CHECK(render()); const auto flaris=Read(d);
+            flarisPaving=false;
+            CHECK(render()); const auto returned=Read(d);
+            unsigned cooler=0, restored=0;
+            for (UINT y=H*3/4; y<H-2; ++y) for (UINT x=2; x<W-2; ++x) {
+                const auto at=y*W+x;
+                auto tint=[](DWORD p){return int(p&255)-int((p>>16)&255);};
+                if (tint(saint[at])>tint(flaris[at])+5) {
+                    ++cooler;
+                    if (std::abs(tint(saint[at])-tint(returned[at]))<=2) ++restored;
+                }
+            }
+            printf("Saint Morning sky (cube %d): %u cooler pixels, %u restored\n",
+                   int(captured),cooler,restored);
+            CHECK(cooler>W*H/100 && restored>cooler*95/100);
+        }
+        cameraHeight=4;
+        cameraOrbit=false;
+        horizonCube=false;
         mirrorWall.out();
         mirrorRed.out();
         settings.sceneQuality=quality;

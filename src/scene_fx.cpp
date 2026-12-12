@@ -79,7 +79,8 @@ bool SceneFX::programs() {
         return false;
     return skyVS_.p || SUCCEEDED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()));
 }
-void SceneFX::beginFrame() {
+void SceneFX::beginFrame(bool flaris) {
+    flaris_ = flaris;
     endGrassDepth();
     endTerrainCloud();
     terrainCloudSeen_ = false;
@@ -584,7 +585,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
         device_->SetPixelShaderConstantF(63,weather,1);
         float light[]={viewSun[0],viewSun[1],viewSun[2],sunValid_ && dir[1]>0 ? Daylight(sun_.Diffuse) : 0.f};
-        float environment[]={skyEnvironment_.p?1.f:0.f,0,0,0};
+        float environment[]={skyEnvironment_.p?1.f:0.f,flaris_?1.f:0.f,0,0};
         device_->SetPixelShaderConstantF(57,light,1);
         device_->SetPixelShaderConstantF(58,environment,1);
         device_->SetTexture(7,skyEnvironment_);

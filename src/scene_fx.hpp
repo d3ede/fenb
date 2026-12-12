@@ -55,6 +55,7 @@ class SceneFX {
     Com<IDirect3DVertexShader9> surfaceVS_;
     Com<IDirect3DPixelShader9> surfaceMaskPS_, surfacePS_, surfaceResolvePS_, puddleRipplePS_;
     bool surfaceCaptured_ = false;
+    bool flaris_ = false;
     puddle_detail::Accumulation puddles_;
     float puddleRain_ = 0;
     bool surfaceMaskNeedsClear_ = true;
@@ -170,7 +171,7 @@ class SceneFX {
         if (hash_)
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
-    void beginFrame();
+    void beginFrame(bool flaris = false);
     void updatePuddles(const Settings &s, float rain, ULONGLONG now, bool active = true) {
         puddles_.update(s,rain,now,active);
         puddleRain_ = active && s.enabled ? rain : 0.f;

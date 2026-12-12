@@ -9,7 +9,7 @@ sampler2D TerrainCloudCoverage : register(s7);
 samplerCUBE Atmosphere : register(s7);
 float4 SurfaceControls : register(c56); // planar replay, filter radius in pixels, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
-float4 SurfaceEnvironment : register(c58); // captured sky available
+float4 SurfaceEnvironment : register(c58); // captured sky available, Flaris paving
 float4 SurfaceDepth : register(c59); // projection _43, native depth bias, native slope-scale bias
 float4 DepthPrecision : register(c60); // quantum, mask available, quantum / abs(_43), transform roundoff
 float4 PuddleControls : register(c61); // accumulated rain, world size, coverage, reflection strength
@@ -851,12 +851,14 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
   float3 skyStone=lerp(stone,environment,wet*.70);
   float sheen=exp(-pow(abs(worldRay.y-.277)*9.8,2))*(.5+.5*patch);
   skyStone+=float3(.98,.995,1)*wet*sheen*.23*daylight;
-  // Seen from above, stone keeps its own colour under a blue sky. Retain
-  // the sky's luminance variation and leave reflected objects independent.
-  float cool=smoothstep(.02,.17,environment.b-environment.r);
-  float overhead=smoothstep(.24,.62,worldRay.y);
-  float skyLuma=dot(skyStone,float3(.2126,.7152,.0722));
-  skyStone=lerp(skyStone,base.rgb+.72*(skyLuma-grain),cool*lerp(.14,.86,overhead));
+  // Only Flaris needs a warmer sky response. Keep the sky's full colour
+  // on Saint Morning stone and leave reflected objects independent.
+  if(SurfaceEnvironment.y>.5) {
+   float cool=smoothstep(.02,.17,environment.b-environment.r);
+   float overhead=smoothstep(.24,.62,worldRay.y);
+   float skyLuma=dot(skyStone,float3(.2126,.7152,.0722));
+   skyStone=lerp(skyStone,base.rgb+.72*(skyLuma-grain),cool*lerp(.14,.86,overhead));
+  }
   float3 objectStone=lerp(base.rgb*(1-.14*polish),tint,wet*.91);
   rgb=lerp(skyStone,objectStone,smoothstep(.01,.97,coverage)*.72);
   rgb+=face*wet*(float3(.054,.065,.074)+(patch-.5)*float3(.14,.125,.1)+(grain-.57)*.32);
