@@ -16,10 +16,23 @@ function glow(b,file) {
  const tier=Number(file.match(/(\d\d)advUL\.dds$/i)?.[1]||0);
  return [tier,...rgb.map(v=>Math.round(v*255/peak))].reduce((a,v)=>a*256+v,0);
 }
+// These layers belong to the client's elemental fly_wfx families. They
+// retain ordinary particle shading. Do not tag shared sparks or white dots.
+const arcane = new Set([
+ 'red_center_lv3','fire_buff_red_1','fire_buff_red_2','fire_buff_red_3',
+ 'red_buff_1','red_buff_2','red_buff_3','sk_bg_red_cir','red_left_line',
+ 'blue_center_lv3','blue_dot_up','blue_ring','green_center_lv3','green_dot_up',
+ 'green_line_th','ground_center_lv3','ground_line2','yellow_center_lv3',
+ 'yellow_electronic_1','yellow_electronic_2','yellow_electronic_3',
+ 'yellow_electro_1','yellow_electro_2','yellow_electro_3','yellow_electro_4'
+].map(name=>'fly_sfx_'+name+'.dds'));
+for(const name of ['fire','blue','green','ground','yellow'])
+ arcane.add('fly_weapon_two_fx_'+name+'_color_sec.dds');
 const identities=new Map();
 for(const item of JSON.parse(fs.readFileSync(new URL('./sfx-materials.json',import.meta.url),'utf8'))) {
  const weapon=/^SFX\/Texture\/(?:fly_weaponfx_|sfx_item)/i.test(item.file);
- const kind=item.kind===6&&weapon?8:item.kind;
+ const kind=item.kind===1&&arcane.has(path.basename(item.file).toLowerCase())?9:
+            item.kind===6&&weapon?8:item.kind;
  const b=fs.readFileSync(path.join(root,item.file));
  if(crypto.createHash('sha256').update(b).digest('hex')!==item.rawHash)throw Error('Changed source asset: '+item.file);
  const tag=kind>=7?kind+', 0x'+glow(b,item.file).toString(16):kind;

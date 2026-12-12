@@ -289,6 +289,30 @@ int main(int argc, char **argv) {
         settings.characterLights=true;
         CHECK(render(true) && sampled.power>0 && sampled.color[0]==1 && sampled.color[2]==0);
         CHECK(sampled.position[2]==3);
+        material(9); // Elemental layers use ordinary particle shading but weapon light colour.
+        CHECK(render(true) && sampled.kind==8 && sampled.power>0 && sampled.color[0]==1 && sampled.color[2]==0);
+        auto nativeFan = [&](DWORD tag, UINT count) {
+            material(tag);
+            sfx.beginFrame(true);
+            setup();
+            d->SetFVF(0x102);
+            d->SetTransform(D3DTS_WORLD,&id);
+            d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+            sfx.observe();
+            d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+            d->SetStreamSource(0,nullptr,0,0);
+            ParticleDraw fan{};
+            fan.buffered={D3DPT_TRIANGLEFAN,0,count};
+            sampled={};
+            if (!sfx.begin(settings,false,true,fan,&sampled)) return false;
+            sfx.end();
+            return true;
+        };
+        CHECK(nativeFan(9,2) && sampled.kind==8 && sampled.position[2]==3 && sampled.power>0);
+        CHECK(nativeFan(7,2) && sampled.kind==7 && sampled.color[2]==1 && sampled.power>0);
+        CHECK(nativeFan(9,4) && sampled.power==0);
+        CHECK(nativeFan(1,2) && sampled.power==0);
+        material(8);
         settings.sfxWeaponCustomColor=false;
         float previous=0;
         for (DWORD tier=6;tier<=10;++tier) {

@@ -112,11 +112,26 @@ class SfxFX {
     }
     std::vector<refinement_trail::Puff> lightPuffs_;
     void sampleGlow(CharacterLight &light, ParticleDraw draw, DWORD fvf, const D3DMATRIX &worldView,
-                    IDirect3DTexture9 *texture, const float c[][4], const Settings &s) {
+                    IDirect3DTexture9 *texture, const float c[][4], const Settings &s, unsigned kind) {
         particle_buffer::Snapshot snapshot;
-        if (!draw.data && !particle_buffer::read(device_, draw.buffered, draw, snapshot)) return;
+        const auto buffered = draw.buffered;
         lightPuffs_.clear();
-        if (!refinement_trail::extract(draw, fvf, worldView, {1,1,1,1}, lightPuffs_)) return;
+        const bool available = draw.data || particle_buffer::read(device_, buffered, draw, snapshot);
+        if (!available || !refinement_trail::extract(draw, fvf, worldView, {1,1,1,1}, lightPuffs_)) {
+            // Native XYZ/TEX1 fans have no vertex tint. The world matrix
+            // places the emitter even when its WRITEONLY upload was missed
+            // or cropped UVs prevent reconstructing the full trail quad.
+            const bool fan = !buffered.indexed && !buffered.first && buffered.primitives == 2 &&
+                             buffered.type == D3DPT_TRIANGLEFAN;
+            const bool ribbon = kind == 9 && draw.data && draw.type == D3DPT_TRIANGLESTRIP &&
+                                draw.primitives == 40 && draw.stride == 20;
+            if (fvf != 0x102 || (!fan && !ribbon)) return;
+            refinement_trail::Puff anchor{};
+            anchor.position = {worldView._41, worldView._42, worldView._43};
+            if (!refinement_trail::finite(anchor.position)) return;
+            anchor.color = {1,1,1,1};
+            lightPuffs_.push_back(anchor);
+        }
         DWORD tag = 0xffffff, bytes = sizeof(tag);
         texture->GetPrivateData(GlowTag, &tag, &bytes);
         for (const auto &p : lightPuffs_) {
@@ -140,8 +155,11 @@ class SfxFX {
             const float level = tier ? float(10+tier) : 20.f*peak;
             const float power = CharacterLight::intensity(level,s.sfxAura)*fade*(tier ? peak : 1.f);
             if (power <= light.power || peak <= 0) continue;
-            light = {{p.position.x,p.position.y,p.position.z}, {}, power, unsigned(c[6][2])};
-            for (int i=0;i<3;++i) light.color[i] = c[10][2] ? c[7][i] : rgb[i]/peak;
+            light = {{p.position.x,p.position.y,p.position.z}, {}, power, kind == 7 ? 7u : 8u};
+            const float weapon[] = {s.sfxWeaponR, s.sfxWeaponG, s.sfxWeaponB};
+            for (int i=0;i<3;++i)
+                light.color[i] = kind == 9 && s.sfxWeaponCustomColor ? weapon[i] :
+                                 c[10][2] ? c[7][i] : rgb[i]/peak;
             // Keep the light on the actor while older mist particles trail behind.
             const auto *context = native_refinement::current;
             if (light.kind==7 && context && context->hasOrigin) {
@@ -252,7 +270,7 @@ class SfxFX {
                        !memcmp(SfxIdentities[lo].hash, digest, 32)
                    ? SfxIdentities[lo].kind
                    : 4;
-        if (kind == 7 || kind == 8)
+        if (kind == 7 || kind == 8 || kind == 9)
             texture->SetPrivateData(GlowTag, &SfxIdentities[lo].glow, sizeof(DWORD), 0);
         texture->SetPrivateData(SfxTag, &kind, 4, 0);
         return kind == 4 ? 0 : kind;
@@ -361,7 +379,8 @@ class SfxFX {
         Com<IDirect3DBaseTexture9> base;
         if(FAILED(device_->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
         auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
-        unsigned kind=classify(texture);
+        const unsigned material=classify(texture);
+        unsigned kind=material == 9 ? 1 : material;
         if(!kind||(!s.sfx&&kind!=3))return false;
         device_->GetRenderState(D3DRS_ZENABLE, &z);
         device_->GetRenderState(D3DRS_SRCBLEND, &src);
@@ -504,8 +523,8 @@ class SfxFX {
             c[7][2]=kind==8?s.sfxWeaponB:s.sfxAuraB;
         }
         if (light && s.localLighting && s.characterLights && s.sfx && s.sfxAura>0 &&
-            (kind==7 || kind==8))
-            sampleGlow(*light,draw,fvf,worldView,texture,c,s);
+            (material==7 || material==8 || material==9))
+            sampleGlow(*light,draw,fvf,worldView,texture,c,s,material);
         const bool fullTexture=std::abs(c[5][0])+std::abs(c[5][1])+std::abs(c[5][2]-1)+std::abs(c[5][3]-1)<.00001f;
         if(refinement&&fullTexture&&captureTrail(draw,fvf,world,texture,c,src,dst)){
             captured_=true;++draws_;return true;

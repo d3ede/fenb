@@ -16,6 +16,9 @@ float4 PuddleControls : register(c61); // accumulated rain, world size, coverage
 float4 PuddleMaterial : register(c62); // material coverage, 0 city / 1 grass / 2 soil, grass coverage
 float4 PuddleWeather : register(c63); // seconds, rain, ripple strength
 float4 ProjectionOffset : register(c64); // shifted viewport origin for off-center perspective
+float4 GlowCount : register(c65);
+float4 GlowPositions[8] : register(c66);
+float4 GlowColors[8] : register(c74);
 float4 Camera : register(c0);
 float4 Viewport : register(c1);
 float4 Texel : register(c2);
@@ -533,6 +536,22 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
         float falloff=pow(saturate(1-d/max(.01,r)),2);
         float attenuation=max(.1,dot(LightAttenuation[j].xyz,float3(1,d,d*d)));
         light+=LightColors[j].rgb*(saturate((dot(n,delta)+.6)/(d+.6))*falloff/attenuation);
+    }
+    if(GlowCount.x>0) {
+        float3 glow=0;
+        [loop]for(int g=0;g<8;++g) {
+            if(g>=GlowCount.x)break;
+            float3 delta=GlowPositions[g].xyz-p;
+            float d=length(delta), radius=GlowPositions[g].w*Local.z;
+            float falloff=pow(saturate(1-d/max(.01,radius)),2);
+            glow+=GlowColors[g].rgb*falloff*saturate((dot(n,delta)+.6)/(d+.6));
+        }
+        // The composite multiplies lighting by the already night-shaded albedo.
+        // Recover some colour on dark stone without boosting lamps or daylight.
+        float3 scene=tex2Dlod(Image,float4(uv,0,0)).rgb;
+        float ambient=max(.12,dot(Illumination.rgb,float3(.2126,.7152,.0722)));
+        float3 gain=clamp(.17*ambient/max(.001,pow(saturate(scene),2.2)),1,5);
+        light+=min(1.6,glow*gain);
     }
     [loop]for(int i=0;i<32;++i){
         if(Quality.y<.5)break;

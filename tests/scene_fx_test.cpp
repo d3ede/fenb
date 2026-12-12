@@ -18,6 +18,11 @@ void Log(const char *s) {
     puts(s);
 }
 struct SceneFXFixture {
+    static void occupyNativeSlots(SceneFX &fx) {
+        fx.lights_=8;
+        for (auto &color:fx.colors_) color[0]=color[1]=color[2]=0;
+        for (auto &position:fx.positions_) position[3]=0;
+    }
     static void puddleWater(SceneFX &fx, float water, float rain=0) {
         fx.puddles_.water=water;fx.puddleRain_=rain;
     }
@@ -270,7 +275,7 @@ int main(int argc, char **argv) {
     emitter->UnlockRect(0);
     DWORD tag = 1;
     emitter->SetPrivateData(EmitterTag, &tag, 4, 0); // Synthetic recognized source.
-    bool character = false;
+    bool character = false, fullNativeLights = false;
     bool emit = false, nativePoint = true, occluded = false, foreground = false;
     float cameraYaw = 0, cameraHeight = 4, cameraRadius=12;
     bool cameraOrbit = false;
@@ -523,6 +528,7 @@ int main(int argc, char **argv) {
         }
         fx.sceneFX().observe(settings);
         if (character) {
+            if (fullNativeLights) SceneFXFixture::occupyNativeSlots(fx.sceneFX());
             CharacterLight glow{{}, {0, .35f, 1}, CharacterLight::intensity(20,1), 7};
             for (int i=0;i<3;++i)
                 glow.position[i] = (sceneOffset[0]-2)*currentView.m[0][i]+(sceneOffset[1]+1.1f)*currentView.m[1][i]+
@@ -1247,6 +1253,10 @@ int main(int argc, char **argv) {
     }
     CHECK(blueGain>redGain && blueGain>1000);
     CHECK(Save(characterOn,L"build/scene-character-light.bmp"));
+    fullNativeLights=true;
+    CHECK(render() && fx.sceneFX().lightCount()==9);
+    CHECK(Difference(Read(d),characterOff)>100);
+    fullNativeLights=false;
     character=false;
     CHECK(render() && fx.sceneFX().lightCount()==0);
     const auto afterCharacter=Read(d);

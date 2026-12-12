@@ -145,7 +145,9 @@ class SceneFX {
     D3DLIGHT9 sun_{};
     float eye_[4]{}, illumination_[4]{1, 1, 1, 0};
     float positions_[8][4]{}, colors_[8][4]{}, attenuation_[8][4]{};
-    unsigned characterKinds_[8]{};
+    // Keep room for equipment even when all eight native D3D lights are active.
+    float glowPositions_[8][4]{}, glowColors_[8][4]{};
+    unsigned characterKinds_[8]{}, glows_ = 0;
     unsigned lights_ = 0, exposureIndex_ = 0, balanceIndex_ = 0;
     ULONGLONG exposureTime_ = 0, balanceTime_ = 0;
     bool camera_ = false, sunValid_ = false, depthReady_ = false;
@@ -228,7 +230,7 @@ class SceneFX {
         return depthReady_;
     }
     unsigned lightCount() const {
-        return lights_;
+        return lights_ + glows_;
     }
     bool skyApplied() const {
         return skyApplied_;
@@ -237,6 +239,6 @@ class SceneFX {
         return sunOnScreen_;
     }
     bool hasLightSource() const {
-        return lights_ != 0 || emitters_;
+        return lightCount() != 0 || emitters_;
     }
 };

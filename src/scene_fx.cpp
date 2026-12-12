@@ -95,8 +95,7 @@ void SceneFX::beginFrame() {
     mirrorDraws_.clear();
     mirrorCount_ = mirrorTriangles_ = 0;
     mirrorReady_ = mirrorFailed_ = false;
-    lights_ = emitterDraws_ = 0;
-    memset(characterKinds_, 0, sizeof(characterKinds_));
+    lights_ = glows_ = emitterDraws_ = 0;
     ++sourceFrame_;
     depth_.beginFrame(true);
 }
@@ -308,34 +307,32 @@ void SceneFX::observe(const Settings &s) {
 }
 void SceneFX::addCharacterLight(const CharacterLight &light) {
     if (!camera_ || light.power <= 0) return;
-    unsigned slot = lights_, farthest = 8;
+    unsigned slot = glows_, farthest = 8;
     float farZ = light.position[2];
-    for (unsigned i=0; i<lights_; ++i) {
-        if (!characterKinds_[i]) continue; // Never replace a native point light.
-        if (positions_[i][2] > farZ) { farZ = positions_[i][2]; farthest = i; }
+    for (unsigned i=0; i<glows_; ++i) {
+        if (glowPositions_[i][2] > farZ) { farZ = glowPositions_[i][2]; farthest = i; }
         if (characterKinds_[i] != light.kind) continue;
         float distance = 0;
         for (int axis=0; axis<3; ++axis) {
-            const float d = positions_[i][axis] - light.position[axis];
+            const float d = glowPositions_[i][axis] - light.position[axis];
             distance += d*d;
         }
         if (distance > 2.25f) continue;
         // Layered glows from one item must not add their brightness together.
-        if (colors_[i][3] >= light.power) return;
+        if (glowColors_[i][3] >= light.power) return;
         slot = i;
         break;
     }
     if (slot == 8) slot = farthest;
     if (slot == 8) return;
-    if (slot == lights_) ++lights_;
+    if (slot == glows_) ++glows_;
     characterKinds_[slot] = light.kind;
     for (int i=0; i<3; ++i) {
-        positions_[slot][i] = light.position[i];
-        colors_[slot][i] = light.color[i]*light.power;
-        attenuation_[slot][i] = i == 0 ? 1.f : 0.f;
+        glowPositions_[slot][i] = light.position[i];
+        glowColors_[slot][i] = light.color[i]*light.power;
     }
-    positions_[slot][3] = 2.f + 3.f*light.power;
-    colors_[slot][3] = light.power;
+    glowPositions_[slot][3] = 2.2f + 3.f*light.power;
+    glowColors_[slot][3] = light.power;
 }
 bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.fog) {
@@ -432,7 +429,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     } else if (!rays_.make(device_, w, h, D3DFMT_A16B16G16R16F) ||
                !raySource_.make(device_, w, h, D3DFMT_A16B16G16R16F))
         return false;
-    if (s.localLighting && (emitters_ || lights_) && !localField_.make(device_, w, h, D3DFMT_A16B16G16R16F))
+    if (s.localLighting && hasLightSource() && !localField_.make(device_, w, h, D3DFMT_A16B16G16R16F))
         return false;
     return true;
 }
@@ -575,7 +572,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     c[19][2] = s.localRange;
     if (s.localLighting && emitters_)
         reduceEmitters(s);
-    c[19][3] = s.localLighting && (emitters_ || lights_) && localField_.texture.p ? 1.f : 0.f;
+    c[19][3] = s.localLighting && hasLightSource() && localField_.texture.p ? 1.f : 0.f;
     device_->SetPixelShaderConstantF(0, c[0], 20);
     float depthPrecision[]={depth_.quantum(),(s.surfaceReflections || s.puddles) && surfaceCaptured_?1.f:0.f,
                             depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),
@@ -626,6 +623,13 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         device_->SetRenderTarget(0, localField_.surface);
         device_->SetViewport(&vp);
         device_->SetPixelShader(localPS_);
+        const float glowCount[] = {float(glows_), 0, 0, 0};
+        device_->SetPixelShaderConstantF(65, glowCount, 1);
+        if (glows_) {
+            device_->SetPixelShaderConstantF(66, glowPositions_[0], glows_);
+            device_->SetPixelShaderConstantF(74, glowColors_[0], glows_);
+            device_->SetTexture(0, input);
+        }
         device_->SetTexture(1, depth_.texture());
         device_->SetTexture(2, emitterPosition_[3].texture);
         device_->SetTexture(3, emitterColor_[3].texture);

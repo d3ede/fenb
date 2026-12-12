@@ -1,2 +1,2 @@
 #pragma once
-inline constexpr char FENBVersion[] = "1.4a";
+inline constexpr char FENBVersion[] = "1.4b";
