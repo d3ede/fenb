@@ -70,5 +70,293 @@
     "sourceHash": "ef584d6cf18da3d76ee2ca1e1907cc0d3d1f2e9dd4cf53b7a05a219bcb350e7f",
     "sha256": "70c1953606406a1999b3ee67f7833ef148a04479a05d9d18712726a94495abb0",
     "kind": 1
+  },
+  {
+    "file": "World/Texture/Behe_Ground02.dds",
+    "sourceHash": "166b3871a937d560d516dcfb479e1585ed947efb4930d5f9f41bd4cf5aa38eb7",
+    "sha256": "a5fd34928800816cf20be9ea81bdee8a550e65e91f256d35f70553a6b1df2f32",
+    "kind": 1,
+    "reflectance": 24,
+    "roughness": 90
+  },
+  {
+    "file": "World/Texture/Behe_Ground03.dds",
+    "sourceHash": "b1b1f856d652c45f5b1ab4398d0a31c23dabd0987f55a3ad992b3c7d79853bff",
+    "sha256": "aad31775f1dad905f5e9ac0c7083c0fd1bb523086b15812c419ba3b12d531a2e",
+    "kind": 1,
+    "reflectance": 24,
+    "roughness": 90
+  },
+  {
+    "file": "World/Texture/Behe_Ground04.dds",
+    "sourceHash": "9a53a40c3f17ae51bf58de52c6c9fd347ae56f37c5d39dbc36ab2c1683647286",
+    "sha256": "e981a69b604942dcbdaacd1edba3f5229667b1d26ba8405a872c8c591b44d7fd",
+    "kind": 1,
+    "reflectance": 31,
+    "roughness": 83
+  },
+  {
+    "file": "World/Texture/Darkon_Iron01.dds",
+    "sourceHash": "0558f868f656536d2e3f9b40e69758f3765d7ca3536b8e93258be8e8a33c7c1d",
+    "sha256": "7da7f3e01ce3fc6cf82c55d33f37dbde784c368d64cf92e45267444cda7b2c77",
+    "kind": 1,
+    "reflectance": 45,
+    "roughness": 68
+  },
+  {
+    "file": "World/Texture/Darkon_Iron02.dds",
+    "sourceHash": "00e9fa66534a144551966fc6df86f37439e01f1e24c06ee9564d987d96f43bd9",
+    "sha256": "c517cbc71ee7aa2cb4a1f00d38dd7352a03ebf392ff2200e237281972c71f041",
+    "kind": 1,
+    "reflectance": 55,
+    "roughness": 59
+  },
+  {
+    "file": "World/Texture/Darkon_Iron03.dds",
+    "sourceHash": "807453618198b024a63af40d0da4724aa9017e2cd23d8a3bfd02808332fa2807",
+    "sha256": "dc7aea9292c1a7b81f9d78ed1e323ef08dd9167140eacc5b78c8daaa444d13d8",
+    "kind": 1,
+    "reflectance": 61,
+    "roughness": 55
+  },
+  {
+    "file": "World/Texture/DarkRartesiaBossTile_01.dds",
+    "sourceHash": "4d677c96e3a8c7e90633e63e9948e75df19d1481ba4f0ccf454038ce573ec865",
+    "sha256": "2d67a4eae0616a93729fabe476546d1288fde5661f48043e8a6ddecf5c75b1df",
+    "kind": 1,
+    "reflectance": 28,
+    "roughness": 93
+  },
+  {
+    "file": "World/Texture/DarkRartesiaBossTile_02.dds",
+    "sourceHash": "812d1feda4bf6581faa9043dcd89f0805b59c058ec4bfecbae7bbe47891a38f6",
+    "sha256": "f83af9efb2a0fa2932ca98d66bc3089a54df2bf89985758dba7b4eff2611a69a",
+    "kind": 1,
+    "reflectance": 37,
+    "roughness": 81
+  },
+  {
+    "file": "World/Texture/ground_n_ice01.dds",
+    "sourceHash": "cda9c2095eb569c40a48df78343662433e34d77d9358110d61ddfcf0565f3253",
+    "sha256": "cb2c4c75fd59ba406bbf0ac56f7c206a724d9e931e3f398d196111cc2d9fbcfc",
+    "kind": 1,
+    "reflectance": 38,
+    "roughness": 87
+  },
+  {
+    "file": "World/Texture/HarRuin_Ruin02.dds",
+    "sourceHash": "15942cf9316dd832507d2468b449fdce0ef4b468e497730e7752656b7636cfe9",
+    "sha256": "b6c14507f90ca2c3ab41a7c9d0b418266ba11b1d83887687a9104660c75488ca",
+    "kind": 1,
+    "reflectance": 14,
+    "roughness": 98
+  },
+  {
+    "file": "World/Texture/Heaven_Tile01.dds",
+    "sourceHash": "bc7f57b609adaa9de087121daee9e21f570fd87d2dd676c5149c35e603e91120",
+    "sha256": "45cdeed42e673c6d118bc34f628471cc4a2808c4e9d140a33b18ceea5e1d06cc",
+    "kind": 1,
+    "reflectance": 38,
+    "roughness": 80
+  },
+  {
+    "file": "World/Texture/Heaven_Tile04.dds",
+    "sourceHash": "533d5cf763f12333b58beea64bfe090f4f4f6eb1fa3a6b5c33951821cbf9fab6",
+    "sha256": "c95c82050abf61da7b71458e2bf4b0550e4587d20c8c1ca5b7728d4cb0b3ed20",
+    "kind": 1,
+    "reflectance": 23,
+    "roughness": 95
+  },
+  {
+    "file": "World/Texture/Heaven_Tile08.dds",
+    "sourceHash": "e8c566750186717cc6e5564a5d48118c5416e7a89e5e77752f4ad71425e47445",
+    "sha256": "ab41eb3a6f927ca5243642a7e43f3301fc4cd926cd0b2a27e64c84970b12486c",
+    "kind": 1,
+    "reflectance": 57,
+    "roughness": 60
+  },
+  {
+    "file": "World/Texture/Heaven_Tile09.dds",
+    "sourceHash": "430ffc10afad1dab6fa226782640961dad9ec965b7774519dfff1dad87dd6ea1",
+    "sha256": "a37e748022a2b80339d51108bdf206cfdc3a182d1ca55ec51f2e53d5dfadf898",
+    "kind": 1,
+    "reflectance": 64,
+    "roughness": 53
+  },
+  {
+    "file": "World/Texture/Heaven_Tile10.dds",
+    "sourceHash": "654e21e5311dc13fc146d2417d256604dd090f113c8b32905bbfcaeb224352ba",
+    "sha256": "d674d9d54f896903b7f336e28bbeb4b30539892b3c0be7eacb413692bedc0de7",
+    "kind": 1,
+    "reflectance": 39,
+    "roughness": 76
+  },
+  {
+    "file": "World/Texture/obj_Ominous_corr_01.dds",
+    "sourceHash": "0724107cd76e8d56a60c957f66b9c82fca7feaf0727d886ed2aa73499bb78167",
+    "sha256": "f518affbdaaa9c7f6452493c70f7bb3bcbf23bbbabad0cbfe35f1f41bc1b58e9",
+    "kind": 1,
+    "reflectance": 27,
+    "roughness": 90
+  },
+  {
+    "file": "World/Texture/Ominous_boRo_04.dds",
+    "sourceHash": "77cfb8a4d274d094426519932397646e0e664b6683a6162a87e0903039451c42",
+    "sha256": "734f7db4bc640be29b26622ada01b35d6ef0692f5693c4efe872cea1b83a9590",
+    "kind": 1,
+    "reflectance": 41,
+    "roughness": 70
+  },
+  {
+    "file": "World/Texture/Ominous_Room_01.dds",
+    "sourceHash": "8190e660599b231d9bc657548d78d28ded1f577f6ce5affe1c5591b89aaacab2",
+    "sha256": "fca5c1f348099ec27b96f3fcad93c10cf973264394c782bbe7637f77c5053017",
+    "kind": 1,
+    "reflectance": 38,
+    "roughness": 75
+  },
+  {
+    "file": "World/Texture/Ominous_Room_03.dds",
+    "sourceHash": "62dc5eadda21bd1b9a76e23753dfd25edb326e9ea58778b50eafd5f07f320c94",
+    "sha256": "2e993cae706191a52aa47e17001063b907d8201a3ab7116e98620aa195223e3b",
+    "kind": 1,
+    "reflectance": 38,
+    "roughness": 75
+  },
+  {
+    "file": "World/Texture/Rartesia_Bossgate01.dds",
+    "sourceHash": "8777ee31f2da001090e41ed59684b02cda1f2ace2cf02f883d601842fe42b1d8",
+    "sha256": "91d76f6b2bbde42f09574250ad8982a18dc4ed299dca375f7890104b9f165b7d",
+    "kind": 1,
+    "reflectance": 26,
+    "roughness": 91
+  },
+  {
+    "file": "World/Texture/Rartesia_BossGround01.dds",
+    "sourceHash": "89701888c4c9cb8d48897b632a2e8a43ec04febfed9bb0940dd5404b029816b5",
+    "sha256": "4f08ab5d351afa2ce348a7a5d68b94d73ea57524ab6cc7d6f7783f96cb7ce4dc",
+    "kind": 1,
+    "reflectance": 21,
+    "roughness": 96
+  },
+  {
+    "file": "World/Texture/Rartesia_BossGround02.dds",
+    "sourceHash": "d17d0ac709b64e3381c9b8b2e5f423ffa0d5dbd099b87f70475b61f39c285b73",
+    "sha256": "056180919e738f8e94b09c914b340e01ec1c4afba37aad948d2200259d05fc2f",
+    "kind": 1,
+    "reflectance": 35,
+    "roughness": 78
+  },
+  {
+    "file": "World/Texture/rustia_ground02.dds",
+    "sourceHash": "9bda7872a35268a5bafe3b35ec28006ce607446ebda31ac3e1c2d3ec689782f0",
+    "sha256": "ec11c85f7f84b1f2db83439f2748a819ac5f7883790875289e5ef05ab2392d53",
+    "kind": 1,
+    "reflectance": 44,
+    "roughness": 72
+  },
+  {
+    "file": "Model/Texture/Obj_BeheBossFloor01.dds",
+    "sourceHash": "50cf80b6d86dc7de25e8e4a3824ff42a9807c5a3761bd018dfa74bd5ba590f76",
+    "sha256": "abda4ac6fb811c964b2153bebfc6447feea3bd9e894739366618b6927e08ab41",
+    "kind": 1,
+    "reflectance": 58,
+    "roughness": 60
+  },
+  {
+    "file": "Model/Texture/Obj_BeheCirclefloor01.dds",
+    "sourceHash": "5d72e125210cb4972a8cfedde539884ebeab9150281a54f749b47717f5c0e35c",
+    "sha256": "84428f0affdd3e2cadde3bec592994789f636c5e26bb761a5f9aaecafb2cee94",
+    "kind": 1,
+    "reflectance": 68,
+    "roughness": 50
+  },
+  {
+    "file": "Model/Texture/Obj_ColosseumEntfloor01.dds",
+    "sourceHash": "4a8d6356ef274fce6ac800fb88a8bbd91680aafca51d6a554517a5e37d95606e",
+    "sha256": "c7e6fd0668cf878a20c8829ad4b8e93bb427062338066521df7e025c52a5a783",
+    "kind": 1,
+    "reflectance": 65,
+    "roughness": 52
+  },
+  {
+    "file": "Model/Texture/obj_fwc_floor.dds",
+    "sourceHash": "b4a1e1400c21aee650a37c2f28a266718ad4707564d80d53d1c92b4de60afa4f",
+    "sha256": "c44456663662da58a22518550702abbdec892ffe697d45ffd52d0fb9f9f7ffc6",
+    "kind": 1,
+    "reflectance": 54,
+    "roughness": 60
+  },
+  {
+    "file": "Model/Texture/obj_fwc_floor2.dds",
+    "sourceHash": "73b3713cf819f00ddad26ba953bff9af9c979ad1b5994e37af9783aa82f43c4d",
+    "sha256": "522dce6d773c77ad3cfe23b4512c0b9047547b2d7d80df36d8d1028fd2591fb9",
+    "kind": 1,
+    "reflectance": 29,
+    "roughness": 87
+  },
+  {
+    "file": "Model/Texture/Obj_KalgasBossFloor.dds",
+    "sourceHash": "7a7957e81bf66efcb1a85143a88634d2a4482dfcd21aece7942d8da866eddb43",
+    "sha256": "c08079e7c73e00f0145a30f4aad6497fe1b6d76ee6d695c5556492aa4017eeac",
+    "kind": 1,
+    "reflectance": 62,
+    "roughness": 52
+  },
+  {
+    "file": "Model/Texture/Obj_KalgasBossUFloor.dds",
+    "sourceHash": "6c1fba431aaa3433ae1f3e3ab1fbb76bce61809edd32a02664e3bbfb619c18a8",
+    "sha256": "db351503d637ed63e9dd261e851cbe114456c0b597f0afc9a337be7d29fbc17f",
+    "kind": 1,
+    "reflectance": 55,
+    "roughness": 55
+  },
+  {
+    "file": "Model/Texture/Obj_MaMaPrBridge02.dds",
+    "sourceHash": "6b2b7d2c4a4712709dfbe10ea8f83cb3b6cb792bd090d6b000596bf6099606af",
+    "sha256": "dcc494216e1c0f91f1ec1ce298b73c38b8742fd53a924f0b6b4189891ef0b248",
+    "kind": 1,
+    "reflectance": 38,
+    "roughness": 74
+  },
+  {
+    "file": "Model/Texture/Obj_market_centerfloor01.dds",
+    "sourceHash": "5d07c3b9edfc60c256c12accd94475bddc97f2c32f264f61955c65b5b54ac3a3",
+    "sha256": "5ed43c48f2eb08aec3f2231e942c14081366eefc0a91fe83c08de76f992bc5f6",
+    "kind": 1,
+    "reflectance": 46,
+    "roughness": 68
+  },
+  {
+    "file": "Model/Texture/Obj_market_centerfloor03.dds",
+    "sourceHash": "a4921935d9d83deaa959eed9b259c805401cb78811129b29e3598eb0cea0df06",
+    "sha256": "7eeb8a83325dc125a1ee29682077fd955b003334d545dea556182d994b87d104",
+    "kind": 1,
+    "reflectance": 21,
+    "roughness": 91
+  },
+  {
+    "file": "Model/Texture/Obj_market_floor01.dds",
+    "sourceHash": "906d2c5eae19455df29ff7ca792c3cff8906aaf7a6aa18af9716bbcacb44ad97",
+    "sha256": "ab04f0077a189120288558b14b23ed264dfb12add9a497cf160057e9906df6b2",
+    "kind": 1,
+    "reflectance": 29,
+    "roughness": 89
+  },
+  {
+    "file": "Model/Texture/obj_necrofloor.dds",
+    "sourceHash": "a44483ffb4e78d3baa4162747c6c8e80a83bf1fb32c8c0fd2d631eb4470da2da",
+    "sha256": "0a7633d866ad4d9e98672d61555fdaeaa6033844bc02f56d9044ef467b85e44a",
+    "kind": 1,
+    "reflectance": 47,
+    "roughness": 64
+  },
+  {
+    "file": "Model/Texture/Obj_GuildCombatGround01.dds",
+    "sourceHash": "4cea3a259b3c4bbb62fd9ebac48949f146dc261e98f5cf82dccdadeda2885728",
+    "sha256": "87635561389510358009c088a1eef0f1c87b3141b6e9f955e987d144198f9b1d",
+    "kind": 1,
+    "reflectance": 46,
+    "roughness": 67
   }
 ]

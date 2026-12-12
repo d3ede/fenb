@@ -35,7 +35,7 @@ struct SceneFXFixture {
     static bool hasSkyBackdrop(const SceneFX &fx) {
         return fx.skyBackdrop_.texture.p != nullptr;
     }
-    static float surfaceMaskMaximum(SceneFX &fx,IDirect3DDevice9 *d) {
+    static float surfaceMaskMaximum(SceneFX &fx,IDirect3DDevice9 *d,unsigned channel=0) {
         Com<IDirect3DSurface9> read;
         if(FAILED(d->CreateOffscreenPlainSurface(fx.surfaceMask_.width,fx.surfaceMask_.height,
             fx.surfaceMask_.format,D3DPOOL_SYSTEMMEM,read.out(),nullptr)) ||
@@ -43,7 +43,7 @@ struct SceneFXFixture {
         D3DLOCKED_RECT lock{};if(FAILED(read->LockRect(&lock,nullptr,D3DLOCK_READONLY)))return -1;
         float maximum=0;
         for(UINT y=0;y<fx.surfaceMask_.height;++y)for(UINT x=0;x<fx.surfaceMask_.width;++x)
-            maximum=std::max(maximum,((float *)((BYTE *)lock.pBits+y*lock.Pitch))[x*4]);
+            maximum=std::max(maximum,((float *)((BYTE *)lock.pBits+y*lock.Pitch))[x*4+channel]);
         read->UnlockRect();return float(maximum);
     }
     static std::array<float, 3> sourcePosition(SceneFX &fx, IDirect3DDevice9 *d) {
@@ -391,7 +391,7 @@ int main(int argc, char **argv) {
     bool surfaceFixture = false, surfaceGrass = false, atlasGrass = false, surfacePattern = false;
     unsigned surfaceTiles=1, surfaceUnknownTiles=0, surfaceLayers=1;
     bool surfaceBuffered=true, surfaceBlend=false, surfaceBadNormals=false, surfaceGradient=false;
-    bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false;
+    bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false, surfaceModel=false;
     Com<IDirect3DVertexBuffer9> mirrorWall;
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
@@ -567,7 +567,7 @@ int main(int argc, char **argv) {
                 std::vector<PavingVertex> maskFloor;
                 for(const auto &v:floor)maskFloor.push_back({v.x,v.y,v.z,surfaceBadNormals && v.x>0?.3f:0.f,1,0,
                     atlasGrass?.9f:.3f,atlasGrass?.77f:.3f,v.x*.12f,v.z*.12f});
-                d->SetFVF(0x212); d->SetTexture(0,paving);
+                d->SetFVF(surfaceModel?0x112:0x212); d->SetTexture(0,paving);
                 if(surfaceTerrainAlpha)d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
                 if(surfaceBlend) {
                     d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
@@ -1802,14 +1802,45 @@ int main(int argc, char **argv) {
     // switching away from the native multisampled target. No reflection may remain.
     CHECK(maximumDelta(pavingOff,Read(d))<=(pp.MultiSampleType?32u:0u));
     surfaceGrass=false;
+    // On identical texels worn paving must stay dimmer and rougher than polished tile.
+    {
+        const auto saved=settings;
+        settings.surfaceRoughness=.8f;
+        float worn[2]{};
+        for (DWORD profile : {32u|(21u<<16)|(96u<<24),32u|(64u<<16)|(53u<<24)}) {
+            paving->SetPrivateData(EmitterTag,&profile,4,0);
+            CHECK(render());
+            const float light=SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d);
+            const float rough=SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d,1);
+            CHECK(light>0 && rough>0);
+            if (!worn[0]) { worn[0]=light; worn[1]=rough; }
+            else CHECK(light>worn[0] && rough<worn[1]);
+        }
+        paving->SetPrivateData(EmitterTag,&pavingTag,4,0);
+        settings=saved;
+    }
     // Current Flaris plaza model atlases must be recognized independently of terrain.
     // Its planter grass shares one texture with the paving and must remain matte.
     Com<IDirect3DTexture9> syntheticPaving;
     syntheticPaving.p=paving.p;syntheticPaving->AddRef();
     for(const wchar_t *name:{L"Model/Texture/Obj_NewFlsenCent01.dds",L"Model/Texture/Obj_NewFlEastCent01.dds",
-                            L"Model/Texture/Obj_NewFlNorthCent01.dds",L"World/Texture/5da3e18d.tga"}) {
+                            L"Model/Texture/Obj_NewFlNorthCent01.dds",L"World/Texture/5da3e18d.tga",
+                            L"World/Texture/Darkon_Iron03.dds",L"Model/Texture/Obj_market_floor01.dds"}) {
         auto path=std::wstring(L"X:/Games/Homesickness/")+name;
         if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
+        const bool market=std::wcsstr(name,L"market_floor")!=nullptr;
+        if(market || std::wcsstr(name,L"Darkon_Iron")) {
+            surfaceModel=market;
+            for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}) {
+                CHECK(LoadMaterial(d,path.c_str(),paving,format) && render());
+                DWORD tag=0,size=4;
+                CHECK(SUCCEEDED(paving->GetPrivateData(EmitterTag,&tag,&size)));
+                CHECK(((tag>>16)&255)==(market?29:61) && (tag>>24)==(market?89:55));
+                CHECK(SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d)>0);
+            }
+            surfaceModel=false;
+            continue;
+        }
         CHECK(LoadMaterial(d,path.c_str(),paving));
         settings.surfaceStrength=1;CHECK(render());
         DWORD actualTag=0,size=4;

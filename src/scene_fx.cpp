@@ -761,9 +761,13 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
     for (auto &known : OverlayHashes)
         if (!memcmp(digest, known, 32))
             tag |= 16;
-    for (auto &known : SurfaceIdentities)
-        if (!memcmp(digest, known.hash, 32))
+    for (const auto &known : SurfaceIdentities)
+        if (!memcmp(digest, known.hash, 32)) {
             tag |= known.kind == 1 ? 32 : known.kind == 3 ? 512 : 64;
+            // Cache both material percentages above the existing identity flags.
+            tag |= (DWORD(known.reflectance)<<16) | (DWORD(known.roughness)<<24);
+            break;
+        }
     if (!tag)
         tag = 4;
     texture->SetPrivateData(EmitterTag, &tag, 4, 0);
@@ -1148,6 +1152,10 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     command->draw=geometry; command->fvf=fvf; command->blend=blend!=0;
     memcpy(command->matrices,matrices,sizeof(matrices));
     float material[]={kind>=4?0.f:kind>=2?.8f:kind==1?.55f:0.f,kind>=2?.4f:.8f,blendMap?1.f:0.f,kind==3?1.f:0.f};
+    if (kind && kind<=3 && (tag>>16)) {
+        material[0]=float((tag>>16)&255)/100.f;
+        material[1]=float(tag>>24)/100.f;
+    }
     material[0]*=s.surfaceReflections?s.surfaceStrength:0.f;
     const float puddleParameters[]={s.puddles?puddles_.water:0.f,s.puddleSize,s.puddleCoverage,s.puddleStrength,
         kind==4?s.puddleGrass:kind==5?s.puddleSoil:kind?s.puddleCity:0.f,kind==4?1.f:kind==5?2.f:0.f,s.puddleGrass,s.surfaceRoughness,
