@@ -30,9 +30,13 @@ for(const name of ['fire','blue','green','ground','yellow'])
  arcane.add('fly_weapon_two_fx_'+name+'_color_sec.dds');
 const identities=new Map();
 for(const item of JSON.parse(fs.readFileSync(new URL('./sfx-materials.json',import.meta.url),'utf8'))) {
- const weapon=/^SFX\/Texture\/(?:fly_weaponfx_|sfx_item)/i.test(item.file);
- const kind=item.kind===1&&arcane.has(path.basename(item.file).toLowerCase())?9:
-            item.kind===6&&weapon?8:item.kind;
+ // Only the neutral refinement layers take the weapon color override.
+ // Colored weapon auras (10) keep the aura shader, ribbons (9) the particle shader.
+ const name=path.basename(item.file).toLowerCase();
+ const neutral=/^fly_weaponfx_white_color_(1|sec)\.dds$/.test(name);
+ const elemental=/^(fly_weaponfx_(elect|fire|green|ground|water|wind|yellow)_color_|sfx_item(earth|fire|water|wind))/.test(name);
+ const kind=item.kind===1&&arcane.has(name)?9:
+            item.kind===6&&neutral?8:item.kind===6&&elemental?10:item.kind;
  const b=fs.readFileSync(path.join(root,item.file));
  if(crypto.createHash('sha256').update(b).digest('hex')!==item.rawHash)throw Error('Changed source asset: '+item.file);
  const tag=kind>=7?kind+', 0x'+glow(b,item.file).toString(16):kind;

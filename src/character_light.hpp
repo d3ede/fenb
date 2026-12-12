@@ -7,6 +7,7 @@
 struct CharacterLight {
     float position[3]{}, color[3]{}, power = 0;
     unsigned kind = 0;
+    bool elemental = false;
 
     static float intensity(float level, float aura) {
         const float t = std::clamp(level / 20.f, 0.f, 1.f);
@@ -51,6 +52,12 @@ class CharacterLightFilter {
         for (unsigned i=0; i<count; ++i) {
             auto &item = lights[i];
             if (item.kind==light.kind && separation(item,light)<=2.25f) {
+                // A neutral refinement layer can overlap a visible element.
+                // Keep one weapon light and prefer the element in either draw order.
+                if (item.elemental != light.elemental) {
+                    if (light.elemental) { item=light; samples_[i]=1; }
+                    return;
+                }
                 // Multiple layers represent one emission. Average equal
                 // peaks rather than following whichever particle drew first.
                 if (light.power>item.power) { item=light; samples_[i]=1; }

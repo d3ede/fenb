@@ -169,11 +169,10 @@ class SfxFX {
             const float level = tier ? float(10+tier) : 20.f*peak;
             const float power = CharacterLight::intensity(level,s.sfxAura)*fade*(tier ? peak : 1.f);
             if (power <= light.power || peak <= 0) continue;
-            light = {{position.x,position.y,position.z}, {}, power, kind == 7 ? 7u : 8u};
-            const float weapon[] = {s.sfxWeaponR, s.sfxWeaponG, s.sfxWeaponB};
+            light = {{position.x,position.y,position.z}, {}, power, kind == 7 ? 7u : 8u,
+                     kind == 9 || kind == 10};
             for (int i=0;i<3;++i)
-                light.color[i] = kind == 9 && s.sfxWeaponCustomColor ? weapon[i] :
-                                 c[10][2] ? c[7][i] : rgb[i]/peak;
+                light.color[i] = c[10][2] ? c[7][i] : rgb[i]/peak;
         }
     }
     Com<IDirect3DTexture9> background_;
@@ -272,7 +271,7 @@ class SfxFX {
                        !memcmp(SfxIdentities[lo].hash, digest, 32)
                    ? SfxIdentities[lo].kind
                    : 4;
-        if (kind == 7 || kind == 8 || kind == 9)
+        if (kind >= 7 && kind <= 10)
             texture->SetPrivateData(GlowTag, &SfxIdentities[lo].glow, sizeof(DWORD), 0);
         texture->SetPrivateData(SfxTag, &kind, 4, 0);
         return kind == 4 ? 0 : kind;
@@ -382,7 +381,7 @@ class SfxFX {
         if(FAILED(device_->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
         auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
         const unsigned material=classify(texture);
-        unsigned kind=material == 9 ? 1 : material;
+        unsigned kind=material == 9 ? 1 : material == 10 ? 8 : material;
         if(!kind||(!s.sfx&&kind!=3))return false;
         device_->GetRenderState(D3DRS_ZENABLE, &z);
         device_->GetRenderState(D3DRS_SRCBLEND, &src);
@@ -518,14 +517,14 @@ class SfxFX {
         memcpy(&c[9][3], &end, 4);
         memcpy(c[10], &density, 4);
         c[10][1] = aura ? s.sfxAura : 0;
-        if((kind==7&&s.sfxAuraCustomColor)||(kind==8&&s.sfxWeaponCustomColor)){
+        if((material==7&&s.sfxAuraCustomColor)||(material==8&&s.sfxWeaponCustomColor)){
             c[10][2]=1;
             c[7][0]=kind==8?s.sfxWeaponR:s.sfxAuraR;
             c[7][1]=kind==8?s.sfxWeaponG:s.sfxAuraG;
             c[7][2]=kind==8?s.sfxWeaponB:s.sfxAuraB;
         }
         if (light && s.localLighting && s.characterLights && s.sfx && s.sfxAura>0 &&
-            (material==7 || material==8 || material==9))
+            material>=7 && material<=10)
             sampleGlow(*light,draw,fvf,worldView,texture,c,s,material);
         const bool fullTexture=std::abs(c[5][0])+std::abs(c[5][1])+std::abs(c[5][2]-1)+std::abs(c[5][3]-1)<.00001f;
         if(refinement&&fullTexture&&captureTrail(draw,fvf,world,texture,c,src,dst)){

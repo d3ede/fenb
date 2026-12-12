@@ -289,8 +289,15 @@ int main(int argc, char **argv) {
         settings.characterLights=true;
         CHECK(render(true) && sampled.power>0 && sampled.color[0]==1 && sampled.color[2]==0);
         CHECK(sampled.position[2]==3);
-        material(9); // Elemental layers use ordinary particle shading but weapon light colour.
-        CHECK(render(true) && sampled.kind==8 && sampled.power>0 && sampled.color[0]==1 && sampled.color[2]==0);
+        for (DWORD layer : {9u,10u}) {
+            material(layer);
+            for (DWORD hue : {0x00ff00u,0x0000ffu}) {
+                texture->SetPrivateData(GlowTag,&hue,4,0);
+                CHECK(render(true) && sampled.kind==8 && sampled.elemental && sampled.power>0);
+                CHECK(sampled.color[0]==0 && sampled.color[hue==0x00ff00 ? 1 : 2]==1);
+            }
+        }
+        texture->FreePrivateData(GlowTag);
         auto nativeFan = [&](DWORD tag, UINT count) {
             material(tag);
             sfx.beginFrame(true);
@@ -344,6 +351,13 @@ int main(int argc, char **argv) {
         const float eye[]={8400,100,3600};
         CharacterLight armor{{0,1,10},{0,.4f,1},.3f,7};
         CharacterLight weapon{{.5f,.7f,10},{1,.1f,0},.3f,8};
+        CharacterLight wind{{.5f,.7f,10},{0,1,0},.2f,8,true};
+        for (bool first : {true,false}) {
+            filter.add(first ? wind : weapon);
+            filter.add(first ? weapon : wind);
+            CHECK(filter.count==1 && filter.lights[0].color[1]==1 && filter.lights[0].power==.2f);
+            filter.clear();
+        }
         filter.add(armor);
         armor.position[0]=.2f;
         filter.add(armor);
@@ -769,11 +783,13 @@ int main(int argc, char **argv) {
                                    L"sfx_EffectEnchant_gold.dds", L"sfx_EffectEnchant_green.dds",
                                    L"sfx_EffectEnchant_purple.dds", L"sfx_EffectEnchant_red.dds",
                                    L"sfx_EffectEnchant_white.dds", L"sfx_buffpet01-01.dds",
-                                   L"fly_weaponfx_white_color_1.dds",L"sfx_ItemFire.dds"})
+                                   L"fly_weaponfx_white_color_1.dds",L"sfx_ItemFire.dds",
+                                   L"fly_weaponfx_wind_color_1.dds",L"sfx_ItemWater.dds"})
       if (FILE *file = _wfopen((std::wstring(L"X:/Games/Homesickness/SFX/Texture/") + material).c_str(), L"rb")) {
         const bool curtain = std::wcsstr(material, L"skylighting") != nullptr;
         const bool refinement = std::wcsstr(material, L"Enchant") != nullptr;
-        const bool weapon = std::wcsstr(material,L"weaponfx")||std::wcsstr(material,L"ItemFire");
+        const bool weapon = std::wcsstr(material,L"weaponfx")||std::wcsstr(material,L"sfx_Item");
+        const bool elemental = weapon && !std::wcsstr(material,L"white");
         const bool luminous = !refinement || !std::wcsstr(material,L"_black");
         const bool aura = refinement || weapon || std::wcsstr(material, L"buffpet");
         depthEnabled = !curtain; fixedCurtainTime = curtain || refinement;
@@ -816,12 +832,22 @@ int main(int argc, char **argv) {
         Save(detailed, aura ? L"build/sfx-aura-detailed.bmp" : curtain ? L"build/sfx-aurora-detailed.bmp" : L"build/sfx-rune-detailed.bmp");
         if (aura) {
             DWORD actualKind=0, size=4;
-            CHECK(SUCCEEDED(texture->GetPrivateData(SfxTag,&actualKind,&size)) && actualKind==(refinement?7u:weapon?8u:6u));
+            CHECK(SUCCEEDED(texture->GetPrivateData(SfxTag,&actualKind,&size)) && actualKind==(refinement?7u:elemental?10u:weapon?8u:6u));
             if(weapon){
                 settings.sfxAuraCustomColor=true;settings.sfxAuraR=1;settings.sfxAuraG=settings.sfxAuraB=0;
                 CHECK(render(true));CHECK(Difference(detailed,Read(d))==0);
-                settings.sfxWeaponCustomColor=true;settings.sfxWeaponR=0;settings.sfxWeaponG=1;settings.sfxWeaponB=0;
-                CHECK(render(true));CHECK(Difference(detailed,Read(d))>100);
+                settings.localLighting=settings.characterLights=true;
+                settings.sfxWeaponCustomColor=true;settings.sfxWeaponR=1;settings.sfxWeaponG=settings.sfxWeaponB=0;
+                CHECK(render(true));
+                const auto recolored=Read(d);
+                world._11=world._22=1; // Sample a particle within the native two-unit size limit.
+                CHECK(render(true) && sampled.power>0 && sampled.elemental==elemental);
+                world._11=world._22=2;
+                if(elemental) {
+                    CHECK(Difference(detailed,recolored)==0);
+                    if(std::wcsstr(material,L"wind")) CHECK(sampled.color[1]==1 && sampled.color[0]<.5f);
+                    if(std::wcsstr(material,L"Water")) CHECK(sampled.color[2]==1 && sampled.color[0]<.5f);
+                } else CHECK(Difference(detailed,recolored)>100 && sampled.color[0]==1 && sampled.color[2]==0);
                 settings.sfxAuraCustomColor=settings.sfxWeaponCustomColor=false;
             }
             settings.sceneQuality=false; settings.sfxAura=0;
