@@ -141,7 +141,7 @@ int main(int argc, char **) {
     projection._34 = 1;
     projection._43 = -.1f;
     auto render = [&](float detail, float stars, bool night, bool cloud = false, float yaw = 0,
-                      bool native = false, bool overcast = false) {
+                      bool native = false, bool overcast = false, float clearDay = 0) {
         D3DMATRIX view = id;
         view._11 = view._33 = std::cos(yaw);
         view._13 = std::sin(yaw);
@@ -182,6 +182,7 @@ int main(int argc, char **) {
         c[1][0] = cloud ? 1.f : 0;
         c[1][1] = night ? 1.f : 0;
         c[1][2] = overcast ? 1.f : 0;
+        c[1][3] = clearDay;
         c[11][1] = 1;
         c[20][0] = 2;
         c[20][1] = D3DTA_TEXTURE;
@@ -254,6 +255,21 @@ int main(int argc, char **) {
     CHECK(render(1,1,true,false,0,false,true));
     auto darkOvercast=Read(d);
     CHECK(Difference(overcast,darkOvercast)>40);
+    // Even in bright directional light the grade must respect twilight and dark sky art.
+    CHECK(SUCCEEDED(art->LockRect(0, &cloudLock, nullptr, 0)));
+    for (UINT y = 0; y < height; ++y)
+        for (UINT x = 0; x < width; ++x)
+            ((DWORD *)((BYTE *)cloudLock.pBits + y * cloudLock.Pitch))[x] =
+                y < 10 ? 0xff3689b2 : y < 20 ? 0xffec8737 : 0xff101830;
+    art->UnlockRect(0);
+    CHECK(render(0, 0, false));
+    auto base = Read(d);
+    CHECK(render(0, 0, false, false, 0, false, false, .62f));
+    auto graded = Read(d);
+    const size_t blue = W * (H / 6) + W / 2;
+    CHECK((graded[blue] & 255) > (base[blue] & 255) + 20);
+    CHECK(graded[W * (H / 2) + W / 2] == base[W * (H / 2) + W / 2]);
+    CHECK(graded[W * (5 * H / 6) + W / 2] == base[W * (5 * H / 6) + W / 2]);
     puts("PASS: neutral sky parity, daylight/cloud isolation, fine stars, overcast and camera round trip");
     return 0;
 }

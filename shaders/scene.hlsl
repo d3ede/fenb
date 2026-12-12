@@ -240,9 +240,13 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
             // Retint the native fog already in the image instead of fogging its attenuated
             // detail a second time. Additional extinction only fills the difference in opacity.
             float native=NativeFog.x*saturate(((NativeFog.w>.5?length(p):p.z)-NativeFog.y)/max(.001,NativeFog.z-NativeFog.y));
-            // The lower cloud layers blend native fog over both terrain and clear-depth sky.
-            // Their far silhouettes need the same air color on both sides of that depth boundary.
-            inscatter=lerp(inscatter,NativeFogColor.rgb,FogBackdrop.y*smoothstep(.55,1,native));
+            // Let blue daylight reach distant silhouettes even when the lower cloud pass is active.
+            // Reject pixels outside the possible range of a natively fogged surface (e.g. overlays).
+            float clearDay=saturate(FogBackdrop.w*1.65)*smoothstep(.20,.46,air.b)*smoothstep(.025,.16,air.b-air.r);
+            float3 residual=source.rgb-NativeFogColor.rgb*native;
+            float3 excess=max(-residual,residual-(1-native));
+            clearDay*=1-smoothstep(.025,.18,max(excess.r,max(excess.g,excess.b)));
+            inscatter=lerp(inscatter,NativeFogColor.rgb,FogBackdrop.y*smoothstep(.55,1,native)*(1-clearDay));
             float3 backdrop=tex2Dlod(SkyBackdrop,float4(DepthUV(uv),0,0)).rgb;
             float coverage=SkylineCoverage(uv,source.rgb,backdrop);
             rgb=max(0,rgb+(inscatter-NativeFogColor.rgb)*native*saturate(FogParameters.x*500)*coverage*worldVisibility);
@@ -401,7 +405,7 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
         return source;
     }
     float height=pow(saturate(d.y),Camera.y);
-    // Preserve native clouds/stars and luminance. Object diffuse lighting is not sky radiance.
+    // Keep the native gradient luminance as the base for all times of day.
     float3 weights=float3(.2126,.7152,.0722);
     float luminance=dot(source.rgb,weights);
     float blue=smoothstep(.015,.18,source.b-min(source.r,source.g));
@@ -409,6 +413,11 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     gradient*=luminance/max(.01,dot(gradient,weights));
     float3 rgb=lerp(source.rgb,gradient,Camera.x*.65*blue);
     rgb=lerp(rgb,luminance.xxx,pow(1-height,4)*Camera.x*.08*blue);
+    // Fade out on dark and warm sky art independently of the directional light.
+    float clearDay=saturate(Viewport.w*1.17)*smoothstep(.19,.42,luminance)*(1-smoothstep(.03,.16,source.r-source.b));
+    float3 daylight=lerp(float3(.29,.695,.965),float3(.115,.55,.945),saturate(d.y*2.7));
+    float3 whites=lerp(rgb,float3(.97,.989,1)*saturate(.31+.82*luminance),.49);
+    rgb=lerp(rgb,lerp(whites,daylight,smoothstep(.16,.54,source.b-source.r)),clearDay);
     float facing=saturate(dot(d,normalize(Eye.xyz+float3(0,.000001,0))));
     // Analytic angular falloff avoids the low-resolution disc and hard ring edges.
     // It belongs to the native sky pass, so opaque world geometry occludes it.

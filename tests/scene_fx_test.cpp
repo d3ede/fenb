@@ -1032,6 +1032,29 @@ int main(int argc, char **argv) {
     CHECK(std::abs(Luma(terrainAddedHaze[inFrontOfCloud]) - Luma(terrainNativeHaze[inFrontOfCloud])) > 15);
     CHECK(Difference(terrainWithoutHazeContinuity, terrainAddedHaze) > 1000);
     CHECK(Difference(terrainNativeHaze, terrainAddedHaze) > 1000);
+    // A lower cloud pass must not force a warm native fog color onto clear daytime silhouettes.
+    settings.sky = true;
+    CHECK(render()); auto clearHaze = Read(d);
+    CHECK((clearHaze[farReceiver] & 255) > (terrainAddedHaze[farReceiver] & 255) + 35);
+    settings.weatherOverride = true;
+    settings.weatherType = 1;
+    settings.weatherIntensity = 100;
+    CHECK(render()); auto rainyHaze = Read(d);
+    CHECK((rainyHaze[farReceiver] & 255) < (clearHaze[farReceiver] & 255));
+    settings.weatherOverride = false;
+    settings.weatherType = 0;
+    settings.snowOvercast = true;
+    CHECK(render());
+    auto overcastHaze = Read(d);
+    for (int shift : {0, 8, 16}) {
+        CHECK(abs(int((overcastHaze[farReceiver] >> shift) & 255) -
+                  int((terrainAddedHaze[farReceiver] >> shift) & 255)) <= 3);
+        // The translucent cloud masks almost all of the retinted terrain below.
+        CHECK(abs(int((clearHaze[underCloud] >> shift) & 255) -
+                  int((overcastHaze[underCloud] >> shift) & 255)) <= 3);
+    }
+    settings.snowOvercast = false;
+    settings.sky = false;
     // Exercise texture switching with both SkyFX and fog inactive.
     settings.fog = false;
     nativeFogScene = false;

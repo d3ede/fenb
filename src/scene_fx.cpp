@@ -38,6 +38,13 @@ float LightLuminance(const D3DCOLORVALUE &color) {
 float Daylight(const D3DCOLORVALUE &color) {
     return std::clamp((LightLuminance(color) - .12f) / .38f, 0.f, 1.f);
 }
+// Use the scene light, including server time and transitions, even with the sun off screen.
+float ClearDayStrength(const Settings &s, float daylight) {
+    if (!s.sky || s.snowOvercast)
+        return 0.f;
+    const float precipitation = s.weatherOverride && s.weatherType != 0 ? s.weatherIntensity * .01f : 0.f;
+    return s.skyStrength * daylight * (1.f - .8f * precipitation);
+}
 } // namespace
 
 bool SceneFX::Target::make(IDirect3DDevice9 *d, UINT w, UINT h, D3DFORMAT f) {
@@ -561,7 +568,8 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     memcpy(c[12], &view_, 64);
     memcpy(c[16], illumination_, 16);
     float fogBackdrop[] = {skyBackdropReady_ ? 1.f : 0.f, terrainCloudSeen_ ? 1.f : 0.f,
-                           terrainCloudCoverageReady ? 1.f : 0.f, 0};
+                           terrainCloudCoverageReady ? 1.f : 0.f,
+                           ClearDayStrength(s, sunValid_ ? Daylight(sun_.Diffuse) : 1.f)};
     device_->SetPixelShaderConstantF(53, fogBackdrop, 1);
     device_->SetPixelShaderConstantF(54, nativeFog_, 1);
     device_->SetPixelShaderConstantF(55, nativeFogColor_, 1);
@@ -1712,9 +1720,10 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
                enabled && light.Type == D3DLIGHT_DIRECTIONAL;
     DWORD fog = 0;
     device_->GetRenderState(D3DRS_FOGCOLOR, &fog);
+    const float daylight = lit ? Daylight(light.Diffuse) : 1.f;
     float options[] = {s.skyStrength, s.skyHorizon, s.cloudContrast, s.sunHalo},
           kind[] = {tag == 5 ? 2.f : tag == 4 ? 1.f : 0.f,
-                    lit ? 1.f-Daylight(light.Diffuse) : 0.f, s.snowOvercast ? 1.f : 0.f, 0};
+                    1.f-daylight, s.snowOvercast ? 1.f : 0.f, ClearDayStrength(s, daylight)};
     Com<IDirect3DBaseTexture9> skyTexture;
     D3DSURFACE_DESC textureDescription{};
     if (FAILED(device_->GetTexture(0, skyTexture.out())) || !skyTexture.p ||
