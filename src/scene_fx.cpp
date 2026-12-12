@@ -100,7 +100,7 @@ void SceneFX::beginFrame() {
 void SceneFX::invalidate() {
     surfaceCommands_.clear();
     surfaceMask_.clear(); surfaceOutput_.clear();
-    surfaceVS_.out(); surfaceMaskPS_.out(); surfacePS_.out(); puddleRipplePS_.out();
+    surfaceVS_.out(); surfaceMaskPS_.out(); surfacePS_.out(); surfaceResolvePS_.out(); puddleRipplePS_.out();
     smaa_.invalidate();
     endSky();
     endFoliage();
@@ -573,8 +573,9 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     device_->SetPixelShaderConstantF(60,depthPrecision,1);
     if (surfaceCaptured_ && ((s.surfaceReflections && s.surfaceStrength > 0) || s.puddles) &&
         (surfacePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceReflectionPS, surfacePS_.out()))) &&
+        (surfaceResolvePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceResolvePS, surfaceResolvePS_.out()))) &&
         surfaceOutput_.make(device_, output_.width, output_.height)) {
-        float control[] = {1.f, 1.f, s.surfaceDistance,
+        float control[] = {0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
                            s.sceneQuality ? 40.f : 24.f};
         device_->SetPixelShaderConstantF(56, control, 1);
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
@@ -585,7 +586,9 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         device_->SetPixelShaderConstantF(58,environment,1);
         device_->SetTexture(7,skyEnvironment_);
         PointSampler maskSampler(device_, 2);
-        if (pass(surfaceOutput_, surfacePS_, input, depth_.texture(), surfaceMask_.texture)) {
+        // Reuse the composite target for the trace, then resolve before any HUD draws.
+        if (pass(output_, surfacePS_, input, depth_.texture(), surfaceMask_.texture) &&
+            pass(surfaceOutput_, surfaceResolvePS_, output_.texture, input, surfaceMask_.texture)) {
 #ifdef FENB_DIAGNOSTICS
             if(probe_)probe_->surface(input,surfaceMask_.texture,depth_.texture(),surfaceOutput_.surface);
 #endif

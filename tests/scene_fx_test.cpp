@@ -1555,6 +1555,17 @@ int main(int argc, char **argv) {
     surfacePattern=true;settings.surfaceRoughness=0;CHECK(render());const auto sharpStone=Read(d);
     settings.surfaceRoughness=1;CHECK(render());const auto roughStone=Read(d);
     CHECK(Difference(sharpStone,roughStone)>100);
+    // The reflected blue and gold stripes should merge on rough stone.
+    // Measure chroma below the wall, excluding the neutral checkerboard.
+    auto stripeContrast=[&](const auto &frame) {
+        unsigned contrast=0;
+        for(UINT y=H*39/100;y<H/2;++y)for(UINT x=W*47/100;x<W*53/100;++x) {
+            const auto rgb=frame[y*W+x];
+            contrast+=std::abs(int(rgb&255)-int((rgb>>16)&255));
+        }
+        return contrast;
+    };
+    CHECK(stripeContrast(roughStone)<stripeContrast(sharpStone));
     CHECK(Save(sharpStone,L"build/surface-polished.bmp"));CHECK(Save(roughStone,L"build/surface-rough.bmp"));
     surfacePattern=false;settings.surfaceRoughness=.5f;
     planeOnly=true;horizonCube=true;settings.surfaceStrength=0;CHECK(render());const auto dryStone=Read(d);

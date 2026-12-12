@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     auto fail=[&](int status){fclose(output);DeleteFileA(temporary.c_str());return status;};
     fprintf(output, "#pragma once\n#include <windows.h>\n");
     const char* entries[] = {"Bright", "Blur", "Composite"};
-    const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","SurfaceReflectionPS","PuddleRipplePS"};
+    const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","SurfaceReflectionPS","SurfaceResolvePS","PuddleRipplePS"};
     const char* smaaEntries[]={"SMAAEdges","SMAAWeights","SMAABlend"};
     const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS"};
     const bool sfx=argc==4 && !strcmp(argv[3],"sfx");

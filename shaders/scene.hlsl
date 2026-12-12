@@ -7,7 +7,7 @@ sampler2D SkyBackdrop : register(s5);
 sampler2D MeanSky : register(s6);
 sampler2D TerrainCloudCoverage : register(s7);
 samplerCUBE Atmosphere : register(s7);
-float4 SurfaceControls : register(c56); // strength, roughness, trace distance, steps
+float4 SurfaceControls : register(c56); // reserved, filter radius in pixels, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
 float4 SurfaceEnvironment : register(c58); // captured sky available
 float4 SurfaceDepth : register(c59); // projection _43, native depth bias, native slope-scale bias
@@ -600,7 +600,8 @@ float4 SurfaceMaskPS(float2 blendUV:TEXCOORD0,float depth:TEXCOORD1,float3 world
  if(atlasGrass)response=0;
  if(response.x>0) {
   float grain=dot(tex2D(Image,materialUV).rgb,float3(.2126,.7152,.0722));
-  response.x*=lerp(.4,1,smoothstep(.12,.65,grain));
+  // Bright stone faces catch light while the recessed joints stay matte.
+  response.x=(1-(1-response.x)*(1-response.x))*lerp(.26,1,smoothstep(.14,.55,grain));
   response.y=saturate(response.y+(1-grain)*.12);
  }
  response.y*=PuddleMaterial.w;
@@ -631,13 +632,10 @@ float2 SurfaceProject(float3 p) {
  return (p.xy*Camera.xy/p.z*float2(.5,-.5)+.5)*Viewport.zw+ProjectionOffset.xy+Texel.xy*.5;
 }
 float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
- float4 base=tex2D(Image,uv),material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
+ float4 material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
  float raw=RawDepth(uv);
  // The replay records receiver height. Later characters, water and props cannot inherit it.
- if(material.r<.001 || material.a<.0001 || raw>=.999999)return base;
- // Roughness is alpha-weighted; height is replayed without blending.
- // Reflectance must retain its native blend coverage.
- material.g/=material.a;
+ if(material.r<.001 || material.a<.0001 || raw>=.999999)return 0;
  float2 dx=float2(Texel.x,0),dy=float2(0,Texel.y);
  float3 n=normalize(View[1].xyz),ray=Point(uv,1);
  // Resolve depth may come from any MSAA sample inside this pixel. Bound that
@@ -645,12 +643,12 @@ float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
  // A fixed world-space tolerance cuts the far end of grazing paving into bands.
  float plane=material.b;
  float receiverZ=ReceiverDepth(raw,plane,ray,n);
- if(receiverZ<=0)return base;
+ if(receiverZ<=0)return 0;
  float3 p=ray*receiverZ;
  // The material replay accepts horizontal surfaces only. Their geometry normal avoids
  // differentiating quantized or multisample-resolved depth into a noisy mirror direction.
  float3 direction=reflect(normalize(p),n),origin=p+n*.035;
- float previousT=0,previousDelta=-1,found=0,hitZ=0;
+ float previousT=0,previousDelta=-1,found=0;
  float2 hit=0;
  [loop]for(int i=0;i<40;++i) {
   if(i>=SurfaceControls.w)break;
@@ -676,15 +674,40 @@ float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
    spread=max(spread,max(abs(Z(at+dy)-depth),abs(Z(at-dy)-depth)));
    float above=AboveReceiver(at,depth,n,plane);
    if(RawDepth(at)<.999999 && dz<tolerance && spread<max(.12,depth*.01)+2*DepthUncertainty(depth) && above>0) {
-    found=saturate(1-dz/(tolerance*3))*above;hit=at;hitZ=depth;
+    found=saturate(1-dz/(tolerance*3))*above;hit=at;
     break;
    }
   }
   previousT=t;previousDelta=delta;
  }
- float rough=saturate(abs(material.g)*SurfaceControls.y),radius=.5+rough*rough*18;
- float fresnel=.05+.95*pow(1-saturate(dot(n,normalize(-p))),5);
- float polish=saturate(material.r*SurfaceControls.x);
+ // Reserve alpha zero for invalid receivers and one byte for a valid miss.
+ // Premultiplication lets the resolve soften silhouettes without dark fringes.
+ float2 border=min(hit-Viewport.xy,Viewport.xy+Viewport.zw-hit);
+ float confidence=found*saturate(min(border.x,border.y)/.025)*(254./255.);
+ return float4(tex2Dlod(Image,float4(hit,0,0)).rgb*confidence,confidence+1./255.);
+}
+float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
+ // s0 is the trace buffer, s1 the untouched scene. Never filter the stone itself.
+ float4 base=tex2D(Depth,uv),center=tex2D(Image,uv);
+ if(center.a<.5/255.)return base;
+ float4 material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
+ float rough=saturate(abs(material.g)/max(.0001,material.a));
+ float radius=rough*rough*SurfaceControls.y;
+ float4 sum=center*2;
+ float weight=2;
+ if(radius>.5) {
+  [loop]for(int i=0;i<12;++i) {
+   float f=(i+.5)/12;
+   float2 at=uv+Kernel(i)*sqrt(f)*radius*Texel.xy;
+   float4 tap=tex2Dlod(Image,float4(at,0,0));
+   float w=(1-.7*f)*saturate(tap.a*255);
+   sum+=tap*w;
+   weight+=w;
+  }
+ }
+ float3 n=normalize(View[1].xyz),direction=reflect(normalize(Point(uv,1)),n);
+ float fresnel=pow(1-saturate(dot(n,direction)),5);
+ float polish=saturate(material.r);
  float3 environment=base.rgb;
  if(SurfaceEnvironment.x>.5) {
   float3 worldRay=mul(direction,transpose((float3x3)View));
@@ -692,25 +715,18 @@ float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
   float3 broad=texCUBElod(Atmosphere,float4(normalize(lerp(worldRay,float3(0,1,0),rough*.7)),0)).rgb;
   environment=lerp(environment,broad,rough*.7);
  }
- float3 reflection=environment;
- if(found>0) {
-  float edge=min(min(hit.x-Viewport.x,hit.y-Viewport.y),min(Viewport.x+Viewport.z-hit.x,Viewport.y+Viewport.w-hit.y));
-  float3 sum=tex2Dlod(Image,float4(hit,0,0)).rgb*2;float weight=2;
-  [loop]for(int tap=0;tap<8;++tap) {
-   float2 at=hit+Kernel(tap)*Texel.xy*radius*sqrt((tap+.5)/8);
-   float tapZ=Z(at);
-   float w=exp(-abs(tapZ-hitZ)/max(.03,hitZ*.002))*AboveReceiver(at,tapZ,n,plane);
-   sum+=tex2Dlod(Image,float4(at,0,0)).rgb*w;weight+=w;
-  }
-  reflection=lerp(environment,sum/weight,found*saturate(edge/.025));
- }
- // Environment is a restrained clear-coat fallback, not a fabricated object hit.
- float amount=polish*lerp(.55,.95,fresnel)*(1-rough*.25);
- float3 rgb=lerp(base.rgb,reflection,amount);
+ // A miss gets only a restrained sky sheen. Object hits carry more colour.
+ float coverage=saturate((sum.a/weight-1./255.)*(255./254.));
+ float3 reflected=sum.rgb/weight*(255./254.);
+ float strength=polish*lerp(.78,1,fresnel)*(1-.13*rough);
+ float3 sky=lerp(base.rgb,environment,.52);
+ float3 reflection=sky*(1-coverage)+reflected;
+ // Approximate linear-light mixing for bright facades on darker paving.
+ float3 rgb=sqrt(lerp(base.rgb*base.rgb,reflection*reflection,strength));
  if(SurfaceLight.w>0) {
   float3 light=normalize(SurfaceLight.xyz);
   float alignment=saturate(dot(direction,light));
-  float highlight=pow(alignment,lerp(256,8,rough*rough));
+  float highlight=pow(alignment,lerp(200,5,rough*rough));
   rgb+=SunColor.rgb*highlight*SurfaceLight.w*polish*.55*saturate(dot(n,light));
  }
  return float4(saturate(rgb),base.a);

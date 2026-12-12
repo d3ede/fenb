@@ -52,7 +52,7 @@ class SceneFX {
     Target emitterColor_[4], emitterPosition_[4], localField_;
     Target surfaceMask_, surfaceOutput_;
     Com<IDirect3DVertexShader9> surfaceVS_;
-    Com<IDirect3DPixelShader9> surfaceMaskPS_, surfacePS_, puddleRipplePS_;
+    Com<IDirect3DPixelShader9> surfaceMaskPS_, surfacePS_, surfaceResolvePS_, puddleRipplePS_;
     bool surfaceCaptured_ = false;
     puddle_detail::Accumulation puddles_;
     float puddleRain_ = 0;
