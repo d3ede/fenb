@@ -2,7 +2,7 @@ FENB — flyff-modloader installation / Установка
 
 ENGLISH
 -------
-Current source build; this change has not been published as a new release.
+FENB 2.0a
 FENB is a graphics mod for Flyff, inspired by ENBSeries. Requires Windows and
 an x86 DirectX 9 Flyff client. Homesickness is the current target; other clients
 and live coexistence with other mods still require verification. Depth effects
@@ -35,7 +35,7 @@ may remain. Preserve the modloader while other mods use it.
 
 РУССКИЙ
 -------
-Текущая сборка исходников; изменение ещё не опубликовано как новый релиз.
+FENB 2.0a
 FENB — графический мод для Flyff, вдохновлённый ENBSeries. Требуются Windows и
 x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; другие клиенты и
 совместная работа модов в игре ещё требуют проверки. Эффектам глубины нужен

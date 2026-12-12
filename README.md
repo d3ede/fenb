@@ -19,7 +19,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 
 **[Releases](https://github.com/d3ede/fenb/releases)** · [Effects](#effects-in-action) · [Comparisons](#in-game-comparisons) · [Installation](#installation) · [Hotkeys](#hotkeys) · [Report an issue](https://github.com/d3ede/fenb/issues)
 
-**1.0a:** five hardware profiles, simple and detailed grass, Flaris winter scenery, configurable board trails and particles, rain puddles and expanded optimization controls. [Release notes](docs/releases/1.0a.md).
+**New in 2.0a** · Snowdrifts and trails, richer vegetation, character lighting, improved paving reflections and optional updates through flyff-modloader. [Release notes](docs/releases/2.0a.md).
 
 </div>
 
@@ -124,50 +124,20 @@ Three water configurations in the same scene, showing different surface color an
 
 ## Installation
 
-### Current source: flyff-modloader (unreleased)
+### FENB 2.0a
 
-**Runtime dependency:** Install [flyff-modloader](https://github.com/d3ede/flyff-modloader/releases) separately before adding FENB to `mods/`. Graphics filtering supports f1 and f2. Automatic updates require f2.
+Requires Windows and a 32-bit DirectX 9 Flyff client. Install [flyff-modloader](https://github.com/d3ede/flyff-modloader/releases) separately. The minimum verified version is f1 for graphics filtering. Choose [f2](https://github.com/d3ede/flyff-modloader/releases/tag/f2) for automatic updates.
 
-PowerShell and CMake builds now produce **`FENB.dll`** for the separate **flyff-modloader**. Put the
-loader's `d3d9.dll` beside `Neuz.exe` and FENB in **`mods/FENB.dll`**. Keep
-`FENB.ini`, `FENB-presets/` and FENB's `LICENSES.txt` in the game root. The DLL
-continues using those settings and profiles automatically; copy the shipped
-configuration only for a new installation. Shift + Enter and all other controls
-are unchanged. Other compatible mods, including the adapted FTools DLL, share
-`mods/`. The loader loads them alphabetically and passes DX9/Ex factories through
-optional filters before the game receives them.
+1. Close all game clients. Place the loader's `d3d9.dll` beside `Neuz.exe`.
+2. Download **[FENB-2.0a-win32.zip](https://github.com/d3ede/fenb/releases/download/v2.0a/FENB-2.0a-win32.zip)**. Copy `mods/FENB.dll` into the game's `mods/` folder and keep FENB's `LICENSES.txt` in the game root.
+3. For a new installation, copy `FENB.ini` beside `Neuz.exe`. When upgrading, keep your existing INI and `FENB-presets/`.
+4. Launch the game and press **Shift + Enter** to open the panel.
 
-For migration, close the game, replace only the old FENB-owned root `d3d9.dll`
-with the loader, then add `mods/FENB.dll`. Keep another tool's files intact.
-**Updating:** With f2, create an empty `flyff-modloader.updates` beside `Neuz.exe`
-to enable updates for enrolled mods. FENB enrolls automatically. The loader
-downloads in the background and applies the verified DLL the next time the game
-launches. Create `mods/FENB.dll.updates-disabled` to opt out for FENB. Manual
-updates replace `mods/FENB.dll` while the game is closed. Keep your configuration
-and profiles. See [update and recovery details](docs/RENDERING.md#modloader-updates-and-recovery).
+**Migrating from [1.0a](https://github.com/d3ede/fenb/releases/tag/v1.0a) or earlier** requires these manual steps once. In step 1, replace the old FENB proxy with the loader. If another tool owns the root `d3d9.dll`, check compatibility before replacing it.
 
-Published 1.0a packages use the legacy installation below. Install a modloader
-build manually once to start using loader-managed updates. In-game coexistence
-still needs verification on the target client.
+**Optional automatic updates** are available with f2. Create an empty `flyff-modloader.updates` beside `Neuz.exe` to enable updates for enrolled mods. The loader downloads verified DLLs in the background and applies them on the next launch. Create `mods/FENB.dll.updates-disabled` to exclude FENB. The separate DLL and INI release assets are for the loader. [Update and recovery details](docs/RENDERING.md#modloader-updates-and-recovery).
 
-### Previously published proxy packages
-
-**Requirements:** Windows and a compatible **32-bit DirectX 9 Flyff client** (`Neuz.exe`). No installer is needed.
-
-1. Close the game. Download and extract **`FENB-<version>-win32.zip`** from the [latest release](https://github.com/d3ede/fenb/releases/latest).
-2. Copy **`d3d9.dll`** and **`FENB.ini`** into the game folder, beside **`Neuz.exe`**, and keep **`LICENSES.txt`** with them. The archive's **`INSTALL.txt`** contains English instructions followed by Russian instructions. Built-in profiles are embedded in the DLL; `FENB-presets/` is created for your own profiles when needed.
-3. Launch the game normally and press **Shift + Enter** to open the panel.
-4. Choose a profile or adjust the effects to your liking. Changes save automatically.
-
-The combined `LICENSES.txt` preserves FENB and third-party license notices, including the original rights to bundled game artwork. If the game folder already contains another `d3d9.dll`, back it up first; loading multiple graphics proxies together is not currently supported.
-
-**Updating legacy proxy releases:** the **FENB updates** menu can install compatible proxy releases. The panel uses Windows PowerShell in the background and needs Internet access and write access to the game folder. **Restore previous version** schedules a rollback after exit. Moving to a modloader build requires the manual migration above. See [legacy update and recovery details](docs/RENDERING.md#legacy-panel-updates-and-recovery).
-
-**Upgrading from 0.4a or earlier:** replace the DLL manually once to install the panel updater introduced in 0.5a. Keep your existing configuration and custom profiles.
-
-**Local development builds numbered 1.1–1.3:** install 1.0a manually once, since the updater treats those development version numbers as newer. Keep your existing configuration and custom profiles. Published 0.x releases with the panel updater can update normally.
-
-**Uninstalling:** close the game and remove FENB's `d3d9.dll`. Restore the original DLL if you backed one up. Your configuration and profiles can be kept for later.
+**Manual updates** replace `mods/FENB.dll` and FENB's license notices with the game closed. To uninstall, remove `mods/FENB.dll`. Keep the loader if other mods use it.
 
 ## Hotkeys
 
