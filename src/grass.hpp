@@ -45,6 +45,10 @@ class GrassFX {
     unsigned snowImprintCount_=0;
     Com<IDirect3DVertexShader9> snowVS_;
     Com<IDirect3DPixelShader9> snowPS_;
+    Com<IDirect3DTexture9> snowPressure_;
+    Com<IDirect3DSurface9> snowPressureSurface_;
+    Com<IDirect3DPixelShader9> snowPressurePS_;
+    static constexpr unsigned SnowPressureResolution=1024;
     Com<IDirect3DVertexDeclaration9> snowDeclaration_;
     bool snowFrame_=false,snowRendered_=false,snowFailed_=false;
     struct Plant {
@@ -105,6 +109,7 @@ class GrassFX {
     bool snowAllowed(const Settings &) const;
     bool prepareSnow();
     void updateSnowImprints(uint64_t now);
+    bool drawSnowPressure();
     bool drawSnow(const float (&parameters)[17][4]);
     void prepareBushVarieties(IDirect3DTexture9 *baseArt);
     bool prepareUnderstory(const Settings &);

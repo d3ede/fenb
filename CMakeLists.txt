@@ -191,6 +191,11 @@ add_custom_command(OUTPUT "${FENB_BUSH_ART}"
   DEPENDS tools/embed-bush-varieties.mjs assets/undergrowth/narrow.dds assets/undergrowth/round.dds
           assets/undergrowth/blossom.dds assets/undergrowth/blue.dds)
 list(APPEND FENB_GRASS_SHADERS "${FENB_BUSH_ART}")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_pressure_ps.hpp"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/snow_pressure.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_pressure_ps.hpp" SnowPressurePS ps_3_0
+  DEPENDS shaderc shaders/snow_pressure.hlsl)
+list(APPEND FENB_GRASS_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_pressure_ps.hpp")
 target_sources(d3d9 PRIVATE src/grass.cpp "${FENB_GRASS_CATALOG}" ${FENB_GRASS_SHADERS})
 
 include(CTest)

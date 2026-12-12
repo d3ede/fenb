@@ -227,6 +227,10 @@ terrain even when it differs from their origin by more than 4.5 height units;
 the old origin-height cutoff could leave floating shelves on hillsides.
 Natural terrain receivers remain restricted to two-UV ground draws in Flaris;
 they do not add grass or turn similarly textured objects into terrain.
+Unrecognized opaque two-UV terrain bases with an identity world transform can
+also supply snow height, so a new ground atlas does not leave flat areas empty.
+Known paving, vegetation, clouds, translucent passes and transformed objects
+retain their exclusions.
 Additional snow geometry does not receive native projected
 terrain shadows or introduce point lights. It can cover a character's boots;
 movement and collision remain native.
@@ -240,10 +244,18 @@ jumps clear the trail. The shader rejects marks more than 0.65 units above or
 below the receiving ground, so flight does not dig into terrain below.
 Compression lowers actual snow vertices and updates nearby surface lighting;
 the client position, movement and collision are untouched. Flaris uses a
-32-segment patch for the soft depression, while Azria retains 16 segments.
+96-segment patch for the soft depression in arbitrary walking directions,
+while Azria retains 16 segments.
 The bounded 96-point history retains a walking path beyond the former 12-unit
-cutoff, up to the local snow rendering range. No trail texture, terrain readback
-or additional snow draw pass is added.
+cutoff, up to the local snow rendering range. Consecutive marks form continuous
+capsules in a 1024² R32F world-space field (4 MiB), with MAX blending so overlaps
+do not accumulate extra pressure. The snow vertex shader bilinearly samples
+this field and its gradient instead of looping over 96 marks for every vertex.
+Smooth pressure normals avoid alternating flat-shaded facets on diagonal paths. The bounded
+offscreen pass adds at most 96 small quads; it does not read terrain back to the
+CPU. The field is released when disabled, on leaving Flaris or on reset.
+Missing height samples are excluded from interpolation rather than replaced
+with the bank origin's height, avoiding raised triangle fringes at mask borders.
 
 Winter grass in Flaris automatically samples the recognized ground texture's
 palette, snow coverage and luminance through the existing packed receiver

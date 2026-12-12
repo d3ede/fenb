@@ -58,6 +58,25 @@ struct GrassFXFixture {
     static float groundAmbient(const GrassFX &g){return g.groundAmbient_[0];}
     static unsigned imprintCount(const GrassFX &g){return g.snowImprintCount_;}
     static void swapSnowProgram(GrassFX &g,Com<IDirect3DPixelShader9> &program){std::swap(g.snowPS_.p,program.p);}
+    static std::vector<float> pressureSegment(GrassFX &g,const float (&a)[3],const float (&b)[3]){
+        const auto saved=g.snowImprints_;const auto count=g.snowImprintCount_;
+        g.snowImprintCount_=2;const auto now=GetTickCount64();
+        g.snowImprints_[0]={b[0],b[2],b[1],now};g.snowImprints_[1]={a[0],a[2],a[1],now};
+        const bool ok=g.drawSnowPressure();g.snowImprints_=saved;g.snowImprintCount_=count;
+        Com<IDirect3DSurface9> read;
+        if(!ok||FAILED(g.device_->CreateOffscreenPlainSurface(g.SnowPressureResolution,g.SnowPressureResolution,
+                D3DFMT_R32F,D3DPOOL_SYSTEMMEM,read.out(),nullptr))||FAILED(g.device_->GetRenderTargetData(g.snowPressureSurface_,read)))return {};
+        D3DLOCKED_RECT lock{};if(FAILED(read->LockRect(&lock,nullptr,D3DLOCK_READONLY)))return {};
+        std::vector<float> values(g.SnowPressureResolution*g.SnowPressureResolution);
+        for(unsigned row=0;row<g.SnowPressureResolution;++row)memcpy(values.data()+row*g.SnowPressureResolution,
+            static_cast<BYTE *>(lock.pBits)+row*lock.Pitch,g.SnowPressureResolution*4);
+        read->UnlockRect();return values;
+    }
+    static float pressureAt(const GrassFX &g,const std::vector<float> &values,float x,float z){
+        const auto px=unsigned(std::clamp(.5f+(x-g.map_[0])/(2*g.map_[2]),0.f,.999f)*g.SnowPressureResolution);
+        const auto py=unsigned(std::clamp(.5f-(z-g.map_[1])/(2*g.map_[2]),0.f,.999f)*g.SnowPressureResolution);
+        return values[py*g.SnowPressureResolution+px];
+    }
     static void updateImprints(GrassFX &g,uint64_t now){g.updateSnowImprints(now);}
     static std::array<float,3> imprint(const GrassFX &g,unsigned i){const auto &p=g.snowImprints_[i];return {p.x,p.y,p.z};}
     static std::array<float,2> center(const GrassFX &g){return {g.map_[0],g.map_[1]};}
@@ -1040,6 +1059,14 @@ int main(int argc,char **argv){
     flaris=false;worldKey=42;
     CHECK(Delta(soilBare,render(true))<=(msaa?2u:0u)&&!GrassFXFixture::drifts(grass));
     flaris=true;worldKey=1;soilKind=1;art->SetPrivateData(GrassTag,&soilKind,sizeof(soilKind),0);
+    // An unrecognized opaque native ground base must supply flat snow height,
+    // but it must not start grass or be accepted outside Flaris.
+    soilKind=0;art->SetPrivateData(GrassTag,&soilKind,sizeof(soilKind),0);
+    const auto unknownGround=render(true);
+    CHECK(GrassFXFixture::drifts(grass)&&Delta(unknownGround,soilBare)>30&&GrassFXFixture::surface(grass,0,8)[2]>.93f);
+    settings.snowDrifts=false;settings.grass=true;CHECK(Delta(render(true),soilBare)<=(msaa?2u:0u));
+    settings.snowDrifts=true;settings.grass=false;
+    soilKind=1;art->SetPrivateData(GrassTag,&soilKind,sizeof(soilKind),0);
     road=paving=maskOnly=true;
     const auto snowNearPaving=render(true);
     CHECK(GrassFXFixture::drifts(grass)&&snowPixels(snowNearPaving)<count);
@@ -1062,6 +1089,20 @@ int main(int argc,char **argv){
         CHECK(Delta(composited,incorrect)>12);
     }
     translucentEffect=0;earlyGrass=true;
+    for(float angle:{0.f,.78539816f,1.57079633f,2.35619449f}){
+        const float dx=std::cos(angle),dz=std::sin(angle);
+        float a[]={-6*dx,0,8-6*dz},b[]={6*dx,0,8+6*dz};a[1]=Ground(a[0],a[2]);b[1]=Ground(b[0],b[2]);
+        CHECK(SUCCEEDED(d->BeginScene()));const auto field=GrassFXFixture::pressureSegment(grass,a,b);CHECK(SUCCEEDED(d->EndScene()));
+        CHECK(!field.empty());
+        for(float t:{.2f,.5f,.8f}){
+            const float x=std::lerp(a[0],b[0],t),z=std::lerp(a[2],b[2],t);
+            CHECK(GrassFXFixture::pressureAt(grass,field,x,z)>.85f);
+            CHECK(GrassFXFixture::pressureAt(grass,field,x-2*dz,z+2*dx)<.01f);
+        }
+        a[1]+=4;b[1]+=4;
+        CHECK(SUCCEEDED(d->BeginScene()));const auto flying=GrassFXFixture::pressureSegment(grass,a,b);CHECK(SUCCEEDED(d->EndScene()));
+        CHECK(!flying.empty()&&GrassFXFixture::pressureAt(grass,flying,0,8)<.01f);
+    }
     // Measure the production vertex shader's base against captured terrain.
     // A broad bank must follow a hillside far above/below its origin.
     {

@@ -26,9 +26,7 @@ float4 Lod:register(c18);
 float4 CardControl:register(c19);
 float4 GroundControl:register(c28); // packed terrain color, Flaris
 float4 GroundAmbient:register(c29);
-float4 SnowPressure:register(c30); // count, inverse radius squared, compression
-float4 SnowPressureBounds:register(c31);
-float4 SnowImprints[96]:register(c32); // world xz, feet height, remaining strength
+float4 SnowPressure:register(c30); // field center xz, radius, compression
 struct Input {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 anchor:TEXCOORD1;float2 cell:TEXCOORD2;};
 struct Output {float4 position:POSITION;float4 color:COLOR0;float3 uv:TEXCOORD0;float2 groundUV:TEXCOORD1;float4 terrain:TEXCOORD2;};
 float Hash(float2 p){float3 v=frac(float3(p.x,p.y,p.x)*.1031);v+=dot(v,v.yzx+33.33);return frac((v.x+v.y)*v.z);}
@@ -274,17 +272,18 @@ float3 DriftProfile(float2 p,float seed){
     return float3(rim*lift*ridge,slope);
 }
 
-float DriftPressure(float2 p,float ground){
-    float result=0;
-    if(any(p<SnowPressureBounds.xy)||any(p>SnowPressureBounds.zw))return result;
-    [loop] for(int mark=0;mark<SnowPressure.x;++mark){
-        float4 imprint=SnowImprints[mark];float2 delta=p-imprint.xy;
-        float reach=saturate(1-dot(delta,delta)*SnowPressure.y);
-        float contact=step(abs(imprint.z-ground),.65);
-        float strength=imprint.w*contact,value=reach*reach*strength;
-        result+=value;
-    }
-    return saturate(result);
+float DriftPressure(float2 p,out float2 gradient){
+    gradient=0;
+    if(SnowPressure.w<=0)return 0;
+    float2 uv=.5+(p-SnowPressure.xy)*float2(1,-1)/(2*SnowPressure.z);
+    if(any(uv<0)||any(uv>1))return 0;
+    float2 q=uv*1024-.5,base=floor(q),f=frac(q),a=(base+.5)/1024,b=1.0/1024;
+    // Sampler 2 is the summer atlas in the grass pass and the walking field
+    // in this vertex program. Manual filtering also supports point-only VTF.
+    float v0=tex2Dlod(Summer,float4(a,0,0)).r,v1=tex2Dlod(Summer,float4(a+float2(b.x,0),0,0)).r;
+    float v2=tex2Dlod(Summer,float4(a+float2(0,b.y),0,0)).r,v3=tex2Dlod(Summer,float4(a+b,0,0)).r;
+    gradient=float2(lerp(v1-v0,v3-v2,f.y),lerp(v0-v2,v1-v3,f.x))*1024/(2*SnowPressure.z);
+    return lerp(lerp(v0,v1,f.x),lerp(v2,v3,f.x),f.y);
 }
 
 float DriftReceiver(float4 surface,float contact,float depth) {
@@ -308,6 +307,9 @@ float4 DriftSurface(float2 uv,out float2 terrainSlope) {
     float4 v0=tex2Dlod(Ground,float4(a,0,0)),v1=tex2Dlod(Ground,float4(a+float2(b.x,0),0,0));
     float4 v2=tex2Dlod(Ground,float4(a+float2(0,b.y),0,0)),v3=tex2Dlod(Ground,float4(a+b,0,0));
     float4 value=lerp(lerp(v0,v1,f.x),lerp(v2,v3,f.x),f.y);
+    float4 valid=step(.76,float4(v0.b,v1.b,v2.b,v3.b));
+    float4 weights=float4(1-f.x,f.x,1-f.x,f.x)*float4(1-f.y,1-f.y,f.y,f.y)*valid;
+    value.r=dot(float4(v0.r,v1.r,v2.r,v3.r),weights)/max(.0001,dot(weights,1));
     value.g=min(min(v0.g,v1.g),min(v2.g,v3.g));
     // Let boundary vertices return to the ground before the pixel mask cuts
     // missing terrain. The four height samples also supply its real slope.
@@ -352,19 +354,22 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float3 profile=DriftProfile(i.position,seed);
     float depth=peak*profile.x*fade;
     depth*=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
-    float pressure=DriftPressure(world,surface.r);
-    depth*=1-SnowPressure.z*pressure;
+    float2 pressureSlope;
+    float pressure=DriftPressure(world,pressureSlope);
+    float unpressedDepth=depth;
+    depth*=1-SnowPressure.w*pressure;
     // A wide bank can span more than 4.5 height units on an ordinary hillside.
     // Local sample continuity above, rather than distance from the origin's
     // height, decides whether the terrain is usable.
-    float floorY=surface.b>.76?surface.r:root.r;
+    float floorY=surface.r;
     o.world=float3(world.x,floorY+.018+depth,world.y);
     o.position=mul(float4(o.world,1),ViewProjection);
     o.shape=float4(depth,fade,FogFactor(o.world),pressure);
 
     float2 gradient=peak*profile.yz/axes;
-    o.normal=normalize(float3(-gradient.x*cs+gradient.y*sn-terrainSlope.x,1,
-                             -gradient.x*sn-gradient.y*cs-terrainSlope.y));
+    float2 bankSlope=float2(gradient.x*cs-gradient.y*sn,gradient.x*sn+gradient.y*cs);
+    float2 slope=terrainSlope+bankSlope*(1-SnowPressure.w*pressure)-unpressedDepth*SnowPressure.w*pressureSlope;
+    o.normal=float3(-slope.x,1,-slope.y);
     return o;
 }
 
@@ -383,7 +388,9 @@ float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float softness=Hash(floor(i.world.xz*3.4))-.5;
     float grainFade=1-saturate(max(length(ddx(i.world.xz)),length(ddy(i.world.xz)))*12);
     float3 face=cross(ddx(i.world),ddy(i.world));face=normalize(face)*sign(face.y);
-    float3 normal=normalize(lerp(normalize(i.normal),face,saturate(.25+2*i.shape.w)));
+    // Pressure has a filtered analytic gradient; flat triangle normals would
+    // turn diagonal paths into a row of alternating bright/dark facets.
+    float3 normal=normalize(lerp(normalize(i.normal),face,.08));
     float diffuse=saturate(dot(normal,SunDirection.xyz));
     float3 sceneLight=GroundAmbient.rgb+SunColor.rgb*diffuse;
     float3 light=lerp(float3(.88,.90,.93),float3(.92,.935,.95),diffuse)*saturate(sceneLight);
