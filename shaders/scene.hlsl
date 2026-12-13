@@ -17,8 +17,8 @@ float4 PuddleControls : register(c61); // accumulated rain, world size, coverage
 float4 PuddleMaterial : register(c62); // material coverage, 0 city / 1 grass / 2 soil, grass coverage
 float4 PuddleWeather : register(c63); // seconds, rain, ripple strength
 float4 ProjectionOffset : register(c64); // shifted viewport origin for off-center perspective
-float4 GlowCount : register(c65);
-float4 GlowPositions[8] : register(c66);
+float4 GlowBounds : register(c65); // count, nearest and farthest affected depth
+float4 GlowPositions[8] : register(c66); // view-space position, inverse radius
 float4 GlowColors[8] : register(c74);
 float4 Camera : register(c0);
 float4 Viewport : register(c1);
@@ -48,7 +48,8 @@ float4 LightAttenuation[8] : register(c36);
 
 float2 DepthUV(float2 uv) {return (floor(uv/Texel.xy)+.5)*Texel.xy;}
 float RawDepth(float2 uv) {return tex2Dlod(Depth,float4(DepthUV(uv),0,0)).r;}
-float Z(float2 uv) {return min(10000,Camera.w/min(-.000001,RawDepth(uv)-Camera.z));}
+float LinearZ(float raw) {return min(10000,Camera.w/min(-.000001,raw-Camera.z));}
+float Z(float2 uv) {return LinearZ(RawDepth(uv));}
 float3 Point(float2 uv,float z) {
     uv=DepthUV(uv)-Texel.xy*.5;
     float2 ndc=(uv-ProjectionOffset.xy)/Viewport.zw*float2(2,-2)+float2(-1,1);
@@ -153,32 +154,26 @@ float4 SceneRays(float2 uv:TEXCOORD0):COLOR0 {
     }
     return float4(SunColor.rgb*sum*(SunPosition.w*.12*24/samples),1);
 }
-float BilateralAO(float2 uv,float z) {
-    float2 sum=0;
+
+// AO and native lighting share the same field size and depth weights.
+float4 BilateralFields(float2 uv,float z) {
+    float2 stepUV=Enabled.x>.5?Resolution.xy:Resolution.zw;
+    float2 cell=uv/stepUV-.5,base=floor(cell),f=frac(cell);
+    float2 visibility=0;
+    float3 light=0;
     float weights=0;
-    float2 cell=uv/Resolution.xy-.5,base=floor(cell),f=frac(cell);
-    [unroll]for(int i=0;i<4;++i){
+    [loop]for(int i=0;i<4;++i){
         float2 corner=float2(fmod(i,2),floor(i*.5));
-        float2 q=(base+corner+.5)*Resolution.xy;
+        float2 q=(base+corner+.5)*stepUV;
         float2 bilinear=lerp(1-f,f,corner);
         float w=bilinear.x*bilinear.y*exp(-abs(Z(q)-z)/max(.1,z*.01));
-        sum+=tex2Dlod(AO,float4(q,0,0)).rg*w;weights+=w;
+        if(Enabled.x>.5)visibility+=tex2Dlod(AO,float4(q,0,0)).rg*w;
+        if(Local.w>.5)light+=tex2Dlod(LocalField,float4(q,0,0)).rgb*w;
+        weights+=w;
     }
     float grass=Texel.w*tex2Dlod(GrassCoverage,float4(uv,0,0)).r;
-    return (lerp(sum.x,sum.y,grass)+.03)/(weights+.03);
-}
-float3 BilateralLight(float2 uv,float z){
-    float3 sum=0;float weights=0;
-    float2 cell=uv/Resolution.zw-.5,base=floor(cell),f=frac(cell);
-    [unroll]for(int i=0;i<4;++i){
-        float2 corner=float2(fmod(i,2),floor(i*.5));
-        float2 q=(base+corner+.5)*Resolution.zw;
-        float2 bilinear=lerp(1-f,f,corner);
-        float w=bilinear.x*bilinear.y*exp(-abs(Z(q)-z)/max(.1,z*.01));
-        sum+=tex2Dlod(LocalField,float4(q,0,0)).rgb*w;weights+=w;
-    }
     // A barely matching background texel must not become a full-strength foreground light.
-    return sum/(weights+.03);
+    return float4(light,lerp(visibility.x,visibility.y,grass)+.03)/(weights+.03);
 }
 float CircleOfConfusion(float z) {
  return saturate((abs(z-Lens.x)-Lens.y)/max(1,Lens.y))*(z<Lens.x?Lens.w:1);
@@ -223,6 +218,38 @@ float SkylineCoverage(float2 uv,float3 source,float3 sky) {
  neighbors*=raw<.999999;
  return saturate(contrast/max(.00001,max(contrast,max(max(neighbors.x,neighbors.y),max(neighbors.z,neighbors.w)))));
 }
+
+float3 EquipmentLight(float2 uv,float3 p,float3 reflectance) {
+    // Share depth across blades and small gaps in the same tuft. Keep the
+    // original ray and reject distant surfaces on either side of an edge.
+    [branch]if(Texel.w>.5) {
+        float2 center=DepthUV(uv);
+        float grass=tex2Dlod(GrassCoverage,float4(center,0,0)).r;
+        float sum=p.z,weight=1;
+        [loop]for(int i=0;i<4;++i) {
+            float2 q=center+(float2(fmod(i,2),floor(i*.5))*2-1)*Texel.xy;
+            float z=LinearZ(tex2Dlod(Depth,float4(q,0,0)).r);
+            float w=1-smoothstep(.55,1.1,abs(z-p.z));
+            grass+=tex2Dlod(GrassCoverage,float4(q,0,0)).r*w;
+            sum+=z*w;weight+=w;
+        }
+        p*=lerp(1,sum/(weight*p.z),smoothstep(.05,.70,grass));
+    }
+    float3 glow=0;
+    [loop]for(int g=0;g<8;++g) {
+        if(g>=GlowBounds.x)break;
+        float3 delta=GlowPositions[g].xyz-p;
+        float d=length(delta), falloff=saturate(1-d*GlowPositions[g].w);
+        falloff*=falloff;
+        // Bias the pool toward the ground without deriving normals across
+        // cutouts. The wearer already receives the additive core of the aura.
+        float facing=saturate((dot(View[1].xyz,delta)+.6)/(d+.6));
+        glow+=GlowColors[g].rgb*falloff*lerp(.12,facing,smoothstep(.15,.95,d));
+    }
+    // A single smooth gain preserves material colours near the bright core.
+    float gain=1+4/(1+32*max(reflectance.r,max(reflectance.g,reflectance.b)));
+    return min(1.6,glow*gain);
+}
 float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
     float4 source=tex2D(Image,uv);
     float raw=RawDepth(uv),z=Z(uv);
@@ -233,9 +260,14 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
     // Input already includes the game's night lighting. Bounded reflectance recovery lets an
     // additional lamp illuminate a dark receiver without adding an unmasked screen-space glow.
     float3 reflectance=min(.8,rgb*Illumination.w);
-    if(Enabled.x>.5 && raw<.999999)rgb*=BilateralAO(uv,z);
-    if(Local.w>.5 && raw<.999999){
-        float3 extra=reflectance*BilateralLight(uv,z)*(1-emissiveCore);
+    float4 fields=float4(0,0,0,1);
+    if((Enabled.x>.5 || Local.w>.5) && raw<.999999)fields=BilateralFields(uv,z);
+    if(Enabled.x>.5)rgb*=fields.a;
+    bool equipment=z>=GlowBounds.y && z<=GlowBounds.z;
+    if((Local.w>.5 || equipment) && raw<.999999){
+        float3 light=fields.rgb;
+        [branch]if(equipment)light+=EquipmentLight(uv,p,reflectance)*Local.y;
+        float3 extra=reflectance*min(3,light)*(1-emissiveCore);
         // Soft bounded response avoids hard clipping and harsh polygon-shaped light patches.
         rgb+=saturate(1-rgb)*(1-exp(-extra));
     }
@@ -731,22 +763,6 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
         float falloff=pow(saturate(1-d/max(.01,r)),2);
         float attenuation=max(.1,dot(LightAttenuation[j].xyz,float3(1,d,d*d)));
         light+=LightColors[j].rgb*(saturate((dot(n,delta)+.6)/(d+.6))*falloff/attenuation);
-    }
-    if(GlowCount.x>0) {
-        float3 glow=0;
-        [loop]for(int g=0;g<8;++g) {
-            if(g>=GlowCount.x)break;
-            float3 delta=GlowPositions[g].xyz-p;
-            float d=length(delta), radius=GlowPositions[g].w*Local.z;
-            float falloff=pow(saturate(1-d/max(.01,radius)),2);
-            glow+=GlowColors[g].rgb*falloff*saturate((dot(n,delta)+.6)/(d+.6));
-        }
-        // The composite multiplies lighting by the already night-shaded albedo.
-        // Recover some colour on dark stone without boosting lamps or daylight.
-        float3 scene=tex2Dlod(Image,float4(uv,0,0)).rgb;
-        float ambient=max(.12,dot(Illumination.rgb,float3(.2126,.7152,.0722)));
-        float3 gain=clamp(.17*ambient/max(.001,pow(saturate(scene),2.2)),1,5);
-        light+=min(1.6,glow*gain);
     }
     [loop]for(int i=0;i<32;++i){
         if(Quality.y<.5)break;

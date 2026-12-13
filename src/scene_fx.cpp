@@ -420,7 +420,8 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
             glowPositions_[slot][i]=light.position[i];
             glowColors_[slot][i]=light.color[i]*light.power*(armor?1.32f:1.f);
         }
-        glowPositions_[slot][3]=(armor?2.85f:2.2f)+3.f*light.power;
+        const float radius=((armor?2.85f:2.2f)+3.f*light.power)*s.localRange;
+        glowPositions_[slot][3]=1.f/std::max(.01f,radius);
         glowColors_[slot][3]=light.power;
     }
     float life[8][4]{};
@@ -492,7 +493,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     } else if (!rays_.make(device_, w, h, D3DFMT_A16B16G16R16F) ||
                !raySource_.make(device_, w, h, D3DFMT_A16B16G16R16F))
         return false;
-    if (s.localLighting && hasLightSource() && !localField_.make(device_, w, h, D3DFMT_A16B16G16R16F))
+    if (s.localLighting && (lights_ || emitters_) && !localField_.make(device_, w, h, D3DFMT_A16B16G16R16F))
         return false;
     return true;
 }
@@ -650,7 +651,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     c[19][2] = s.localRange;
     if (s.localLighting && emitters_)
         reduceEmitters(s);
-    c[19][3] = s.localLighting && hasLightSource() && localField_.texture.p ? 1.f : 0.f;
+    c[19][3] = s.localLighting && (lights_ || emitters_) && localField_.texture.p ? 1.f : 0.f;
     device_->SetPixelShaderConstantF(0, c[0], 20);
     float depthPrecision[]={depth_.quantum(),(s.surfaceReflections || s.puddles) && surfaceCaptured_?1.f:0.f,
                             depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),
@@ -693,7 +694,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     device_->SetPixelShaderConstantF(28, colors_[0], 8);
     device_->SetPixelShaderConstantF(36, attenuation_[0], 8);
     if (c[19][3] > .5f) {
-        PointSampler sourceImage(device_, 0), sourcePositions(device_, 2), sourceColors(device_, 3);
+        PointSampler sourcePositions(device_, 2), sourceColors(device_, 3);
         // Camera occlusion of the bulb does not imply occlusion from every receiver.
         // No sparse screen-space shadow test: it creates displaced copies of character silhouettes.
         for (DWORD i = 0; i < 5; ++i)
@@ -702,13 +703,6 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         device_->SetRenderTarget(0, localField_.surface);
         device_->SetViewport(&vp);
         device_->SetPixelShader(localPS_);
-        const float glowCount[] = {float(glows_), 0, 0, 0};
-        device_->SetPixelShaderConstantF(65, glowCount, 1);
-        if (glows_) {
-            device_->SetPixelShaderConstantF(66, glowPositions_[0], glows_);
-            device_->SetPixelShaderConstantF(74, glowColors_[0], glows_);
-            device_->SetTexture(0, input);
-        }
         device_->SetTexture(1, depth_.texture());
         device_->SetTexture(2, emitterPosition_[3].texture);
         device_->SetTexture(3, emitterColor_[3].texture);
@@ -745,6 +739,19 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     device_->SetRenderTarget(0, output_.surface);
     device_->SetViewport(&vp);
     device_->SetPixelShader(compositePS_);
+    // Evaluate equipment at scene resolution. Skip the grass taps outside the
+    // depth interval reached by any glow, including the depth filter margin.
+    float glowBounds[] = {float(glows_), 10000.f, 0, 0};
+    if (glows_) {
+        for (unsigned i=0; i<glows_; ++i) {
+            const float reach=1.f/glowPositions_[i][3]+1.1f;
+            glowBounds[1]=std::min(glowBounds[1],glowPositions_[i][2]-reach);
+            glowBounds[2]=std::max(glowBounds[2],glowPositions_[i][2]+reach);
+        }
+        device_->SetPixelShaderConstantF(66, glowPositions_[0], glows_);
+        device_->SetPixelShaderConstantF(74, glowColors_[0], glows_);
+    }
+    device_->SetPixelShaderConstantF(65, glowBounds, 1);
     device_->SetTexture(0, input);
     device_->SetTexture(1, depth_.texture());
     device_->SetTexture(2, ao_.texture);

@@ -1031,6 +1031,12 @@ int main(int argc,char **argv){
         settings.ssao=true;
     }
     settings.ssao=false;
+    // Equipment alone needs coverage even when SSAO and shadows are off.
+    settings.localLighting=settings.sfx=settings.characterLights=true;
+    CHECK(render(true).size()==on.size() && grass.coverage());
+    settings.characterLights=false;
+    CHECK(render(true).size()==on.size() && !grass.coverage());
+    settings.localLighting=settings.sfx=false;
     // Snow-only rendering uses the same height and contact fields as grass.
     grass.invalidate();
     settings.grass=false;settings.grassStyle=0;

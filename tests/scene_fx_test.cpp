@@ -297,7 +297,7 @@ int main(int argc, char **argv) {
     emitter->UnlockRect(0);
     DWORD tag = 1;
     emitter->SetPrivateData(EmitterTag, &tag, 4, 0); // Synthetic recognized source.
-    bool character = false, fullNativeLights = false;
+    bool character = false, fullNativeLights = false, glowDetail = false;
     bool emit = false, nativePoint = true, occluded = false, foreground = false;
     float cameraYaw = 0, cameraHeight = 4, cameraRadius=12;
     bool cameraOrbit = false;
@@ -776,6 +776,20 @@ int main(int argc, char **argv) {
                                       {.35f, 2, 3, 0xff506070}};
                 d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, character, sizeof(Vertex));
             }
+        }
+        if (glowDetail) {
+            // Alternating one-pixel blades and ground of identical colour
+            // isolate variation in the lighting from the material itself.
+            auto strip=[&](LONG left,LONG top,LONG right,LONG bottom,float z) {
+                D3DRECT rect{left,top,right,bottom};
+                return SUCCEEDED(d->Clear(1,&rect,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff484848,
+                                           projection._33+projection._43/z,0));
+            };
+            if(!strip(188,150,316,262,10.4f))return false;
+            for(int x=188;x<316;x+=2)
+                if(!strip(x,212,x+1,262,9.95f))return false;
+            // A narrow foreground object outside the light radius.
+            if(!strip(260,150,261,262,3.f))return false;
         }
         if (grassCard) {
             // Native proximity fade can blend invisible cards while still writing depth.
@@ -1413,6 +1427,41 @@ int main(int argc, char **argv) {
     CHECK(render() && fx.sceneFX().lightCount()==9);
     CHECK(Difference(Read(d),characterOff)>100);
     fullNativeLights=false;
+    glowDetail=true;
+    settings.sceneQuality=false;
+    CHECK(render());
+    const auto coarse=Read(d);
+    settings.sceneQuality=true;
+    CHECK(render());
+    const auto detailed=Read(d);
+    CHECK(SUCCEEDED(d->CreateTexture(W,H,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,grassMask.out(),nullptr)));
+    CHECK(SUCCEEDED(grassMask->LockRect(0,&lock,nullptr,0)));
+    for(UINT y=0;y<H;++y) {
+        auto *row=reinterpret_cast<DWORD*>(static_cast<BYTE*>(lock.pBits)+y*lock.Pitch);
+        for(UINT x=0;x<W;++x)
+            row[x]=y>=212 && y<262 && x>=188 && x<316 && x!=260 && !(x&1) ? 0xffffffff : 0;
+    }
+    grassMask->UnlockRect(0);
+    CHECK(render());
+    const auto filtered=Read(d);
+    int noise=0, baseline=0, gain=0;
+    for(int y=216;y<258;++y)for(int x=206;x<254;++x) {
+        const auto i=y*W+x;
+        CHECK(coarse[i]==detailed[i]);
+        auto variation=[&](const auto &pixels) {
+            return std::abs(2*int(pixels[i]&255)-int(pixels[i-1]&255)-int(pixels[i+1]&255));
+        };
+        baseline+=variation(detailed);
+        noise+=variation(filtered);
+        gain+=int(filtered[i]&255)-72;
+    }
+    printf("Equipment blade variation %d -> %d, blue gain %d\n",baseline,noise,gain);
+    CHECK(baseline>1000 && noise<baseline && gain>10000);
+    CHECK((filtered[230*W+260]&0xffffff)==0x484848);
+    CHECK((filtered[186*W+252]&255)<100); // no hot spot inside the aura
+    grassMask.out();
+    glowDetail=false;
+    settings.sceneQuality=beforeCharacter.sceneQuality;
     character=false;
     settings.characterLights=false;
     CHECK(render() && fx.sceneFX().lightCount()==0);

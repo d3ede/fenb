@@ -980,7 +980,8 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
             device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,7);
-            bool mask=dense&&(s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
+            const bool equipmentLight=s.localLighting&&s.characterLights&&s.sfx&&s.sfxAura>0&&s.localStrength>0;
+            bool mask=dense&&(equipmentLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
             const GrassView frustum(view_,projection_);
             if(dense)for(auto &b:bands_){if(!b.count)continue;
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);
