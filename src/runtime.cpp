@@ -271,7 +271,8 @@ void Runtime::resetFrame() {
     season_->beginFrame(effectsEnabled && settings.flarisSummer && flaris_);
     grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
     sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare,
-                     settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0);
+                     settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0,
+                     coastalWater && hasPlayer ? player : nullptr, coastalWater ? worldKey : 0);
     const bool skateEffects=effectsEnabled&&settings.sfx;
     native_skate::request(this,skateEffects&&(settings.skateTrailStyle>0||grassEnabled));
     native_skate_particles::request(this,skateEffects&&(settings.skateParticleStyle>0||

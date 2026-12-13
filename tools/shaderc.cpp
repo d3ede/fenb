@@ -18,12 +18,12 @@ int main(int argc, char** argv) {
     const char* entries[] = {"Bright", "Blur", "Composite"};
     const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","MirrorPlanePS","MirrorVS","MirrorPS","RiverLevelVS","RiverLevelPS","RiverMirrorVS","RiverMirrorPS","SurfaceReflectionPS","SurfaceResolvePS","PuddleRipplePS"};
     const char* smaaEntries[]={"SMAAEdges","SMAAWeights","SMAABlend"};
-    const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS"};
+    const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS","WakeVS","WakePS"};
     const char* waterEntries[]={"WaterV2PS","OceanPS"};
     const bool water=argc==4 && !strcmp(argv[3],"water");
     const bool sfx=argc==4 && !strcmp(argv[3],"sfx");
     const bool smaa=argc==4 && !strcmp(argv[3],"smaa");
-    const int count=argc==5?1:water?2:sfx?6:smaa?3:argc==4?sizeof(sceneEntries)/sizeof(*sceneEntries):3;
+    const int count=argc==5?1:water?2:sfx?sizeof(sfxEntries)/sizeof(*sfxEntries):smaa?3:argc==4?sizeof(sceneEntries)/sizeof(*sceneEntries):3;
     for (int index=0;index<count;++index) {
         const char* entry=argc==5?argv[3]:water?waterEntries[index]:sfx?sfxEntries[index]:smaa?smaaEntries[index]:argc==4?sceneEntries[index]:entries[index];
         ID3DBlob* code = nullptr; ID3DBlob* error = nullptr;

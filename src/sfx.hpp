@@ -9,6 +9,7 @@
 #include "refinement_trail.hpp"
 #include "particle_buffer.hpp"
 #include "refinement_state.hpp"
+#include "water_wake.hpp"
 
 // Material styling plus scoped reconstruction of recognized native refinement trails.
 class SfxFX {
@@ -17,6 +18,11 @@ class SfxFX {
     BCRYPT_ALG_HANDLE hash_ = nullptr;
     Com<IDirect3DVertexShader9> vs_;
     Com<IDirect3DPixelShader9> ps_, auraPS_, refinementPS_, cloudPS_;
+    Com<IDirect3DVertexShader9> wakeVS_;
+    Com<IDirect3DPixelShader9> wakePS_;
+    water_wake::Motion wakeMotion_;
+    water_wake::Contact wakeContact_;
+    bool spray_ = false;
     bool captured_=false;
     Com<IDirect3DTexture9> trailArt_;
     std::vector<refinement_trail::Puff> trailPuffs_;
@@ -286,7 +292,11 @@ class SfxFX {
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
     void invalidate() {
+        spray_=false;
         end();
+        wakeVS_.out();
+        wakePS_.out();
+        wakeMotion_={};
         vs_.out();
         ps_.out();
         auraPS_.out();
@@ -301,7 +311,9 @@ class SfxFX {
         width_ = height_ = 0;
         camera_ = snapshot_ = used_ = false;
     }
-    void beginFrame(bool enabled,bool detailedRefinement=false) {
+    void beginFrame(bool enabled,bool detailedRefinement=false,const float *waterPlayer=nullptr,
+                    uint64_t worldKey=0,ULONGLONG now=GetTickCount64()) {
+        wakeMotion_.frame(enabled?waterPlayer:nullptr,enabled?worldKey:0,now);
         const bool recordMotion=enabled&&detailedRefinement;
         native_refinement::request(this,recordMotion);
         if(rememberTrailMotion_&&!recordMotion)trailMotion_={};
@@ -449,10 +461,12 @@ class SfxFX {
             return false;
         if (wake && (s.wakeStrength() <= 0 || (!snapshot_ && !canSnapshot) || !snapshotWorld()))
             return false;
+        const bool softWake = wake && s.waterV2 && !s.iceWater;
         const bool aura = kind == 6 || kind == 7 || kind == 8;
         const bool refinement = kind == 7 && s.sfxSmoothAura && s.sfxAura > 0 &&
                                 (!transform || std::abs(uv._12) + std::abs(uv._21) < .00001f);
-        if (!vs_.p && FAILED(device_->CreateVertexShader(ShaderSfxVS, vs_.out())))
+        auto &vertexShader=softWake ? wakeVS_ : vs_;
+        if (!vertexShader.p && FAILED(device_->CreateVertexShader(softWake ? ShaderWakeVS : ShaderSfxVS, vertexShader.out())))
             return false;
         auto worldView = multiply(world, view), clip = multiply(worldView, projection);
         DWORD range = 0;
@@ -530,11 +544,21 @@ class SfxFX {
         if(refinement&&fullTexture&&captureTrail(draw,fvf,world,texture,c,src,dst)){
             captured_=true;++draws_;return true;
         }
-        if((refinement&&!refinementPS_.p&&FAILED(device_->CreatePixelShader(ShaderRefinementPS,refinementPS_.out())))||
-           (aura?(!auraPS_.p&&FAILED(device_->CreatePixelShader(ShaderAuraPS,auraPS_.out()))):
-                 (!ps_.p&&FAILED(device_->CreatePixelShader(ShaderSfxPS,ps_.out()))))||!saveState(wake))return false;
-        device_->SetVertexShader(vs_);
-        device_->SetPixelShader(refinement ? refinementPS_.p : aura ? auraPS_.p : ps_.p);
+        auto &shader=softWake ? wakePS_ : refinement ? refinementPS_ : aura ? auraPS_ : ps_;
+        const DWORD *code=softWake ? ShaderWakePS : refinement ? ShaderRefinementPS : aura ? ShaderAuraPS : ShaderSfxPS;
+        if (!shader.p && FAILED(device_->CreatePixelShader(code,shader.out()))) return false;
+        if (!saveState(wake)) return false;
+        if (softWake) {
+            wakeContact_=wakeMotion_.sample(world,scale);
+            clip=multiply(multiply(wakeContact_.transform(),view),projection);
+            c[0][0]=wakeContact_.age;
+            c[0][1]=wakeContact_.impact || !wakeContact_.moving ? 1.f : 0.f;
+            c[0][2]=wakeContact_.phase;
+            c[0][3]=0;
+            spray_=canSnapshot;
+        }
+        device_->SetVertexShader(vertexShader);
+        device_->SetPixelShader(shader);
         device_->SetVertexShaderConstantF(0, &clip.m[0][0], 4);
         device_->SetVertexShaderConstantF(4, &uv.m[0][0], 4);
         device_->SetVertexShaderConstantF(8, &worldView.m[0][0], 4);
@@ -568,6 +592,10 @@ class SfxFX {
         }
         if (!active_)
             return;
+        if (spray_) {
+            water_wake::spray(device_,wakeContact_,view_,projection_,up);
+            spray_=false;
+        }
         device_->SetVertexShader(nullptr);
         device_->SetPixelShader(nullptr);
         device_->SetVertexShaderConstantF(0, savedVertex_[0], 13);

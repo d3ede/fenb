@@ -933,6 +933,73 @@ int main(int argc, char **argv) {
     CHECK(!render(true, false));
     settings.sfxWake = 0;
     CHECK(!render(true));
+    {
+        // WaterFX 2.0 owns the wake even when manual wakes and skill styling are off.
+        settings.waterV2 = true;
+        water_wake::Motion motion;
+        float player[]={-.2f,0,0};
+        motion.frame(player,3,1000);
+        player[0]=0;
+        motion.frame(player,3,1033);
+        auto run=motion.sample(world,.396f);
+        CHECK(run.moving && !run.impact && run.forwardX>.99f);
+        player[2]=.3f;
+        player[1]=1;
+        motion.frame(player,3,1100);
+        auto older=motion.sample(world,1.18f);
+        CHECK(older.forwardX==run.forwardX && older.age>run.age);
+        auto landing=world;
+        landing._43=.75f;
+        player[2]=.75f;
+        player[1]=0;
+        motion.frame(player,3,1300);
+        CHECK(motion.sample(landing,.396f).impact);
+        CHECK(motion.sample(landing,.788f).impact);
+        landing._43=1.25f;
+        CHECK(!motion.sample(landing,.396f).impact);
+        motion.frame(player,2,1333);
+        CHECK(!motion.sample(world,.396f).moving);
+
+        // Exercise a buffered fan like the client. The internal spray UP draw
+        // must leave the game's stream, shaders and constants undisturbed.
+        Com<IDirect3DVertexBuffer9> fan;
+        CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(wake),D3DUSAGE_WRITEONLY,0x102,
+                                               D3DPOOL_SYSTEMMEM,fan.out(),nullptr)));
+        void *ptr=nullptr;
+        CHECK(SUCCEEDED(fan->Lock(0,0,&ptr,0)));
+        WakeV ordered[]={wake[0],wake[1],wake[3],wake[2]};
+        memcpy(ptr,ordered,sizeof(ordered));
+        CHECK(SUCCEEDED(fan->Unlock()));
+        float start[]={-.25f,0,0}, end[]={0,0,0};
+        sfx.beginFrame(true,false,start,3,2000);
+        sfx.beginFrame(true,false,end,3,2033);
+        background();
+        setup();
+        d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+        sfx.observe();
+        d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+        CHECK(SUCCEEDED(d->SetStreamSource(0,fan,0,sizeof(WakeV))));
+        CHECK(SUCCEEDED(d->BeginScene()));
+        MistStateSnapshot before{},after{};
+        CHECK(before.read(d));
+        CHECK(sfx.begin(settings,true));
+        CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2)));
+        sfx.end();
+        CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+        CHECK(SUCCEEDED(d->EndScene()));
+        auto soft=Read(d);
+        CHECK(soft.size()==W*H && Difference(whiteRings,soft)>500);
+        background();
+        CHECK(Difference(Read(d),soft)>20);
+        Save(soft,L"build/wake-v2.bmp");
+        d->SetStreamSource(0,nullptr,0,0);
+        CHECK(!render(true,false));
+        const auto horizontal=world;
+        world=id; // A vertical spell using the ring texture is not a water wake.
+        CHECK(!render(true));
+        world=horizontal;
+        settings.waterV2=false;
+    }
     settings.sfxWake = .7f;
     sfx.invalidate();
     CHECK(sfx.bytes() == 0);

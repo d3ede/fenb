@@ -221,3 +221,58 @@ float4 RefinementCloudPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 col
  if(AlphaStage.z<.5)rgb*=opacity;
  return float4(rgb*visibility,opacity);
 }
+
+// The native ring supplies a unit UV quad. Clip maps its axes to the
+// lateral and forward directions of this contact, independent of the camera.
+// For spray the same XYZ/TEX1 layout carries view positions and opacity.
+struct WakeVertex {float4 position:POSITION;float2 uv:TEXCOORD0;};
+WakeVertex WakeVS(float3 pos:POSITION,float2 uv:TEXCOORD0) {
+ WakeVertex o;
+ o.position=mul(float4(Layout.w>.5?pos:float3(uv*2-1,0),1),Clip);
+ o.uv=uv;
+ return o;
+}
+// WakePS repurposes Style for normalized age, landing, phase and spray mode.
+// Integrate narrow crests over the screen footprint and fade unresolved detail.
+float ridge(float x,float w,float pixelSpan) {
+ float sigma2=w*w+pixelSpan*pixelSpan*.72;
+ return (w*rsqrt(sigma2))*exp2(-x*x/sigma2);
+}
+float4 WakePS(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+ if (Style.w > .5) return float4(.83,.95,.985,saturate(uv.x));
+ float2 p=uv*2-1;
+ float a=Style.x,impact=Style.y,seed=Style.z;
+ float2 q=p*float2(1.0,1.08);
+ float t=a*2.7;
+ float2 dx=ddx(p),dy=ddy(p);
+ float footprint=max(length(dx),length(dy));
+ float detail=1-smoothstep(.02,.080,footprint);
+ float slow=sin(9*p.y+5*p.x+seed+t);
+ float curl=sin(12*p.x-7*p.y-seed*.53+t*.63+slow*.81);
+ float swell=sin(6*p.y+seed+.86*t)+.47*curl;
+ float side=abs(p.x)+p.y*.36+.29*p.y*p.y-.51;
+ float around=length(q)-.7;
+ float ripple=detail*sin(p.x*24-p.y*18+1.15*curl+seed*.8+t);
+ float d=lerp(side,around,impact)+.029*swell+.013*slow+.008*ripple;
+ float2 normal=float2(ddx(d),ddy(d));
+ float span=max(.0001,length(normal));
+ float trail=(1-smoothstep(.16,.84,abs(p.y+.17)))*smoothstep(.06,.3,abs(p.x));
+ float cover=lerp(trail,1.,impact)*(1-smoothstep(.80,.98,max(abs(p.x),abs(p.y))));
+ float lace=detail*sin(p.x*19+p.y*14+seed+curl*1.6-t);
+ float crest=saturate(.54+.24*curl+.16*slow+.18*lace+.15*ripple);
+ float bank=ridge(d,.029,span);
+ float trough=ridge(d+.09,.072,span);
+ float echo=ridge(d+.185+.023*curl,.04,span);
+ float refract=(bank-trough+.34*echo)*(.41+.59*crest);
+ float2 screen=(pixel+.5)*Screen.xy;
+ float2 offset=normal/span*Screen.xy*refract*min(.046/span,3.8);
+ float3 base=tex2D(Background,screen+offset).rgb;
+ float k=dot(base,float3(.21,.72,.07));
+ float glint=(bank+.35*echo)*(.17+.83*crest);
+ float froth=ridge(d+.095,.117,span)*smoothstep(-.24,1.62,lace+.52*curl+.32*slow+.55*ripple)*(1-smoothstep(.06,.56,a));
+ float spray=ridge(length(q)-.27,.23,footprint)*smoothstep(-.23,1.53,lace+.57*slow-.65*ripple)*(1-smoothstep(.015,.31,a));
+ float3 c=base*(1-.12*trough*(.40+.60*crest))+float3(.74,.94,1)*(.269*glint+.20*froth+.19*spray)*(.14+k);
+ float envelope=smoothstep(-.012,.07,a)*(1-smoothstep(.07,.91,a));
+ float alpha=envelope*(cover*ridge(d+.073,.196,span)+spray);
+ return float4(c,saturate(alpha*1.09));
+}
