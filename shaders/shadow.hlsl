@@ -48,7 +48,7 @@ float4 Coverage : register(c98); // world texel, actor texel, filter footprint, 
 float4 Control : register(c99); // density, softness, sky tint, warmth
 float4 Lights : register(c100); // night blend, depth quantization, world ready, actor ready
 float4 Texels : register(c101); // screen texel, mask texel
-float4 Vertical : register(c102);
+float4 Vertical : register(c102); // view-space up, lighting distance
 float DepthAt(float2 uv) {
     float z=tex2Dlod(ZBuffer,float4(uv,0,0)).r;
     return z>=1 ? 2048 : Camera.w/min(-.000001,z-Camera.z);
@@ -121,7 +121,7 @@ float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     // through the actual point sample for both the position and the tangents.
     uv=(floor(uv/Texels.xy+.001)+.5)*Texels.xy;
     float3 p=PointAt(uv);
-    if(p.z>Coverage.w || p.z<=0)return float4(0,0,0,2048);
+    if(p.z>max(Coverage.w,Vertical.w) || p.z<=0)return float4(0,0,0,2048);
     float ix,iy;
     float3 dx=ClosestTangent(uv,float2(Texels.x,0),p,ix);
     float3 dy=ClosestTangent(uv,float2(0,Texels.y),p,iy);
@@ -130,9 +130,10 @@ float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     float unstable=max(ix,iy);
     normal=normalize(lerp(normal,Vertical.xyz,unstable)+float3(0,1e-6,0));
     float world=0,actors=0;
-    [branch]if(Lights.z>.5)
+    bool inShadowRange=dot(p,p)<Coverage.w*Coverage.w && Control.x>0;
+    [branch]if(inShadowRange && Lights.z>.5)
         world=FilterMap(Source,p,normal,WorldRows[0],WorldRows[1],WorldRows[2],Coverage.x,Control.y,false);
-    [branch]if(Lights.w>.5)
+    [branch]if(inShadowRange && Lights.w>.5)
         actors=FilterMap(Extra,p,normal,ActorRows[0],ActorRows[1],ActorRows[2],Coverage.y,Control.y*.85,true);
     float facing=smoothstep(-.46,.65,-512*dot(normal,WorldRows[2].xyz));
     return float4(max(world,actors),facing,saturate(dot(normal,Vertical.xyz)),p.z);
@@ -141,7 +142,7 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     float4 base=tex2Dlod(Source,float4(uv,0,0));
     float3 p=PointAt(uv);
     float distance=length(p);
-    if(distance>=Coverage.w || p.z<=0)return base;
+    if(distance>=max(Coverage.w,Vertical.w) || p.z<=0)return base;
     float2 rot=float2(1,0);
     float radius=clamp(Coverage.z*Camera.y/(2*Texels.w*p.z),1.6,14);
     float3 sum=0,weight=0;
@@ -166,7 +167,8 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     float3 moon=float3(.91,.97,1.16)+.68*float3(.77,.98,1.24)*facing;
     float3 lit=lerp(1,lerp(sun,moon,Lights.x),Control.z);
     float3 loss=lerp(float3(.56,.51,.38),float3(.49,.43,.32),Lights.x);
-    float3 gain=lit*(1-loss*shade);
-    float fade=(1-smoothstep(.66*Coverage.w,Coverage.w,distance))*saturate(weight.x*3);
-    return float4(base.rgb*lerp(1,gain,fade),base.a);
+    float shadowFade=1-smoothstep(.66*Coverage.w,Coverage.w,distance);
+    float lightFade=1-smoothstep(.66,1,distance/max(1,Vertical.w));
+    float3 gain=lerp(1,lit,lightFade)*(1-loss*shade*shadowFade);
+    return float4(base.rgb*lerp(1,gain,saturate(weight.x*3)),base.a);
 }

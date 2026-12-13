@@ -62,6 +62,7 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.shadowStrength = 0.920000f;
     s.shadowSoftness = 0.780000f;
     s.shadowDistance = 44.000000f;
+    s.shadowLightDistance = 110.000000f;
     s.shadowLighting = 0.720000f;
     s.shadowWorld = true;
     s.shadowWorldLength = 1.000000f;

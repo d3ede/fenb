@@ -536,7 +536,8 @@ void PanelParameters(Runtime &r, int item) {
             s.shadowDetailed=mode!=0;
             SR(Strength,ShadowStrengthHelp,shadowStrength,0,1.4f,"%.2f",.05f);
             SR(ShadowSoftness,ShadowSoftnessHelp,shadowSoftness,.1f,2,"%.2f",.05f);
-            SR(Distance,ShadowDistanceHelp,shadowDistance,16,80,"%.0f",2);
+            SR(ShadowRange,ShadowDistanceHelp,shadowDistance,16,80,"%.0f",2);
+            SR(ShadowLightRange,ShadowLightRangeHelp,shadowLightDistance,16,240,"%.0f",2);
             SR(ShadowTint,ShadowTintHelp,shadowLighting,0,1,"%.2f",.05f);
         } else if(item==1){
             SR(ShadowLength,ShadowWorldHelp,shadowWorldLength,.4f,1.6f,"%.2f",.05f);

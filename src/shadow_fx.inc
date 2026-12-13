@@ -341,7 +341,7 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
         {nativeShadowKept_ ? 0.f : s.shadowStrength,s.shadowSoftness,s.shadowLighting,shadowWarmth_},
         {shadowNight_,depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
         {1.f/w,1.f/h,1.f/shadowMask_.width,1.f/shadowMask_.height},
-        {view_._21,view_._22,view_._23,0}
+        {view_._21,view_._22,view_._23,s.shadowLighting>0 ? s.shadowLightDistance : 0.f}
     };
     device_->SetPixelShaderConstantF(90,world.rows[0],3);
     device_->SetPixelShaderConstantF(93,actors.rows[0],3);

@@ -385,6 +385,12 @@ UI_TEXT(ShadowSoftnessHelp, "Softens shadow edges while keeping textures sharp."
     "Смягчает края теней, сохраняя чёткость текстур.",
     "Suaviza los bordes de las sombras sin desenfocar las texturas.",
     "Suaviza as bordas das sombras sem desfocar as texturas.")
+UI_TEXT(ShadowRange, "Shadow distance", "Дальность теней", "Distancia de sombras", "Distância das sombras")
+UI_TEXT(ShadowLightRange, "Lighting distance", "Дальность освещения", "Distancia de iluminación", "Distância da iluminação")
+UI_TEXT(ShadowLightRangeHelp, "How far sunlight and moonlight reach. This leaves shadow detail unchanged.",
+    "Как далеко виден свет солнца и луны. Детализация теней не меняется.",
+    "Hasta dónde llega la luz del sol y de la luna. El detalle de las sombras se mantiene.",
+    "Até onde chega a luz do sol e da lua. O nível de detalhe das sombras permanece o mesmo.")
 UI_TEXT(ShadowDistanceHelp, "A shorter range brings out nearby details. Shadows fade near the limit.",
     "На меньшей дистанции лучше видны детали вблизи. К границе тени плавно исчезают.",
     "Una distancia menor mejora el detalle de cerca. Las sombras se desvanecen al acercarse al límite.",

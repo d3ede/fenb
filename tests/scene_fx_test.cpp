@@ -1718,6 +1718,19 @@ int main(int argc, char **argv) {
             settings.shadowDetailed=true;
             settings.timeMinutes=1060;
             CHECK(render() && ColorDifference(shaded,Read(d))>100);
+            // Lighting can extend well beyond the shadow map without
+            // changing its scale or the size of the caster silhouette.
+            cameraOrbit=true;cameraRadius=32;cameraHeight=16;
+            settings.shadowDistance=16;settings.shadowLightDistance=16;
+            settings.shadowLighting=1;
+            CHECK(render());
+            const auto shortRange=Read(d);
+            const auto coverage=SceneFXFixture::shadowCoverage(fx.sceneFX(),d);
+            settings.shadowLightDistance=110;
+            CHECK(render() && ColorDifference(shortRange,Read(d))>100);
+            CHECK(SceneFXFixture::shadowCoverage(fx.sceneFX(),d)==coverage);
+            settings.shadowDistance=44;settings.shadowLighting=0;
+            cameraRadius=12;cameraHeight=4;
             // A stationary caster can move by whole texels in the light map,
             // but camera rotation alone must not change its silhouette area.
             sceneOffset={6994,100,3263};

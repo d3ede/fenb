@@ -602,6 +602,9 @@ int main() {
         }
         r.settings.monsterDrawPercent=100;
         r.editorPage=2;
+        r.editorPage=10;r.editorSelection[10]=0;frame();frame();
+        CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-shadow-ranges.png").c_str()));
+        r.editorPage=2;
         for(int effect=0;effect<11;++effect){r.sceneSelection=effect;frame();frame();CHECK(inspector());}
         io.DisplaySize={334,400};r.centerPanel=true;
         for(int page:{0,1,2,3,4,5,7,8,9}){r.editorPage=page;frame();frame();CHECK(inspector());CHECK(inspector()->Size.x>240);CHECK(inspector()->Pos.x>=0&&inspector()->Pos.x+inspector()->Size.x<=334);}
