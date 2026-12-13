@@ -100,6 +100,7 @@ class SceneFX {
     Com<IDirect3DVertexShader9> mirrorVS_;
     UINT mirrorCount_ = 0, mirrorTriangles_ = 0;
     bool mirrorReady_ = false, mirrorFailed_ = false;
+    bool streetSeen_ = false, raisedPavingSeen_ = false, pairedMirror_ = false;
     void releaseMirror();
     void captureMirror(SurfaceDraw, IDirect3DBaseTexture9 *, float distance, bool river = false);
     bool replayMirror(bool river = false);
@@ -249,7 +250,7 @@ class SceneFX {
     void finishRiver(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }
     IDirect3DTexture9 *riverPlane() const { return riverReady_ ? riverLevel_.texture.p : nullptr; }
-    void flushSurfaces();
+    void flushSurfaces(bool deferMirror = false);
     bool pendingSurfaces() const { return !surfaceCommands_.empty() || !mirrorDraws_.empty() || !riverDraws_.empty(); }
     size_t bytes() const;
     bool depthReady() const {

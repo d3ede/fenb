@@ -395,7 +395,7 @@ int main(int argc, char **argv) {
     bool bridgeUV=false;
     bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false, surfaceModel=false;
     Com<IDirect3DVertexBuffer9> mirrorWall;
-    bool buriedPaving=false, raisedTrim=false, flarisPaving=false;
+    bool buriedPaving=false, raisedTrim=false, flarisPaving=false, splitPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
     bool pavingChecker=false;
     bool absoluteWorldVertices=false;
@@ -563,6 +563,13 @@ int main(int argc, char **argv) {
                 }
             if(absoluteWorldVertices)d->SetTransform(D3DTS_WORLD,&id);
             d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, UINT(floor.size() / 3), floor.data(), sizeof(Vertex));
+            if (splitPaving) {
+                for (auto &v : floor) {
+                    v.x = std::min(v.x, 0.f);
+                    v.y += .2f;
+                }
+                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, UINT(floor.size()/3), floor.data(), sizeof(Vertex));
+            }
             if(grassLateGround)lateGround=floor;
             if(surfaceFixture) {
                 struct PavingVertex {float x,y,z,nx,ny,nz,u,v,u1,v1;};
@@ -599,6 +606,14 @@ int main(int argc, char **argv) {
                         return surfaceBuffered?d->DrawPrimitive(D3DPT_TRIANGLELIST,first*3,end-first):
                             d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,end-first,maskFloor.data()+first*3,sizeof(PavingVertex));
                     },surfaceBuffered?SurfaceDraw{D3DPT_TRIANGLELIST,first*3,end-first}:SurfaceDraw{});
+                }
+                if (splitPaving) {
+                    // The plaza is a raised rigid mesh over the buffered street.
+                    d->SetFVF(0x112);
+                    fx.sceneFX().captureSurface(settings,[&] {
+                        return d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(maskFloor.size()/3),
+                                                  maskFloor.data(),sizeof(PavingVertex));
+                    });
                 }
                 if(buriedPaving || raisedTrim) {
                     // A later UP submission forces a batch boundary. Either a
@@ -1603,6 +1618,28 @@ int main(int argc, char **argv) {
             if(raisedTrim)CHECK(red>baseline/2);
             if(!settings.sceneQuality)CHECK(red==0);
         }
+        // Move the seam across the plane selector's center sample. The red
+        // wall is absent from the source image, so neither half can use SSR.
+        settings.sceneQuality=true;
+        splitPaving=true;
+        for (float shift : {-.08f, .08f}) {
+            projection._31=shift;
+            CHECK(render());
+            const auto image=Read(d);
+            CHECK(image.size()==W*H);
+            unsigned left=0,right=0;
+            const int seam=int((1+shift)*W/2);
+            for (UINT y=145;y<H;++y) for (int x=0;x<int(W);++x) {
+                DWORD pixel=image[y*W+x];
+                if (int((pixel>>16)&255)<=int(pixel&255)+70) continue;
+                left+=x<seam-4;
+                right+=x>seam+4;
+            }
+            printf("Split plaza shift %.2f: raised=%u street=%u\n",shift,left,right);
+            CHECK(left>80 && right>80);
+        }
+        projection._31=0;
+        splitPaving=false;
         // The Flaris correction is local to this frame, including when
         // sky capture falls back to the daylight gradient.
         settings.sceneQuality=true;

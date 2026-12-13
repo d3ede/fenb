@@ -860,7 +860,14 @@ float4 MirrorPlanePS():COLOR0 {
   if(height<0 && abs(height-candidate)<.035){sum+=height;++count;}
  }
  if(count*2>total)plane=sum/max(count,1);
- return float4(plane,best,0,1);
+ // A raised plaza and the surrounding road can trade the majority during
+ // a tilt. Keep the nearest distinct receiver in the same 1x1 texture.
+ float other=0,second=0;
+ [loop]for(int k=0;k<35;++k) {
+  float score,height=MirrorSample(k,score);
+  if(height<0 && abs(height-plane)>.13 && score>second){second=score;other=height;}
+ }
+ return float4(plane,best,other,second);
 }
 
 struct MirrorOutput {
@@ -873,20 +880,27 @@ struct MirrorOutput {
 };
 MirrorOutput MirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
  MirrorOutput o;
- float plane=tex2Dlod(Image,float4(.5,.5,0,0)).r;
+ float4 levels=tex2Dlod(Image,float4(.5,.5,0,0));
+ float2 selected=SkyUV[0].x>.5?levels.zw:levels.xy;
+ float plane=selected.x;
  float3 view=mul(mul(float4(position,1),SkyWorld),SkyView).xyz;
  float3 up=SkyView[1].xyz;
  float above=dot(view,up)-plane;
  o.reflected=view-2*above*up;
  o.position=mul(float4(o.reflected,1),SkyProjection);
  o.normal=mul(normal,(float3x3)SkyWorld);
+ if(selected.y<=0)o.position=float4(0,0,-1,1);
  o.height=float2(above,plane);
- o.maskUV=0;
+ o.maskUV=SkyUV[0].yy;
  o.uv=uv;
  return o;
 }
 // Mirror pass c0..c2 hold material-modulated ambient, direct light and direction.
-float4 MirrorPS(MirrorOutput i):COLOR0 {
+float4 MirrorPS(MirrorOutput i,float2 pixel:VPOS):COLOR0 {
+ if(i.maskUV.x>.5) {
+  float height=tex2Dlod(AO,float4((pixel+.5)*Occlusion.xy,0,0)).b;
+  clip(.065-abs(i.height.y-height));
+ }
  float4 art=tex2D(Image,i.uv);
  clip(art.a-Camera.w);
  clip(i.height.x-.065);
@@ -987,9 +1001,11 @@ float4 SurfaceReflectionPS(float2 uv:TEXCOORD0):COLOR0 {
  // A reprojected rigid object remains valid even when its source pixels are
  // outside the main camera. Keep SSR for other levels, gaps and moving actors.
  if(SurfaceControls.x>.5 && material.g>=0) {
-  float2 selected=tex2Dlod(LocalField,float4(.5,.5,0,0)).rg;
+  float4 selected=tex2Dlod(LocalField,float4(.5,.5,0,0));
   float4 mirror=tex2Dlod(Rays,float4(uv,0,0));
-  if(selected.y>0 && abs(plane-selected.x)<.065 && mirror.a>0) {
+  bool match=selected.y>0 && abs(plane-selected.x)<.065;
+  if(SurfaceControls.x>1.5 && selected.w>0 && abs(plane-selected.z)<.065)match=true;
+  if(match && mirror.a>0) {
    float weight=mirror.a*(254./255.);
    return float4(mirror.rgb*weight,weight+1./255.);
   }

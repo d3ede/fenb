@@ -123,6 +123,7 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     riverReady_ = riverFailed_ = levelWritten_ = riverSeen_ = false;
     mirrorCount_ = mirrorTriangles_ = 0;
     mirrorReady_ = mirrorFailed_ = false;
+    streetSeen_ = raisedPavingSeen_ = pairedMirror_ = false;
     lights_ = glows_ = emitterDraws_ = 0;
     characterFilter_.beginFrame();
     ++sourceFrame_;
@@ -619,7 +620,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         (surfacePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceReflectionPS, surfacePS_.out()))) &&
         (surfaceResolvePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceResolvePS, surfaceResolvePS_.out()))) &&
         surfaceOutput_.make(device_, output_.width, output_.height)) {
-        float control[] = {mirrorReady_ ? 1.f : 0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
+        float control[] = {mirrorReady_ ? (pairedMirror_ ? 2.f : 1.f) : 0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
                            s.sceneQuality ? 40.f : 24.f};
         device_->SetPixelShaderConstantF(56, control, 1);
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
@@ -1154,7 +1155,9 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
     queue.push_back(std::move(cmd));
     ++count;
     triangles += draw.primitives;
-    if (queue.size() == 256) flushSurfaces();
+    // Keep the bounded rigid queue until the paving mask includes the plaza.
+    // Resource write barriers still flush both queues before any mutation.
+    if (river && queue.size() == 256) flushSurfaces(true);
 }
 
 // Called inside the same StateGuard and resource barriers as the material replay.
@@ -1189,6 +1192,7 @@ bool SceneFX::replayMirror(bool river) {
     device_->SetRenderState(D3DRS_MULTISAMPLEMASK, 0xffffffff);
     device_->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
     if (!ready) {
+        if (!river) pairedMirror_ = streetSeen_ && raisedPavingSeen_;
         const float region[] = {float(viewport_.X)/w, float(viewport_.Y)/h,
                                 float(viewport_.Width)/w, float(viewport_.Height)/h};
         device_->SetPixelShaderConstantF(1, region, 1);
@@ -1220,6 +1224,21 @@ bool SceneFX::replayMirror(bool river) {
     device_->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
     device_->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     device_->SetVertexShaderConstantF(8, &projection_.m[0][0], 4);
+    // Both levels share one color/depth pair. Their receiver pixels are disjoint.
+    const bool paired = !river && pairedMirror_;
+    if (paired) {
+        const float sampling[] = {1.f/w, 1.f/h, 0, 0};
+        if (FAILED(device_->SetTexture(2, surfaceMask_.texture)) ||
+            FAILED(device_->SetPixelShaderConstantF(3, sampling, 1))) return false;
+        for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER})
+            device_->SetSamplerState(2, key, D3DTEXF_POINT);
+        device_->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        device_->SetSamplerState(2, D3DSAMP_SRGBTEXTURE, FALSE);
+    }
+    if (!river && !paired) {
+        const float single[4] = {};
+        if (FAILED(device_->SetVertexShaderConstantF(12, single, 1))) return false;
+    }
     bool overlay = false;
     for (const auto &cmd : (river ? riverDraws_ : mirrorDraws_)) {
         if (overlay != (cmd->terrainMask.p != nullptr)) {
@@ -1253,11 +1272,17 @@ bool SceneFX::replayMirror(bool river) {
         if (FAILED(device_->SetTexture(0, cmd->art)) ||
             FAILED(device_->SetStreamSource(0, cmd->vertices, cmd->offset, cmd->stride))) return false;
         const auto &draw = cmd->draw;
-        if (draw.indexed) {
-            if (FAILED(device_->SetIndices(cmd->indices)) ||
-                FAILED(device_->DrawIndexedPrimitive(draw.type, draw.baseVertex, draw.minVertex,
-                                                     draw.vertices, draw.first, draw.primitives))) return false;
-        } else if (FAILED(device_->DrawPrimitive(draw.type, draw.first, draw.primitives))) return false;
+        if (draw.indexed && FAILED(device_->SetIndices(cmd->indices))) return false;
+        for (int layer = 0; layer <= int(paired); ++layer) {
+            if (paired) {
+                const float select[] = {float(layer), 1, 0, 0};
+                if (FAILED(device_->SetVertexShaderConstantF(12, select, 1))) return false;
+            }
+            if (draw.indexed) {
+                if (FAILED(device_->DrawIndexedPrimitive(draw.type, draw.baseVertex, draw.minVertex,
+                                                         draw.vertices, draw.first, draw.primitives))) return false;
+            } else if (FAILED(device_->DrawPrimitive(draw.type, draw.first, draw.primitives))) return false;
+        }
     }
     device_->SetTexture(plane, nullptr);
     ready = true;
@@ -1350,6 +1375,10 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
         material[1] = .8f;
     }
     material[0]*=s.surfaceReflections?s.surfaceStrength:0.f;
+    if (material[0] > 0) {
+        if (fvf == 0x212) streetSeen_ = true;
+        else raisedPavingSeen_ = true;
+    }
     const float puddleParameters[]={s.puddles?puddles_.water:0.f,s.puddleSize,s.puddleCoverage,s.puddleStrength,
         kind==4?s.puddleGrass:kind==5?s.puddleSoil:kind?s.puddleCity:0.f,kind==4?1.f:kind==5?2.f:0.f,s.puddleGrass,s.surfaceRoughness,
         float(GetTickCount64()%60000)*.001f,puddleRain_,s.puddleRipples,0};
@@ -1376,13 +1405,13 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
            (SUCCEEDED(device_->GetIndices(command->indices.out())) && command->indices.p))) {
         // Retain GPU resources, never the borrowed DrawCall closure. Native resource
         // writes flush this batch before changing the referenced geometry or coverage.
-        if(surfaceCommands_.size()>=256)flushSurfaces();
+        if(surfaceCommands_.size()>=256)flushSurfaces(true);
         surfaceCommands_.push_back(std::move(command));
         surfaceCaptured_=true;
         return;
     }
     // UP pointers cease to be valid when the intercepted call returns.
-    flushSurfaces();
+    flushSurfaces(true);
     StateGuard state(device_);if(!state.valid())return;state.isolateTargets();
     if(!beginSurfaceMask())return;
     applySurface(*command);
@@ -1448,8 +1477,10 @@ void SceneFX::applySurface(const SurfaceCommand &command) {
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
         device_->SetSamplerState(sampler,keys[i],command.samplers[sampler][i]);
 }
-void SceneFX::flushSurfaces() {
-    if(!pendingSurfaces())return;
+void SceneFX::flushSurfaces(bool deferMirror) {
+    // Internal batch limits and UP draws do not mutate buffered meshes. Wait
+    // for the remaining receiver layers unless a real write barrier intervenes.
+    if(surfaceCommands_.empty() && riverDraws_.empty() && (deferMirror || mirrorDraws_.empty()))return;
     StateGuard state(device_);
     if(state.valid()) {
         state.isolateTargets();
@@ -1470,16 +1501,16 @@ void SceneFX::flushSurfaces() {
                 replay();
             }
         }
-        if (!mirrorDraws_.empty() && !replayMirror()) mirrorFailed_ = true;
+        if (!deferMirror && !mirrorDraws_.empty() && !replayMirror()) mirrorFailed_ = true;
         if (!riverDraws_.empty() && !replayMirror(true)) riverFailed_ = true;
     } else {
-        if (!mirrorDraws_.empty()) mirrorFailed_ = true;
+        if (!deferMirror && !mirrorDraws_.empty()) mirrorFailed_ = true;
         if (!riverDraws_.empty()) riverFailed_ = true;
     }
     if (riverFailed_) riverReady_ = false;
     riverDraws_.clear();
     if (mirrorFailed_) mirrorReady_ = false;
-    mirrorDraws_.clear();
+    if (!deferMirror) mirrorDraws_.clear();
     surfaceCommands_.clear();
 }
 void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
