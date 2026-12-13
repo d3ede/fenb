@@ -9,6 +9,7 @@
 #include "generated/sun_catalog.hpp"
 #include "generated/overlay_catalog.hpp"
 #include "generated/surface_catalog.hpp"
+#include <array>
 #include <cstring>
 #include <cstdio>
 #include <limits>
@@ -87,11 +88,16 @@ bool SceneFX::programs() {
         return false;
     return skyVS_.p || SUCCEEDED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()));
 }
-void SceneFX::beginFrame(bool flaris, float skyMinutes) {
+void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs) {
     // Keep both representations of midnight bit-identical before computing
     // texture gradients. Adding 1 to wrapped UVs can change subtexel rounding.
     skyMinutes_ = skyMinutes == 1440.f ? 0.f : skyMinutes;
+    // Sample once for the visible sky, cubemap and water. Freezing the
+    // lighting clock still lets wind travel one tile per real hour.
+    cloudPhase_ = skyMinutes_ / 1440.f + float(windMs % 3600000) / 3600000.f;
+    if (cloudPhase_ >= 1.f) cloudPhase_ -= 1.f;
     skyCycleBlend_ = 0;
+    dynamicSky_ = false;
     flaris_ = flaris;
     endGrassDepth();
     endTerrainCloud();
@@ -165,6 +171,8 @@ void SceneFX::invalidate() {
     reducePS_.out();
     adaptPS_.out();
     skyPS_.out();
+    skyCyclePS_.out();
+    dynamicSky_ = false;
     cirrus_.out();
     cirrusFailed_ = false;
     terrainCloudPS_.out();
@@ -218,7 +226,7 @@ size_t SceneFX::bytes() const {
     size_t n =
         depth_.bytes() + output_.bytes() + ao_.bytes() + rays_.bytes() + raySource_.bytes() +
         smaa_.bytes() + skyBackdrop_.bytes() + terrainCloudCoverage_.bytes();
-    if (cirrus_.p) n += (256 * 256 * 4 - 1) / 3;
+    if (cirrus_.p) n += 4 * (256 * 256 * 4 - 1) / 3;
     for (auto &t : luma_)
         n += t.bytes();
     for (auto &t : skyMean_) n += t.bytes();
@@ -1682,7 +1690,7 @@ bool SceneFX::prepareCirrus() {
     // period. Box-filter the mip chain for the grazing angles near the horizon.
     constexpr unsigned size = 256;
     Com<IDirect3DTexture9> tile;
-    if (FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_L8, D3DPOOL_MANAGED, tile.out(), nullptr)))
+    if (FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, tile.out(), nullptr)))
         return false;
     auto noise = [](unsigned x, unsigned y, unsigned period) {
         unsigned h = (x % period) + (y % period) * 257 + period * 65537;
@@ -1690,7 +1698,17 @@ bool SceneFX::prepareCirrus() {
         h = (h ^ (h >> 15)) * 0x846ca68bu;
         return float(h >> 16) / 65535.f - .5f;
     };
-    std::vector<BYTE> pixels(size * size);
+    using Pixel = std::array<BYTE, 4>;
+    std::vector<Pixel> pixels(size * size);
+    // BGRA storage. Keep the red fractal field and pack three horizontal
+    // slices through a seamless layer of rounded billows into G, B and A.
+    constexpr int cells = 16;
+    struct Puff { float x, y, height, radius; };
+    Puff puffs[cells][cells];
+    for (int j = 0; j < cells; ++j)
+        for (int i = 0; i < cells; ++i)
+            puffs[j][i] = {.5f + .86f * noise(i,j,32), .5f + .86f * noise(i,j,64),
+                           .5f + .65f * noise(i,j,128), .78f + .32f * noise(i,j,256)};
     for (unsigned y = 0; y < size; ++y)
         for (unsigned x = 0; x < size; ++x) {
             float value = .5f, amplitude = .54f;
@@ -1703,20 +1721,37 @@ bool SceneFX::prepareCirrus() {
                 value += amplitude * (row(v) * (1-b) + row(v+1) * b);
                 amplitude *= .59f;
             }
-            pixels[y * size + x] = BYTE(std::clamp(value * 255.f, 0.f, 255.f));
+            auto &pixel = pixels[y * size + x];
+            pixel[2] = BYTE(std::clamp(value * 255.f, 0.f, 255.f));
+            const float u = float(x) * cells / size, v = float(y) * cells / size;
+            float layers[3]{};
+            for (int j = int(v) - 1; j <= int(v) + 1; ++j)
+                for (int i = int(u) - 1; i <= int(u) + 1; ++i) {
+                    const auto &p = puffs[(j + cells) % cells][(i + cells) % cells];
+                    const float dx = u - i - p.x, dy = v - j - p.y;
+                    for (int k = 0; k < 3; ++k) {
+                        const float dz = (.4f * k + .1f - p.height) * 1.28f;
+                        layers[k] = std::max(layers[k], 1 - (dx*dx + dy*dy + dz*dz) / (p.radius*p.radius));
+                    }
+                }
+            pixel[1] = BYTE(layers[0] * 255.f);
+            pixel[0] = BYTE(layers[1] * 255.f);
+            pixel[3] = BYTE(layers[2] * 255.f);
         }
     for (unsigned width = size, level = 0; width; width /= 2, ++level) {
         D3DLOCKED_RECT lock{};
         if (FAILED(tile->LockRect(level, &lock, nullptr, 0)))
             return false;
         for (unsigned y = 0; y < width; ++y)
-            memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch, pixels.data() + y * width, width);
+            memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch, pixels.data() + y * width, width * sizeof(Pixel));
         if (FAILED(tile->UnlockRect(level)))
             return false;
         for (unsigned y = 0; y < width / 2; ++y)
             for (unsigned x = 0; x < width / 2; ++x) {
-                const BYTE *p = pixels.data() + 2 * (y * width + x);
-                pixels[y * (width / 2) + x] = BYTE((p[0] + p[1] + p[width] + p[width+1] + 2) / 4);
+                const Pixel *p = pixels.data() + 2 * (y * width + x);
+                for (int c = 0; c < 4; ++c)
+                    pixels[y * (width / 2) + x][c] =
+                        BYTE((p[0][c] + p[1][c] + p[width][c] + p[width+1][c] + 2) / 4);
             }
     }
     std::swap(cirrus_.p, tile.p);
@@ -1816,9 +1851,12 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
         palette.rows[0][3] = skyCycleBlend_;
     palette.rows[3][3] = float(tag);
     device_->SetPixelShaderConstantF(25, palette.rows[0], 4);
-    float drift[] = {skyMinutes_ / 1440.f, 0, 0, 0};
-    if (palette.rows[0][3] > 0 && sky_cycle::panorama(tag) && prepareCirrus() &&
-        SUCCEEDED(device_->SetTexture(1, cirrus_))) {
+    if (sky_cycle::panorama(tag)) {
+        dynamicSky_ = palette.rows[0][3] > 0 && prepareCirrus() &&
+                      (skyCyclePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSkyCyclePS, skyCyclePS_.out()))) &&
+                      SUCCEEDED(device_->SetTexture(1, cirrus_)) && SUCCEEDED(device_->SetPixelShader(skyCyclePS_));
+    }
+    if (dynamicSky_ && sky_cycle::panorama(tag)) {
         for (auto key : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
             device_->SetSamplerState(1, key, D3DTADDRESS_WRAP);
         for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER})
@@ -1826,8 +1864,8 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
         device_->SetSamplerState(1, D3DSAMP_SRGBTEXTURE, FALSE);
         device_->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
         device_->SetSamplerState(1, D3DSAMP_MIPMAPLODBIAS, 0);
-        drift[1] = 1;
     }
+    float drift[] = {cloudPhase_, dynamicSky_ ? 1.f : 0.f, 0, 0};
     device_->SetPixelShaderConstantF(29, drift, 1);
     if (s.skyDetail > 0) {
         device_->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);

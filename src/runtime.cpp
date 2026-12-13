@@ -277,8 +277,11 @@ void Runtime::resetFrame() {
     native_skate::request(this,skateEffects&&(settings.skateTrailStyle>0||grassEnabled));
     native_skate_particles::request(this,skateEffects&&(settings.skateParticleStyle>0||
                                     settings.skateParticleCustomColor||grassEnabled));
-    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && settings.sky ? environment_.skyMinutes(settings) : -1.f);
-    effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), GetTickCount64(), !compare && !lost_);
+    const auto now = GetTickCount64();
+    static const auto windStart = now;
+    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && settings.sky ? environment_.skyMinutes(settings) : -1.f,
+                                   now - windStart);
+    effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), now, !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
     bool waterEnabled = settings.enabled && settings.waterActive() && !settings.iceWater && !compare;

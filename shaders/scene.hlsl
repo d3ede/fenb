@@ -373,6 +373,85 @@ float4 SkyOperation(float op,float4 a,float4 b){
     if(op>6.5)return a+b;
     return a*b*(op>5.5?4:op>4.5?2:1);
 }
+float4 SkySource(float4 texel,float4 color){
+    float3 nativeRGB=SkyOperation(SkyColorStage.x,SkyArgument(SkyColorStage.y,texel,color),SkyArgument(SkyColorStage.z,texel,color)).rgb;
+    float nativeAlpha=SkyColorStage.w<1.5?color.a:SkyOperation(SkyColorStage.w,SkyArgument(SkyAlphaStage.x,texel,color),SkyArgument(SkyAlphaStage.y,texel,color)).a;
+    return float4(nativeRGB,nativeAlpha);
+}
+float3 SkySun(float3 rgb,float facing){
+    // Analytic angular falloff avoids the low-resolution disc and hard ring edges.
+    // It belongs to the native sky pass, so opaque world geometry occludes it.
+    float halo=(pow(facing,96)*.22+pow(facing,640)*.8)*Camera.w*Eye.w;
+    float angularPixel=fwidth(facing);
+    float core=smoothstep(.99955-angularPixel,.99994+angularPixel,facing)*saturate(Camera.w*3)*Eye.w;
+    rgb=lerp(rgb,float3(1,.96,.85),core);
+    rgb+=lerp(float3(1,.87,.66),saturate(SunColor.rgb*2),.35)*halo;
+    return rgb;
+}
+// Separate SM3 program for ordinary timed skies. The native panorama supplies
+// crossfade alpha, but its painted skyline must not determine cloud coverage.
+float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0):COLOR0 {
+    float4 source=SkySource(tex2D(Image,uv),color);
+    float3 d=normalize(direction);
+    float elevation=saturate(d.y*1.52);
+    float ramp=1-pow(1-elevation,1.15+1.9*(1-Camera.y));
+    float facing=saturate(dot(d,normalize(Eye.xyz+float3(0,.000001,0))));
+    float warmth=CloudShade.w;
+    float aureole=pow(facing,9)*warmth*saturate(Camera.w*2)*saturate(Eye.w*4);
+    float3 sky=lerp(HorizonLight.rgb,UpperLight.rgb,ramp)+aureole*float3(.46,.22,.11);
+
+    // March a shallow curved cloud layer front to back. Each altitude has
+    // its own projection. Integer advection periods close the daily loop.
+    float t=Cirrus.x, h=max(0,d.y);
+    float2 slope=d.xz/(.25+h);
+    float2 sun=normalize(Eye.xyz+float3(.00001,.001,0)).xz;
+    float2 high=d.xz*(.12/(.085+h))+float2(t,.39);
+    float veil=.76*tex2D(CloudNoise,high).r+.24*tex2D(CloudNoise,high*3).r;
+    float streak=smoothstep(.527,.72,veil)*(1-smoothstep(.36,.83,h));
+    float thin=streak*smoothstep(-.05,.14,d.y)*lerp(.75,.27,warmth);
+    float3 mist=lerp(CloudShade.rgb,CloudRim.rgb,.12+.38*(1-UpperLight.w)+1.4*thin*(1-thin));
+    sky=lerp(sky,mist,thin);
+
+    float trans=1, scattering=0;
+    float layer=smoothstep(.015,.14,d.y);
+    float threshold=.507+.111*smoothstep(.11,.48,h)+.12*UpperLight.w-.018*warmth;
+    [loop]for(int k=0;k<10;++k){
+        if(layer<=0 || trans<.003)break;
+        float z=(k+.5)*.1;
+        float2 p=slope*(.123+.031*z);
+        float2 uv0=p+float2(t,.16);
+        float2 uv1=float2(p.x+p.y,p.y-p.x)*1.52+float2(2*t,-t)+float2(.023,-.019)*z;
+        float base=tex2Dlod(CloudNoise,float4(uv0,0,.12)).r;
+        float4 cells=tex2Dlod(CloudNoise,float4(uv1,0,.48));
+        float w=clamp((z-.5)*2.5,-1,1);
+        float puff=cells.b+max(0,w)*(cells.a-cells.b)+max(0,-w)*(cells.g-cells.b);
+        float billow=.46*cells.r+.54*puff;
+        float detail=tex2Dlod(CloudNoise,float4(p*5+float2(5*t,t+.12*z),0,.64)).r;
+        float shape=.71*base+.29*billow+(detail-.5)*.174*SkyTexture.z;
+        float density=(shape-threshold)*Camera.z-.72*(z-.38)*(z-.38);
+        float opacity=saturate(density*5.2+.048)*layer;
+        // Look toward the light for self-shadowing and a silver edge.
+        float cast=tex2Dlod(CloudNoise,float4(uv0+sun*.024,0,.7)).r;
+        float side=tex2Dlod(CloudNoise,float4(uv1+float2(sun.x+sun.y,sun.y-sun.x)*.023,0,.7)).b;
+        float light=saturate(.27+.91*z+2.35*(base-cast)-.55*density+.66*(puff-side)+.19*(detail-.5));
+        scattering+=trans*opacity*light;
+        trans*=1-opacity;
+    }
+    float coverage=1-trans;
+    float edgeLight=4*coverage*trans;
+    float illumination=saturate(scattering*(1-.83*UpperLight.w)+edgeLight*(.074+.18*aureole));
+    float3 cloudShade=CloudShade.rgb*lerp(float3(.76,.815,.9),float3(.91,.74,.85),warmth);
+    float3 lit=cloudShade*coverage+(CloudRim.rgb-cloudShade)*min(coverage,illumination);
+    lit+=edgeLight*float3(.114,.077,.058)*(.17+.16*warmth+.56*aureole);
+    sky+=(lit-sky*coverage)*lerp(.96,.84,warmth);
+    float cloud=1-(1-thin)*trans;
+    float2 p=d.xz/max(.001,abs(d.x)+abs(d.y)+abs(d.z))*256;
+    float2 dx=ddx(p),dy=ddy(p);
+    [branch]if(UpperLight.w>.001)
+        sky+=FineSkyStars(p,dx,dy,d.y)*(SkyTexture.z*SkyTexture.w*UpperLight.w*(1-cloud)*2.1);
+    float3 rgb=lerp(source.rgb,sky,smoothstep(0,.8,HorizonLight.w));
+    return float4(saturate(SkySun(rgb,facing)),source.a);
+}
 float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0):COLOR0 {
     float4 texel=tex2D(Image,uv);
     float3 d=normalize(direction);
@@ -400,9 +479,7 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
             }
         }
     }
-    float3 nativeRGB=SkyOperation(SkyColorStage.x,SkyArgument(SkyColorStage.y,texel,color),SkyArgument(SkyColorStage.z,texel,color)).rgb;
-    float nativeAlpha=SkyColorStage.w<1.5?color.a:SkyOperation(SkyColorStage.w,SkyArgument(SkyAlphaStage.x,texel,color),SkyArgument(SkyAlphaStage.y,texel,color)).a;
-    float4 source=float4(nativeRGB,nativeAlpha);
+    float4 source=SkySource(texel,color);
     if(Viewport.z>.5){
         float lum=dot(source.rgb,float3(.2126,.7152,.0722));
         float cover=(.43+lum*.22)*lerp(1,.12,saturate(Viewport.y));
@@ -416,7 +493,7 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
             source.rgb=saturate((source.rgb-.5)*Camera.z+.5);
             source.rgb=lerp(source.rgb,source.rgb*CloudRim.rgb,cycle);
         }
-        return source;
+        return source*(1-Cirrus.y*smoothstep(0,.8,cycle));
     }
     float height=pow(saturate(d.y),Camera.y);
     // Keep the native gradient luminance as the base for all times of day.
@@ -433,8 +510,6 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     float3 whites=lerp(rgb,float3(.97,.989,1)*saturate(.31+.82*luminance),.49);
     rgb=lerp(rgb,lerp(whites,daylight,smoothstep(.16,.54,source.b-source.r)),clearDay);
     float facing=saturate(dot(d,normalize(Eye.xyz+float3(0,.000001,0))));
-    float2 wind=d.xz*(.12/(.085+max(d.y,0)))+float2(Cirrus.x,.39);
-    float2 windX=ddx(wind),windY=ddy(wind);
     [branch]if(cycle>0){
         // The three panoramas encode cloud density differently. Work from the
         // artwork before texture-stage fades, leaving the client's alpha intact.
@@ -444,13 +519,6 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
         float density=CloudRim.w<5 ? 1-(texel.b-texel.r)*1.48 :
                       CloudRim.w<6.5 ? texel.r-texel.g+.16 : nightCloud*3.1;
         float cloud=smoothstep(.15,.91,(density-.5)*Camera.z+.5);
-        [branch]if(Cirrus.y>.5){
-            float field=tex2Dgrad(CloudNoise,wind,windX,windY).r;
-            // Both layers travel an integral number of tiles per game day.
-            float strands=tex2Dgrad(CloudNoise,wind*3,windX*3,windY*3).r;
-            float wisps=smoothstep(.527,.72,field*.76+strands*.24);
-            cloud=max(cloud,wisps*(1-smoothstep(.36,.83,d.y)));
-        }
         float elevation=saturate(d.y*1.52);
         float ramp=1-pow(1-elevation,1.15+1.9*(1-Camera.y));
         float3 sky=lerp(HorizonLight.rgb,UpperLight.rgb,ramp);
@@ -465,13 +533,7 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
         sky+=stars*(1-cloud)*2.1;
         rgb=lerp(rgb,sky,cycle);
     }
-    // Analytic angular falloff avoids the low-resolution disc and hard ring edges.
-    // It belongs to the native sky pass, so opaque world geometry occludes it.
-    float halo=(pow(facing,96)*.22+pow(facing,640)*.8)*Camera.w*Eye.w;
-    float angularPixel=fwidth(facing);
-    float core=smoothstep(.99955-angularPixel,.99994+angularPixel,facing)*saturate(Camera.w*3)*Eye.w;
-    rgb=lerp(rgb,float3(1,.96,.85),core);
-    rgb+=lerp(float3(1,.87,.66),saturate(SunColor.rgb*2),.35)*halo;
+    rgb=SkySun(rgb,facing);
     return float4(saturate(rgb),source.a);
 }
 float4 CloudEye : register(c24); // world camera, SkyFX strength

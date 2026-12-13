@@ -2018,8 +2018,9 @@ int main(int argc, char **argv) {
     skyArt->UnlockRect(0);
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
-                             DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1) {
-        fx.sceneFX().beginFrame(false, minutes);
+                             DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1,
+                             ULONGLONG windMs = 0) {
+        fx.sceneFX().beginFrame(false, minutes, windMs);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
         d->SetTransform(D3DTS_WORLD, &id);
@@ -2152,9 +2153,9 @@ int main(int argc, char **argv) {
     skyOnly.bloom = skyOnly.color = false;
     fx.idle(skyOnly);
     CHECK(fx.bytes() == 0 && skyProgram == SceneFXFixture::skyProgram(fx.sceneFX()));
-    // Both noise octaves must wrap at midnight.
-    auto timedSky = [&](float minutes) {
-        return materialFrame(true, true, true, false, false, false, false, 3, nullptr, minutes);
+    // All cloud layers must wrap at midnight.
+    auto timedSky = [&](float minutes, ULONGLONG windMs = 0) {
+        return materialFrame(true, true, true, false, false, false, false, 3, nullptr, minutes, windMs);
     };
     d->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     CHECK(timedSky(0));
@@ -2165,6 +2166,18 @@ int main(int argc, char **argv) {
     CHECK(ColorDifference(midnightSky, Read(d)) < W * H / 1000);
     CHECK(timedSky(720));
     CHECK(Difference(midnightSky, Read(d)) > 1000);
+    CHECK(timedSky(880));
+    auto afternoon = Read(d);
+    // Changing the painted panorama UV must not move daylight clouds.
+    CHECK(materialFrame(true, true, true, false, false, true, false, 3, nullptr, 880));
+    CHECK(ColorDifference(afternoon, Read(d)) == 0);
+    // Wind moves even with frozen lighting and wraps independently of midnight.
+    CHECK(timedSky(880, 60000));
+    CHECK(Difference(afternoon, Read(d)) > 1000);
+    CHECK(timedSky(880, 3600000));
+    CHECK(ColorDifference(afternoon, Read(d)) == 0);
+    CHECK(timedSky(1146));
+    CHECK(Difference(afternoon, Read(d)) > 1000);
     DWORD restoredAddress = 0;
     CHECK(SUCCEEDED(d->GetSamplerState(1, D3DSAMP_ADDRESSU, &restoredAddress)));
     CHECK(restoredAddress == D3DTADDRESS_CLAMP);
