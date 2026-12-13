@@ -393,7 +393,7 @@ int main(int argc, char **) {
                 Settings automatic;
                 automatic.waterV2 = true;
                 river.captureEnvironment(D3DPT_TRIANGLELIST, 0, 2, nullptr, &automatic);
-                CHECK(river.bytes() == 128 * 128 * 4 * 6 + 512 * 288 * 4);
+                CHECK(river.bytes() == 128 * 128 * 4 * 6 + 768 * 432 * 4);
                 D3DMATRIX restored{};
                 d->GetTransform(D3DTS_VIEW, &restored);
                 CHECK(!memcmp(&restored, &id, sizeof(id)));

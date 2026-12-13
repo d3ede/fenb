@@ -1,5 +1,6 @@
 #include "water_ps.hlsl"
-float4 WaterMode : register(c24); // sunset warmth, planar pass, mirrored sky, world ID
+float4 WaterMode : register(c24); // warmth, planar pass, sky (2 = stars in alpha), world ID
+float4 GlintDirection : register(c25);
 sampler2D RiverSky : register(s8);
 
 // Soft caustic folds. Waves intersect the submerged floor in world coordinates.
@@ -17,11 +18,16 @@ float3 lightBands(float2 q, float time){
     return float3(dot(exp2(-red*red*5.2),wgt),dot(exp2(-d*d*5.2),wgt),dot(exp2(-blue*blue*5.2),wgt));
 }
 // Alpha separates actual scenery from sky so clouds cannot bleach distant water.
-float4 reflectedSample(float2 coord, float3 view, float height, float3 light) {
+float4 reflectedSample(float2 coord, float3 view, float height, float3 light, float2 stableUV) {
     float3 ray=reflect(-view,float3(0,1,0));
     float3 sky=lerp(FogColor.rgb,float3(.36,.58,.78),saturate(ray.y*.8+.2))*light;
     if(WaterMode.z>.5) sky=tex2Dlod(RiverSky,float4((coord-Viewport.xy)/Viewport.zw,0,0)).rgb;
     else if(Detail.w>.5) sky=texCUBE(SkyEnvironment,ray).rgb;
+    // Keep point lights compact. Only the broad sky and scenery take full wave displacement.
+    if(WaterMode.z>1.5) {
+        float star=tex2Dlod(RiverSky,float4((stableUV-Viewport.xy)/Viewport.zw,0,0)).a;
+        sky+=star*star*.65;
+    }
     float4 geom=planarScenery(coord,height);
     // The depth trace stores premultiplied radiance. Keep planar silhouettes
     // (including off-screen objects) in front of it and the sky behind both.
@@ -81,7 +87,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float2 refSlope=projected;
         refSlope.y+=dot(float2(View[0].z,View[2].z),slope)*.46;
         float2 shift=(refSlope*float2(.295,-.162)+float2(second.x*.009,first.y*.004)*rippleFade)*shore*surface;
-        float4 reflected=reflectedSample(clamp(screenUV+shift,Screen.xy,1-Screen.xy),v,world.y,illumination);
+        float4 reflected=reflectedSample(clamp(screenUV+shift,Screen.xy,1-Screen.xy),v,world.y,illumination,screenUV+.018*shift);
         float warm=max(WaterMode.x,smoothstep(.15,.55,reflected.r-reflected.b));
         float luminance=dot(reflected.rgb,float3(.2126,.7152,.0722));
         float3 sky=lerp(reflected.rgb,luminance.xxx,lerp(.39-.23*warm,.18,reflected.a));
@@ -119,8 +125,8 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float lace=exp2(-delta*delta)*(.68+.18*wind.y+.23*second.x);
         base=lerp(base,illumination*float3(.965,.961,.885),saturate(lace*1.14)*surface*(1-smoothstep(.05,.24,footprint)));
         base=lerp(through,base,smoothstep(0,.034,vertical));
-        float3 h=normalize(v+light);
-        float spec=.23*pow(saturate(dot(n,h)),340)*Sun.x*LightDir.w;
+        float3 h=normalize(v+GlintDirection.xyz);
+        float spec=.23*pow(saturate(dot(n,h)),340)*Sun.x*GlintDirection.w;
         base+=LightColor.rgb*spec*shore*surface;
         float alpha=tex2D(OriginalWater,uv).a;
         clip(alpha-.001);
@@ -143,7 +149,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         slope.y+=dot(float3(View[0].z,0,View[2].z),n-geometric)*.68;
         float2 waveSlope=slope+float2(second.y,first.x)*float2(.066,.036)*rippleFade;
         float2 shift=clamp(waveSlope*float2(.083,-.107),-.012,.012)*rippleFade*shore*surface;
-        float4 reflected=reflectedSample(clamp(screenUV+shift,Screen.xy,1-Screen.xy),v,world.y,illumination);
+        float4 reflected=reflectedSample(clamp(screenUV+shift,Screen.xy,1-Screen.xy),v,world.y,illumination,screenUV+.018*shift);
         float3 scene=reflected.rgb;
         float broad=1-macroFacing;
         float surfaceF=pow(saturate(1-abs(dot(n,v))),5);
@@ -196,8 +202,8 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float wash=saturate(.51+.31*ripple.x+.23*second.y);
         float crest=exp2(-vertical*vertical*40)*(.47+.53*wash);
         base=lerp(base,float3(.91,.935,.93)*illumination,.32*crest*surface);
-        float3 h=normalize(v+light);
-        float spec=.26*pow(saturate(dot(n,h)),lerp(64,320,Sun.y))*Sun.x*LightDir.w;
+        float3 h=normalize(v+GlintDirection.xyz);
+        float spec=.26*pow(saturate(dot(n,h)),lerp(64,320,Sun.y))*Sun.x*GlintDirection.w;
         base+=LightColor.rgb*spec*shore*surface;
         // Surface depth participates in the post pass. No distant bottom bleeding back over the mirror.
         clip(tex.a-.001);

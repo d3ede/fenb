@@ -326,8 +326,8 @@ bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3D
     guard.isolateTargets();
     Com<IDirect3DSurface9> target;
     for (float &v : view.m[1]) v = -v;
-    if ((!riverSky_.p && FAILED(device_->CreateTexture(512, 288, 1, D3DUSAGE_RENDERTARGET,
-            D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, riverSky_.out(), nullptr))) ||
+    if ((!riverSky_.p && FAILED(device_->CreateTexture(skyWidth, skyHeight, 1, D3DUSAGE_RENDERTARGET,
+            D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, riverSky_.out(), nullptr))) ||
         FAILED(riverSky_->GetSurfaceLevel(0, target.out())) ||
         FAILED(device_->SetRenderTarget(0, target)) ||
         FAILED(device_->SetTransform(D3DTS_VIEW, &view))) return false;
@@ -338,8 +338,12 @@ bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3D
     device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
     DWORD fog = 0;
     device_->GetRenderState(D3DRS_FOGCOLOR, &fog);
-    if (first && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET, fog, 1, 0))) return false;
-    const bool styled = sky && settings && sky->beginSky(*settings, tag);
+    if (first && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET, fog & 0x00ffffff, 1, 0))) return false;
+    const bool styled = sky && settings && sky->beginSky(*settings, tag, true);
+    if (sky_cycle::panorama(tag))
+        riverStars_ = styled && sky->timedSky();
+    else if (!styled)
+        riverStars_ = false;
     const HRESULT draw = device_->DrawPrimitive(type, start, count);
     if (styled)
         sky->endSky();
@@ -738,13 +742,22 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
         auto *mirror = scene ? scene->riverReflection() : nullptr;
         const float warmth = std::clamp(std::max(fogColor[0] - fogColor[2],
             lit ? lightColor[0] - lightColor[2] : 0.f) * 2.4f, 0.f, 1.f);
-        const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? 1.f : 0.f, float(worldId_)};
+        const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? (riverStars_ ? 2.f : 1.f) : 0.f, float(worldId_)};
+        float glint[] = {dir[0], dir[1], dir[2], dir[3]};
+        if (scene && scene->timedSky()) {
+            scene->applySkySun(glint);
+            glint[3] *= std::clamp(glint[1] * 20.f, 0.f, 1.f);
+        } else {
+            const float length = std::max(.00001f, std::sqrt(dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]));
+            for (int i = 0; i < 3; ++i) glint[i] /= length;
+        }
         reflectionTarget[2] = mode[1];
         if (FAILED(device_->SetTexture(9, mirror)) ||
             FAILED(device_->SetTexture(6, nullptr)) ||
             FAILED(device_->SetTexture(7, mirror ? scene->riverPlane() : nullptr)) ||
             FAILED(device_->SetTexture(8, riverSkyReady_ ? riverSky_.p : nullptr)) ||
             FAILED(device_->SetPixelShaderConstantF(24, mode, 1)) ||
+            FAILED(device_->SetPixelShaderConstantF(25, glint, 1)) ||
             FAILED(device_->SetRenderState(D3DRS_ZWRITEENABLE, TRUE))) {
             end();
             return false;

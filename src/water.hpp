@@ -63,7 +63,8 @@ class WaterFX {
     UINT causticWidth_ = 0, causticHeight_ = 0;
     bool causticAttempted_ = false, causticReady_ = false, causticFailed_ = false;
     Com<IDirect3DTexture9> riverSky_;
-    bool riverSkyReady_ = false;
+    static constexpr UINT skyWidth = 768, skyHeight = 432;
+    bool riverSkyReady_ = false, riverStars_ = false;
     bool captureRiverSky(D3DPRIMITIVETYPE, UINT, UINT, D3DMATRIX, bool, SceneFX *, const Settings *, DWORD);
     Com<IDirect3DCubeTexture9> environment_;
     bool skySeen_ = false, environmentReady_ = false, environmentUpdating_ = false;
@@ -112,7 +113,7 @@ class WaterFX {
         }
         depth_.beginFrame(depth);
         if (!riverSkyReady_ || !sky) riverSky_.out();
-        riverSkyReady_ = false;
+        riverSkyReady_ = riverStars_ = false;
         skySeen_ = environmentUpdating_ = false;
         if (!sky) {
             environment_.out();
@@ -130,7 +131,7 @@ class WaterFX {
         return (scene_.p ? size_t(sceneWidth_) * sceneHeight_ * 4 : 0) +
                (reflection_.p ? size_t(reflectionWidth_) * reflectionHeight_ * 4 : 0) +
                (reflectionHits_.p ? size_t(reflectionWidth_) * reflectionHeight_ * 8 : 0) +
-               (riverSky_.p ? 512 * 288 * 4 : 0) + (environment_.p ? 128 * 128 * 4 * 6 : 0) + depth_.bytes() + normalBytes_ + iceBytes_ +
+               (riverSky_.p ? skyWidth * skyHeight * 4 : 0) + (environment_.p ? 128 * 128 * 4 * 6 : 0) + depth_.bytes() + normalBytes_ + iceBytes_ +
                (caustics_.p ? size_t(causticWidth_) * causticHeight_ * 4 : 0);
     }
     void end(bool up = false, bool indexed = false) {

@@ -556,6 +556,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     c[7][1] = s.fog;
     c[7][2] = s.dof;
     float dir[] = {-sun_.Direction.x, -sun_.Direction.y, -sun_.Direction.z};
+    applySkySun(dir);
     float viewSun[3]{};
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j)
@@ -1811,7 +1812,15 @@ bool SceneFX::prepareCirrus() {
     return true;
 }
 
-bool SceneFX::beginSky(const Settings &s, DWORD tag) {
+void SceneFX::applySkySun(float *direction) const {
+    if (!dynamicSky_) return;
+    const auto sun = sky_cycle::sun(skyMinutes_);
+    direction[0] = sun.x;
+    direction[1] = sun.y;
+    direction[2] = sun.z;
+}
+
+bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars) {
     // Keep the native draw order, but never stack painted stars, clouds or
     // a second moon over the procedural panorama, including additive layers.
     if (dynamicSky_ && !skyState_ && s.sky &&
@@ -1920,6 +1929,14 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
                       SUCCEEDED(device_->SetTexture(1, cirrus_)) && SUCCEEDED(device_->SetPixelShader(skyCyclePS_));
     }
     if (dynamicSky_ && sky_cycle::panorama(tag)) {
+        // All timed panoramas evaluate the same RGB. The private water target
+        // can therefore store the unwarped stellar intensity in alpha.
+        if (separateStars) {
+            device_->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            device_->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+        }
+        applySkySun(direction);
+        device_->SetPixelShaderConstantF(11, direction, 1);
         const auto moon = sky_cycle::moon(skyMinutes_);
         const float celestial[] = {moon.x, moon.y, moon.z, moon.dawn};
         device_->SetPixelShaderConstantF(30, celestial, 1);
@@ -1931,7 +1948,7 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
         device_->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
         device_->SetSamplerState(1, D3DSAMP_MIPMAPLODBIAS, 0);
     }
-    float drift[] = {cloudPhase_, dynamicSky_ ? 1.f : 0.f, 0, 0};
+    float drift[] = {cloudPhase_, dynamicSky_ ? 1.f : 0.f, separateStars ? 1.f : 0.f, 0};
     device_->SetPixelShaderConstantF(29, drift, 1);
     if (s.skyDetail > 0) {
         device_->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);

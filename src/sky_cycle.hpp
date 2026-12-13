@@ -36,7 +36,18 @@ inline constexpr Key keys[] = {
 struct Palette {
     float rows[4][4]{}; // RGB + strength, stars, warmth, panorama type
 };
-// A tilted arc fixed in world space. Keep wind independent of the celestial clock.
+// A tilted orbit keeps the noon disc within reach of the third-person camera.
+// The visual sky, shafts and water glints share it without changing scene lighting.
+struct SunDirection { float x, y, z; };
+inline SunDirection sun(float minute) {
+    constexpr float rise = 340, set = 1190;
+    if (minute < rise) minute += 1440;
+    const float sweep = minute <= set ? (minute - rise) / (set - rise)
+                                      : 1 + (minute - set) / (1440 + rise - set);
+    const float angle = 3.14159265f * sweep;
+    const float s = std::sin(angle), c = std::cos(angle);
+    return {.8660254f * s, .5f * s, c};
+}
 struct MoonLight { float x, y, z, dawn; };
 inline MoonLight moon(float minute) {
     const float angle = (minute > 720 ? minute - 1440 : minute) * (6.283185307f / 1440);

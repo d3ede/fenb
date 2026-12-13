@@ -329,7 +329,7 @@ float4 HorizonLight:register(c25); // horizon, cycle blend
 float4 UpperLight:register(c26); // upper sky, star visibility
 float4 CloudShade:register(c27); // cloud shadow, low sun warmth
 float4 CloudRim:register(c28); // illuminated edge, panorama tag
-float4 Cirrus:register(c29); // daily drift, tile bound
+float4 Cirrus:register(c29); // daily drift, tile bound, water star mask
 float4 Moon:register(c30); // direction, dawn intensity
 sampler2D CloudNoise:register(s1);
 float4 ReconstructSky(float2 uv){
@@ -402,23 +402,10 @@ float3 CelestialStars(float3 d) {
     h=frac((h.xxy+h.yzz)*h.zyx);
     float2 v=frac(p)-.5-(h.xy-.5)*.64;
     float2 q=float2(v.x*dy.y-v.y*dy.x,dx.x*v.y-dx.y*v.x)/max(.00001,abs(dx.x*dy.y-dx.y*dy.x));
-    float r2=dot(q,q);
+    float r2=dot(q,q)*(1+.65*Cirrus.z);
     float bright=pow(frac(h.z*37.31),6);
     float star=exp2(-r2/(.54+.8*bright))*(.45+1.4*bright)+.14*bright*exp2(-r2*.086);
     return star*step(.957,h.z)*smoothstep(.015,.23,d.y)*lerp(float3(.65,.82,1),float3(1,.86,.69),h.x);
-}
-float3 LunarDisc(float3 d,float3 moon,float distance2) {
-    float3 right=normalize(cross(float3(0,1,0),moon));
-    float2 pos=float2(dot(d,right),dot(d,cross(moon,right)))/.044;
-    float depth=sqrt(saturate(1-distance2));
-    float2 q=pos*(1.14-.25*depth);
-    float4 plains=tex2Dlod(CloudNoise,float4(q*.16+.31,0,0));
-    float grain=tex2Dlod(CloudNoise,float4(q*.94,0,0)).r;
-    float sea=smoothstep(.39,.65,plains.r+.17*(grain-.5));
-    float relief=1-.27*sea+.14*(grain-.5)+.07*(plains.g-plains.a);
-    float phase=saturate(.91*depth+.34*pos.x+.17*pos.y);
-    float3 face=float3(.92,.966,1)*relief*(.67+.46*sqrt(phase));
-    return lerp(float3(.32,.43,.65),face,smoothstep(-.05,.08,phase));
 }
 // The client supplies only the panorama's crossfade alpha. All visible sky
 // features are evaluated in world space, including in the reflection passes.
@@ -428,28 +415,30 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float night=UpperLight.w, dawn=Moon.w;
     float3 moon=normalize(Moon.xyz);
     float moonFacing=saturate(dot(d,moon));
-    float moonLight=night*smoothstep(-.03,.12,moon.y);
-    float moonDist=dot(d-moon,d-moon)/(.044*.044);
-    float aa=max(.001,fwidth(moonDist)*.65);
+    float moonLight=smoothstep(.48,.98,night)*smoothstep(.015,.14,moon.y);
+    float moonDist=length(d-moon);
+    float aa=max(.00065,fwidth(moonDist)*.65);
+    float moonDisc=1-smoothstep(.017-aa,.017+aa,moonDist);
     float elevation=saturate(d.y*1.52);
     float ramp=1-pow(1-elevation,1.15+1.9*(1-Camera.y));
     float3 solar=normalize(Eye.xyz+float3(0,.000001,0));
     float facing=saturate(dot(d,solar));
     float warmth=CloudShade.w;
-    float sunlight=saturate(max(Eye.w*4,dawn*3)*smoothstep(0,.05,Eye.y))*(1-smoothstep(.44,.9,night));
+    float sunlight=smoothstep(-.018,.034,solar.y)*(1-smoothstep(.49,.86,night));
     float aureole=pow(facing,9)*warmth*saturate(Camera.w*2)*sunlight;
     float3 sky=lerp(HorizonLight.rgb,UpperLight.rgb,ramp)+aureole*float3(.46,.22,.11);
-    float3 stars=CelestialStars(d);
-    sky+=stars*SkyTexture.w*night*1.92;
+    float3 stars=CelestialStars(d)*SkyTexture.w*night*night*1.92;
+    sky+=stars*(1-Cirrus.z);
     float backlight=pow(moonFacing,11)*moonLight;
-    sky+=float3(.32,.51,.91)*(.185*backlight+moonLight*(.3*exp2(-moonDist*.14)+.17*exp2(-moonDist*.013)));
-    [branch]if(moonLight>0 && moonDist<1+aa)
-        sky=lerp(sky,LunarDisc(d,moon,moonDist),moonLight*(1-smoothstep(1-aa,1+aa,moonDist)));
+    // A small pearl-white disc, with a bright inner halo and broad blue scatter.
+    float halo=exp2(-moonDist*moonDist*46)*.26+exp2(-moonDist*25)*.96;
+    sky+=float3(.49,.71,1)*(.095*backlight+moonLight*halo);
+    sky=lerp(sky,lerp(float3(1,.995,.91),float3(.83,.94,1),saturate(moonDist*51)),moonDisc*moonLight);
     float sunDist=length(d-solar);
     float soft=max(.0004,fwidth(sunDist));
-    float disc=1-smoothstep(.021-soft,.021+soft,sunDist);
-    float glow=exp2(-sunDist*sunDist*49)*.24+exp2(-sunDist*sunDist*620)*.54;
-    sky+=float3(1,.84,.59)*glow*Camera.w*sunlight;
+    float disc=1-smoothstep(.022-soft,.022+soft,sunDist);
+    float glow=exp2(-sunDist*sunDist*36)*.38+exp2(-sunDist*sunDist*345)*.89;
+    sky=lerp(sky,float3(1,.93,.8),saturate(glow*Camera.w*sunlight));
     // Roll highlights into a peach halo while leaving headroom for the solar limb.
     float3 peak=max(0,sky-.74);
     sky-=dawn*(peak-peak/(1+peak*float3(2.4,5,9)));
@@ -461,13 +450,15 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     // March a shallow curved cloud layer front to back. Each altitude has
     // its own projection. Integer advection periods close the daily loop.
     float t=Cirrus.x, h=max(0,d.y);
-    float2 slope=d.xz/(.25+h);
+    // Project on a curved dome. A flat layer compresses puffs into horizontal
+    // slivers near the horizon, even if the resulting image is blurred.
+    float2 slope=d.xz/(.43+.75*h);
     float2 sun=lerp(normalize(Eye.xyz+float3(.00001,.001,0)).xz,moon.xz,night);
-    float2 high=d.xz*(.12/(.085+h))+float2(t,.39);
+    float2 high=slope*.19+float2(t,.39);
     float veil=.76*tex2D(CloudNoise,high).r+.24*tex2D(CloudNoise,high*3).r;
     float flecks=tex2Dbias(CloudNoise,float4(high*10+float2(0,t),0,.87)).r-.5;
-    float streak=smoothstep(.528,.74,veil+.26*flecks*SkyTexture.z)*(1-smoothstep(.36,.83,h));
-    float thin=streak*smoothstep(-.05,.14,d.y)*lerp(.62,.24,warmth);
+    float streak=smoothstep(.54,.77,veil+.11*flecks*SkyTexture.z)*(1-smoothstep(.36,.83,h));
+    float thin=streak*smoothstep(.02,.21,d.y)*lerp(.38,.17,warmth);
     float3 mist=lerp(CloudShade.rgb,CloudRim.rgb,.12+.38*(1-UpperLight.w)+1.4*thin*(1-thin));
     sky=lerp(sky,mist+backlight*float3(.26,.35,.51),thin);
 
@@ -482,28 +473,29 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
 
     float trans=1, scattering=0;
     float layer=smoothstep(.015,.14,d.y);
-    float threshold=.507+.111*smoothstep(.11,.48,h)+.062*night-.018*warmth+.090*dawn+.055*backlight;
+    float solarLight=pow(facing,22)*sunlight;
+    float threshold=.496+.103*smoothstep(.11,.48,h)+.048*night-.018*warmth+.07*dawn+.068*backlight+.07*solarLight;
     float2 grainUV=slope*2.7+float2(20*t,-t);
     // Soften the fine breakup before it cuts into the cloud silhouette.
     // Filter the density and shadow samples at matching scales below.
     float erosion=tex2Dbias(CloudNoise,float4(grainUV,0,1.08)).r-.5;
     float filaments=tex2Dbias(CloudNoise,float4(grainUV*3.0,0,1.45)).r-.5;
-    float turbulence=(.067*erosion+.019*filaments)*SkyTexture.z;
+    float turbulence=(.03*erosion+.009*filaments)*SkyTexture.z;
     [loop]for(int k=0;k<10;++k){
         if(layer<=0 || trans<.003)break;
         float z=(k+.5)*.1;
-        float2 p=slope*(.123+.031*z);
+        float2 p=slope*(.175+.017*z);
         float2 uv0=p+float2(t,.16);
-        float2 uv1=float2(p.x+p.y,p.y-p.x)*1.52+float2(2*t,-t)+float2(.023,-.019)*z;
+        float2 uv1=float2(p.x+p.y,p.y-p.x)+float2(2*t,-t)+float2(.006,-.004)*z;
         float base=tex2Dlod(CloudNoise,float4(uv0,0,.78)).r;
         float4 cells=tex2Dlod(CloudNoise,float4(uv1,0,1.08));
         float w=clamp((z-.5)*2.5,-1,1);
         float puff=cells.b+max(0,w)*(cells.a-cells.b)+max(0,-w)*(cells.g-cells.b);
-        float billow=.46*cells.r+.54*puff;
+        float billow=.43*cells.r+.57*puff;
         float detail=tex2Dlod(CloudNoise,float4(p*5+float2(5*t,t+.12*z),0,1.32)).r;
-        float shape=.71*base+.29*billow+(detail-.5)*.199*SkyTexture.z+turbulence;
+        float shape=.69*base+.31*billow+(detail-.5)*.155*SkyTexture.z+turbulence;
         float density=(shape-threshold)*Camera.z-.72*(z-.38)*(z-.38);
-        float opacity=smoothstep(-.037,.206,density)*layer;
+        float opacity=smoothstep(-.042,.195,density)*layer;
         // Look toward the light for self-shadowing and a silver edge.
         float cast=tex2Dlod(CloudNoise,float4(uv0+sun*.024,0,.78)).r;
         float side=tex2Dlod(CloudNoise,float4(uv1+float2(sun.x+sun.y,sun.y-sun.x)*.023,0,1.08)).b;
@@ -517,9 +509,12 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float3 cloudShade=CloudShade.rgb*lerp(float3(.76,.815,.9),float3(.91,.74,.85),warmth);
     float3 lit=cloudShade*coverage+(CloudRim.rgb-cloudShade)*min(coverage,illumination);
     lit+=edgeLight*float3(.114,.077,.058)*(.17+.16*warmth+.56*aureole);
-    sky+=(lit-sky*coverage)*lerp(.96,.84,warmth);
+    lit+=coverage*float3(1,.87,.64)*solarLight*(.12+.15*edgeLight);
+    float through=moonLight*exp2(-moonDist*17)+sunlight*exp2(-sunDist*18);
+    sky+=(lit-sky*coverage)*lerp(.96,.84,warmth)*(1-.68*through);
     float gray=dot(sky,float3(.2126,.7152,.0722));
-    return float4(saturate(lerp(gray.xxx,sky,.62+.4*HorizonLight.w)),alpha);
+    float starMask=stars.g*trans*(1-thin)*(1-bank*.83)*(1-moonDisc*moonLight);
+    return float4(saturate(lerp(gray.xxx,sky,.62+.4*HorizonLight.w)),lerp(alpha,saturate(starMask),Cirrus.z));
 }
 float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0):COLOR0 {
     float4 texel=tex2D(Image,uv);

@@ -2017,15 +2017,16 @@ int main(int argc, char **argv) {
             ((DWORD *)((BYTE *)lock.pBits + y * lock.Pitch))[x] =
                 ((x / 8 + y / 8) % 3) ? 0xff3098db : 0xffe0e8eb;
     skyArt->UnlockRect(0);
+    D3DMATRIX skyView = id, skyWorld = id;
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
                              DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1,
-                             ULONGLONG windMs = 0, bool stars = true) {
+                             ULONGLONG windMs = 0, bool stars = true, bool separateStars = false) {
         fx.sceneFX().beginFrame(false, minutes, windMs);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
-        d->SetTransform(D3DTS_WORLD, &id);
-        d->SetTransform(D3DTS_VIEW, sky ? &id : &view);
+        d->SetTransform(D3DTS_WORLD, sky ? &skyWorld : &id);
+        d->SetTransform(D3DTS_VIEW, sky ? &skyView : &view);
         d->SetTransform(D3DTS_PROJECTION, &projection);
         D3DVIEWPORT9 vp{0, 0, W, H, 0, 1};
         d->SetViewport(&vp);
@@ -2095,7 +2096,7 @@ int main(int argc, char **argv) {
                      {2, 1, 1, 0xff000000, 1, 0}};
             d->SetFVF(0x142);
             if (improve)
-                ok = fx.sceneFX().beginSky(s, skyTag);
+                ok = fx.sceneFX().beginSky(s, skyTag, separateStars);
             d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
             fx.sceneFX().endSky();
         } else {
@@ -2185,6 +2186,35 @@ int main(int argc, char **argv) {
     auto withoutStars = Read(d);
     CHECK(ColorDifference(wideSky, withoutStars) > 50);
     CHECK((withoutStars[my * W + mx] & 255) > 160);
+    // Stars must survive the mirror capture exclusively in alpha. A second
+    // copy in RGB would stretch into streaks during wave displacement.
+    {
+        StateGuard guard(d);
+        Com<IDirect3DSurface9> capture;
+        CHECK(guard.valid());
+        guard.isolateTargets();
+        CHECK(SUCCEEDED(d->CreateRenderTarget(W, H, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                              capture.out(), nullptr)));
+        CHECK(SUCCEEDED(d->SetRenderTarget(0, capture)));
+        CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, true, true));
+        auto mirror = Read(d);
+        CHECK(mirror.size() == W * H && ColorDifference(withoutStars, mirror) == 0);
+        unsigned points = 0;
+        for (auto pixel : mirror) points += (pixel >> 24) > 8;
+        CHECK(points > 10 && points < W * H / 20);
+        CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false, true));
+        for (auto pixel : Read(d)) CHECK((pixel >> 24) == 0);
+    }
+    // Face +X at solar noon, even with the native light pointing along Z.
+    skyView._11 = skyView._33 = skyWorld._11 = skyWorld._33 = 0;
+    skyView._13 = skyWorld._31 = 1;
+    skyView._31 = skyWorld._13 = -1;
+    CHECK(timedSky(765));
+    const auto noon = sky_cycle::sun(765);
+    CHECK(noon.x > .85f && std::abs(noon.y - .5f) < .001f);
+    const auto noonY = UINT(.5f * H * (1 - projection._22 * noon.y / noon.x));
+    CHECK(Luma(Read(d)[noonY * W + W / 2]) > 650);
+    skyView = skyWorld = id;
     projection._22 = oldScale;
     CHECK(timedSky(1440));
     CHECK(Difference(midnightSky, Read(d)) == 0);
