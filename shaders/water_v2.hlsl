@@ -46,8 +46,10 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
     if(geometric.y<0)geometric=-geometric;
     float surface=smoothstep(.45,.85,geometric.y);
     float3 planeNormal=mul(float4(geometric,0),View).xyz;
+    // Use longer wind ripples along the shore without changing footprint-based visibility.
+    if(ocean) p*=.63;
     // Crossed, domain-warped wave bands break the old regular horizontal comb.
-    float firstLOD=clamp(log2(max(1,footprint*128*.109)),0,7);
+    float firstLOD=clamp(log2(max(1,footprint*128*.109*(ocean ? .63:1))),0,7);
     float2 first=tex2Dlod(WaterNormals,float4(p*.065+t*float2(.011,.007),0,firstLOD)).rg*2-1;
     float2 rotated=float2(p.x*.8-p.y*.6,p.x*.6+p.y*.8);
     float2 second=tex2Dlod(WaterNormals,float4(rotated*.109+t*float2(-.008,.009),0,firstLOD)).rg*2-1;
@@ -66,23 +68,27 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
     float vertical=Optics.x>.5 ? path*macroFacing : 2;
     if(ocean) {
         float cold=WaterMode.w==2 ? 1:0;
-        // Local wind along the beach, with a second low amplitude swell.
+        // Independent, drifting layers break up the reflection while keeping the bed steady.
         float2 q=world.xz;
-        float2 wave=sin(float2(dot(q,float2(1.7,-.64)),dot(q,float2(.67,2.4)))+first*.85+t*float2(.7,-.93));
-        float2 slope=(ripple*.043+wave*.018+fine*.016)*rippleFade;
+        float2 windUV=float2(.78*q.x+.626*q.y,-.626*q.x+.78*q.y);
+        float2 longWave=tex2Dlod(WaterNormals,float4(windUV*float2(.015,.028)+t*float2(.005,.014),0,max(0,firstLOD-1.6))).rg*2-1;
+        float2 wind=float2(.78*longWave.x-.626*longWave.y,.626*longWave.x+.78*longWave.y);
+        float2 slope=(wind*.023+(ripple*.037+fine*.012)*rippleFade)*rcp(1+footprint*footprint*.63);
         float3 n=normalize(geometric+float3(slope.x,0,slope.y)*shore);
         float3 light=normalize(LightDir.xyz+float3(0,.00001,0));
         float3 illumination=saturate(BodyAmbient.rgb+BodyDiffuse.rgb*saturate(dot(n,light)));
         float2 projected=mul(float4(slope.x,0,slope.y,0),View).xy;
-        float2 shift=(projected*float2(.251,-.075)+float2(second.x*.007,first.y*.005)*rippleFade)*shore*surface;
+        float2 refSlope=projected;
+        refSlope.y+=dot(float2(View[0].z,View[2].z),slope)*.46;
+        float2 shift=(refSlope*float2(.295,-.162)+float2(second.x*.009,first.y*.004)*rippleFade)*shore*surface;
         float4 reflected=reflectedSample(clamp(screenUV+shift,Screen.xy,1-Screen.xy),v,world.y,illumination);
         float warm=max(WaterMode.x,smoothstep(.15,.55,reflected.r-reflected.b));
         float luminance=dot(reflected.rgb,float3(.2126,.7152,.0722));
-        float3 sky=lerp(reflected.rgb,luminance.xxx,lerp(.46-.28*warm,.18,reflected.a));
+        float3 sky=lerp(reflected.rgb,luminance.xxx,lerp(.39-.23*warm,.18,reflected.a));
         sky+=float3(.069,.048,.023)*(1-reflected.a)*(1-warm)*illumination;
-        float3 clearSea=lerp(float3(.273,.44,.49),float3(.164,.237,.32),warm*.69);
+        float3 clearSea=lerp(float3(.264,.46,.535),float3(.164,.237,.32),warm*.69);
         clearSea=lerp(clearSea,float3(.205,.375,.46),cold*.7)*illumination;
-        float2 offset=projected*float2(.1,-.141)*Screen.w*shore*surface;
+        float2 offset=projected*float2(.056,-.081)*Screen.w*shore*surface;
         float2 sampleUV=clamp(screenUV+offset,Screen.xy,1-Screen.xy);
         if(Optics.x>.5){
             float sampleZ=DepthZ(sampleUV);
@@ -97,18 +103,20 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float fresnel=pow(1-saturate(abs(dot(n,v))),4);
         float skyWeight=.23+.17*(1-macroFacing)+.19*fresnel+.13*warm;
         skyWeight*=1-.31*smoothstep(.51,.96,luminance);
-        float geomWeight=.33+.28*(1-macroFacing)+.28*fresnel;
+        float geomWeight=.39+.26*(1-macroFacing)+.28*fresnel;
         float3 base=lerp(water,sky,lerp(skyWeight,geomWeight,reflected.a)*edge*surface);
-        // Fine, broken sand ridges visible through the shallow column.
-        float2 bed=q-v.xz*min(3,vertical)*.66;
-        float a=dot(bed,float2(10.43,4.52))+1.53*sin(dot(bed,float2(.79,2.7))+.6*t)+first.x*1.84-t*1.54;
-        float b=dot(bed,float2(8.13,1.48))+1.24*sin(bed.y*3.1+t*.42)+second.y*1.62+t*.82;
-        float crest=saturate(.51+.29*sin(a)+.265*sin(b));
-        float visibility=exp(-depth*1.26)*saturate(.87+.34*second.y)*smoothstep(.0,.13,vertical)*(1-smoothstep(.07,.38,footprint));
-        base+=float3(.101,.117,.127)*illumination*visibility*surface*(crest*crest-.095);
-        float reach=.055+.035*wave.x+.062*first.y+.036*fine.x;
-        float delta=(vertical-reach)*26;
-        float lace=exp2(-delta*delta)*(.55+.24*wave.y+.24*second.x);
+        // Underwater light pools are strongest on the shelf. Use vertical projection
+        // so the pattern stays in place as the camera moves.
+        float2 bed=q;
+        float2 lens=tex2Dlod(WaterNormals,float4(bed*float2(.029,.069)+.021*wind+t*float2(.003,.005),0,firstLOD)).rg*2-1;
+        float focus=lens.y+.34*first.y+.19*lens.x;
+        float caustic=exp2(-9.0*focus*focus);
+        float visibility=smoothstep(.02,.17,vertical)*(1-smoothstep(.4,1.66,vertical))
+                         *exp(-path*.124)*(1-smoothstep(.08,.33,footprint));
+        base+=float3(.078,.092,.098)*illumination*visibility*surface*(caustic-.19)*saturate(.62+.48*second.y);
+        float reach=.059+.033*wind.x+.036*first.y+.016*fine.x;
+        float delta=(vertical-reach)*30;
+        float lace=exp2(-delta*delta)*(.68+.18*wind.y+.23*second.x);
         base=lerp(base,illumination*float3(.965,.961,.885),saturate(lace*1.14)*surface*(1-smoothstep(.05,.24,footprint)));
         base=lerp(through,base,smoothstep(0,.034,vertical));
         float3 h=normalize(v+light);
