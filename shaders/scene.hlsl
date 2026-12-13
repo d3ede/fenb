@@ -438,8 +438,11 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     [branch]if(cycle>0){
         // The three panoramas encode cloud density differently. Work from the
         // artwork before texture-stage fades, leaving the client's alpha intact.
+        // skybox03 contains a green nebula. Reject its green excess before
+        // lighting the cloud edges, retaining neutral and blue cloud banks.
+        float nightCloud=min(texel.g,2*texel.b-texel.g);
         float density=CloudRim.w<5 ? 1-(texel.b-texel.r)*1.48 :
-                      CloudRim.w<6.5 ? texel.r-texel.g+.16 : texel.g*3.1;
+                      CloudRim.w<6.5 ? texel.r-texel.g+.16 : nightCloud*3.1;
         float cloud=smoothstep(.15,.91,(density-.5)*Camera.z+.5);
         [branch]if(Cirrus.y>.5){
             float field=tex2Dgrad(CloudNoise,wind,windX,windY).r;

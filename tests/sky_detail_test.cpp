@@ -261,6 +261,29 @@ int main(int argc, char **) {
     CHECK(render(1,1,true,false,0,false,true));
     auto darkOvercast=Read(d);
     CHECK(Difference(overcast,darkOvercast)>40);
+    // At the same elevation, the green nebula in skybox03 must stay close
+    // to clear sky while a neutral cloud of equal green intensity stays lit.
+    auto nightPatch = [&](DWORD color) {
+        if (FAILED(art->LockRect(0, &cloudLock, nullptr, 0)))
+            return false;
+        for (UINT y = 0; y < height; ++y)
+            std::fill_n(reinterpret_cast<DWORD *>(static_cast<BYTE *>(cloudLock.pBits) + y * cloudLock.Pitch),
+                        width, color);
+        return SUCCEEDED(art->UnlockRect(0)) && render(1, 0, true, false, 0, false, false, 0, 0);
+    };
+    const size_t highSky = W * (H / 6) + W / 2;
+    CHECK(nightPatch(0xff040408));
+    auto clearNight = Read(d);
+    CHECK(nightPatch(0xff314919));
+    auto nebula = Read(d);
+    CHECK(nightPatch(0xff494949));
+    auto bank = Read(d);
+    CHECK(clearNight.size() == W * H && nebula.size() == W * H && bank.size() == W * H);
+    for (unsigned shift : {0, 8, 16}) {
+        auto channel = [shift](DWORD pixel) { return int((pixel >> shift) & 255); };
+        CHECK(std::abs(channel(nebula[highSky]) - channel(clearNight[highSky])) <= 5);
+    }
+    CHECK((bank[highSky] & 255) > (nebula[highSky] & 255) + 10);
     // Even in bright directional light the grade must respect twilight and dark sky art.
     CHECK(SUCCEEDED(art->LockRect(0, &cloudLock, nullptr, 0)));
     for (UINT y = 0; y < height; ++y)
