@@ -323,8 +323,9 @@ int main(int argc, char **argv) {
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
             d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
             d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            Vertex localVertices[4];memcpy(localVertices,vertices,sizeof(vertices));bake(localVertices);
             ok = water.begin(settings, sizeof(Vertex), &scene,
-                             {D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex)});
+                             {D3DPT_TRIANGLESTRIP, 2, localVertices, sizeof(Vertex)});
             if (settings.waterV2) {
                 DWORD writes = FALSE;
                 d->GetRenderState(D3DRS_ZWRITEENABLE, &writes);
@@ -341,7 +342,6 @@ int main(int argc, char **argv) {
                      ((settings.waterDepth > 0 || settings.waterSSR > 0 || settings.waterCaustics > 0) ? 1.f
                                                                                                        : 0.f));
             if (ok && !steppedMesh) {
-                Vertex localVertices[4];memcpy(localVertices,vertices,sizeof(vertices));bake(localVertices);
                 water.reflect(
                     [&]() { return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, localVertices, sizeof(Vertex)); });
                 ok = SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, localVertices, sizeof(Vertex)));
@@ -403,6 +403,26 @@ int main(int argc, char **argv) {
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],terrain[i])>50;
         CHECK(reflected>100);
         blendedBank=false;
+        // The first submitted tile in the recorded frame is at 96, another at 86.
+        // A visible wall missing from the rigid replay must still reflect on the
+        // second plane. Count only water below the wall, never its original pixels.
+        for (auto world : {1u, 3u, 0u}) {
+            waterWorld=world;
+            level=world==0 ? 119 : 96;
+            CHECK(render(-2,false,true));
+            level-=10;
+            CHECK(render(-2,true,true));
+            CHECK(scene.riverReflection());
+            const auto pixels=ReadFrame(d);
+            CHECK(pixels.size()==Width*Height);
+            unsigned red=0;
+            for(UINT y=Height/2;y<Height;++y)for(UINT x=Width*2/5;x<Width*3/5;++x) {
+                DWORD pixel=pixels[y*Width+x];
+                red+=int((pixel>>16)&255)>int(pixel&255)+32;
+            }
+            printf("WaterFX secondary level: world=%u reflected red pixels=%u\n",world,red);
+            CHECK(red>30);
+        }
         // Compare identical submerged geometry after each world change. A cold inlet
         // and a tropical beach must not retain the last world's color.
         auto redSum=[&](uint32_t world, float height) {

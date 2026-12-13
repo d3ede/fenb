@@ -77,6 +77,7 @@ class WaterFX {
     bool failed_ = false;
     DWORD classify(IDirect3DTexture9 *texture);
     bool captureScene();
+    void traceReflections(DrawCall);
     bool normalTexture();
     bool iceTexture();
     bool beginIce(const D3DMATRIX (&matrices)[3]);

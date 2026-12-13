@@ -135,6 +135,8 @@ float4 ReflectionPS(float2 uv:TEXCOORD0,float3 relative:TEXCOORD1,float3 normal:
     if(geometric.y<0)geometric=-geometric;
     float3 reflected=reflect(-v,geometric);
     if(reflected.y<=.005 || v.y<=0 || geometric.y<=.45)return 0;
+    // Trace only gaps. The mirror can represent a different tile's elevation.
+    if(planarScenery((pixel+.5)*ReflectionTarget.xy,relative.y+EyeTime.y).a>.99)return 0;
     float minimumHitT=.01/max(.000001,dot(reflected,geometric));
     // Advance along the ray in TraceReflection, not along the normal: a normal
     // offset changes the actual mirror plane and detaches nearby reflections.

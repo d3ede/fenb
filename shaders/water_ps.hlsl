@@ -1,4 +1,6 @@
 sampler2D SceneReflection : register(s6);
+sampler2D RiverPlane : register(s7);
+sampler2D RiverMirror : register(s9);
 sampler2D OriginalWater : register(s0);
 sampler2D SceneColor : register(s1);
 samplerCUBE SkyEnvironment : register(s2);
@@ -25,7 +27,15 @@ float4 BodyDiffuse : register(c19);
 float4 Subsurface : register(c20);
 float4 ReflectionControl : register(c21); // ray start, depth tolerance, confidence floor, refinements
 float4 ProjectionOffset : register(c23);
-float4 ReflectionTarget : register(c22); // inverse trace dimensions
+float4 ReflectionTarget : register(c22); // inverse trace dimensions, planar mirror available
+
+float4 planarScenery(float2 coord,float height) {
+    if(ReflectionTarget.z<.5) return 0;
+    float level=tex2Dlod(RiverPlane,float4(.5,.5,0,0)).r;
+    float4 geom=tex2Dlod(RiverMirror,float4(coord,0,0));
+    geom.a*=1-smoothstep(.04,.32,abs(height-level));
+    return geom;
+}
 
 float DepthZ(float2 uv) {
     float z=tex2Dlod(SceneDepth,float4(uv,0,0)).r;

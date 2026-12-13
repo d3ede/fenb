@@ -532,7 +532,10 @@ static const Settings &RiverPreset() {
         p.waterShore = 2.35f;
         p.waterCaustics = .26f;
         p.waterCausticScale = 2;
-        p.waterReflectionMethod = 0;
+        // Fill holes in the planar pass using the actual surface under each pixel.
+        p.waterReflectionMethod = 1;
+        p.waterSSR = 1.f;
+        p.waterReflectionResolution = 75;
         return p;
     }();
     return preset;
@@ -733,7 +736,9 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
         const float warmth = std::clamp(std::max(fogColor[0] - fogColor[2],
             lit ? lightColor[0] - lightColor[2] : 0.f) * 2.4f, 0.f, 1.f);
         const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? 1.f : 0.f, float(worldId_)};
-        if (FAILED(device_->SetTexture(6, mirror)) ||
+        reflectionTarget[2] = mode[1];
+        if (FAILED(device_->SetTexture(9, mirror)) ||
+            FAILED(device_->SetTexture(6, nullptr)) ||
             FAILED(device_->SetTexture(7, mirror ? scene->riverPlane() : nullptr)) ||
             FAILED(device_->SetTexture(8, riverSkyReady_ ? riverSky_.p : nullptr)) ||
             FAILED(device_->SetPixelShaderConstantF(24, mode, 1)) ||
@@ -741,7 +746,7 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
             end();
             return false;
         }
-        for (DWORD slot : {6u, 7u, 8u}) {
+        for (DWORD slot : {9u, 7u, 8u}) {
             for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER})
                 device_->SetSamplerState(slot, key, slot == 7 ? D3DTEXF_POINT : D3DTEXF_LINEAR);
             device_->SetSamplerState(slot, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
@@ -808,16 +813,18 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
     return true;
 }
 void WaterFX::reflect(DrawCall draw) {
-    if (state_ && splitWaterLevel_) {
+    if (!state_) return;
+    if (traceReady_) traceReflections(draw);
+    if (splitWaterLevel_) {
         // The two shaders clip complementary levels and sample the same scene copy.
         if (SUCCEEDED(device_->SetPixelShader(oceanPS_))) {
             draw();
             device_->SetPixelShader(waterV2PS_);
         }
-        return;
     }
-    if (!state_ || !traceReady_)
-        return;
+}
+
+void WaterFX::traceReflections(DrawCall draw) {
     bool ok = false;
     {
         StateGuard guard(device_);

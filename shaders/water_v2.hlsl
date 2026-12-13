@@ -1,6 +1,5 @@
 #include "water_ps.hlsl"
 float4 WaterMode : register(c24); // sunset warmth, planar pass, mirrored sky, world ID
-sampler2D RiverPlane : register(s7);
 sampler2D RiverSky : register(s8);
 
 // Soft caustic folds. Waves intersect the submerged floor in world coordinates.
@@ -23,12 +22,12 @@ float4 reflectedSample(float2 coord, float3 view, float height, float3 light) {
     float3 sky=lerp(FogColor.rgb,float3(.36,.58,.78),saturate(ray.y*.8+.2))*light;
     if(WaterMode.z>.5) sky=tex2Dlod(RiverSky,float4((coord-Viewport.xy)/Viewport.zw,0,0)).rgb;
     else if(Detail.w>.5) sky=texCUBE(SkyEnvironment,ray).rgb;
-    if(WaterMode.y<.5) return float4(sky,0);
-    // The target contains only above-water geometry. Reject a different river level.
-    float4 geom=tex2Dlod(SceneReflection,float4(coord,0,0));
-    float level=tex2Dlod(RiverPlane,float4(.5,.5,0,0)).r;
-    float valid=1-smoothstep(.04,.32,abs(height-level));
-    return float4(lerp(sky,geom.rgb,geom.a*valid),geom.a*valid);
+    float4 geom=planarScenery(coord,height);
+    // The depth trace stores premultiplied radiance. Keep planar silhouettes
+    // (including off-screen objects) in front of it and the sky behind both.
+    float4 hit=0;
+    if(Optics.w>0 && geom.a<1) hit=tex2Dlod(SceneReflection,float4(coord,0,0));
+    return lerp(float4(hit.rgb+sky*(1-hit.a),hit.a),float4(geom.rgb,1),geom.a);
 }
 
 float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pixel,bool ocean) {
