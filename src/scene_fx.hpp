@@ -130,7 +130,9 @@ class SceneFX {
     };
     template<class T> using Scenery = std::unordered_map<uint64_t, StaticMesh<T>>;
     Scenery<MirrorDraw> riverScenery_, pavingScenery_;
-    Scenery<ShadowCommand> shadowScenery_;
+    Scenery<ShadowCommand> shadowScenery_, shadowTerrain_;
+    void clearShadowScenery() { shadowScenery_.clear(); shadowTerrain_.clear(); }
+    bool rememberShadowTerrain(const std::shared_ptr<ShadowCommand> &);
     uint64_t sceneryWorld_ = 0;
     unsigned sceneryFrame_ = 0, sceneryStyle_ = 0;
     float sceneryOrigin_[3]{};

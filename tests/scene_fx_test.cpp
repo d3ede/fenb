@@ -19,6 +19,8 @@ void Log(const char *s) {
     puts(s);
 }
 struct SceneFXFixture {
+    static UINT terrainDraws(const SceneFX &fx) { return fx.terrainDraws_; }
+    static void skipFrames(SceneFX &fx) { fx.sceneryFrame_+=240; }
     static UINT shadowDraws(const SceneFX &fx) { return fx.shadows_[0].draws; }
     static int shadowCoverage(SceneFX &fx, IDirect3DDevice9 *d) {
         auto &map=fx.shadows_[0];
@@ -414,7 +416,7 @@ int main(int argc, char **argv) {
     Com<IDirect3DVertexBuffer9> mirrorWall;
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false, splitPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
-    bool extraCaster=false;
+    bool extraCaster=false,terrainCaster=false;
     float shadowSlope=0;
     bool pavingChecker=false, selfShadow=false;
     bool absoluteWorldVertices=false;
@@ -698,6 +700,12 @@ int main(int argc, char **argv) {
                         fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,UINT(maskFloor.size()/3)},false,0x112);
                     } else {
                         fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x112);
+                    }
+                    if(terrainCaster) {
+                        // An identity-world patch with two identical terrain material layers.
+                        d->SetStreamSource(0,mirrorWall,0,32);
+                        for(int layer=0;layer<2;++layer)
+                            fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x212);
                     }
                     if(extraCaster) {
                         auto edge=sceneWorld;
@@ -1807,12 +1815,16 @@ int main(int argc, char **argv) {
             sceneOffset={};
             // The client stops submitting a stationary mesh at the frustum
             // edge. Keep its shadow until the mesh is written or replaced.
-            extraCaster=true;
+            extraCaster=terrainCaster=true;
             CHECK(render() && render());
-            extraCaster=false;
+            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==1);
+            extraCaster=terrainCaster=false;
+            SceneFXFixture::skipFrames(fx.sceneFX());
             CHECK(render() && SceneFXFixture::shadowDraws(fx.sceneFX())==2);
+            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==1);
             CHECK(SUCCEEDED(mirrorWall->FreePrivateData(SceneryTag)));
             CHECK(render() && SceneFXFixture::shadowDraws(fx.sceneFX())==1);
+            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==0);
             // The rigid plaza is also a receiver. At grazing angles a sign error
             // in the tap-depth adjustment draws parallel stripes on the plaza.
             selfShadow=true;

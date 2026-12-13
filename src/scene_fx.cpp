@@ -103,7 +103,7 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     if (!backbufferClear && !surfaceCaptured_ && !pavingScenery_.empty()) pavingScenery_.clear();
     if (worldKey != sceneryWorld_ || flaris != flaris_ || !paving) pavingScenery_.clear();
     if (worldKey != sceneryWorld_ || flaris != flaris_ || (!backbufferClear && !shadowFrame_))
-        shadowScenery_.clear();
+        clearShadowScenery();
     sceneryWorld_ = worldKey;
     resetShadows(false);
     // Keep both representations of midnight bit-identical before computing
@@ -534,7 +534,10 @@ bool SceneFX::antialias(IDirect3DTexture9 *input, IDirect3DSurface9 *target, con
 IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s, bool grassMask) {
     if (surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
         recoverScenery(false, s.surfaceDistance);
-    if (shadowFrame_ && !shadowFailed_ && s.shadowWorld) recoverShadowCasters();
+    if (!shadowFailed_ && s.shadowsActive() && s.shadowWorld && camera_) {
+        if (!shadowFrame_ && (!shadowTerrain_.empty() || !shadowScenery_.empty())) setupShadows(s);
+        if (shadowFrame_) recoverShadowCasters();
+    }
     flushSurfaces();
     PointSampler localSampler(device_, 4);
     PointSampler aoSampler(device_, 2);
@@ -1108,12 +1111,12 @@ void SceneFX::locateScenery(const Settings &s) {
         std::abs(eye_[2]-sceneryOrigin_[2]) > 48) {
         clearRiverScenery();
         pavingScenery_.clear();
-        shadowScenery_.clear();
+        clearShadowScenery();
         std::copy_n(eye_,3,sceneryOrigin_);
         sceneryLocated_ = true;
         sceneryStyle_ = style;
     }
-    if (!s.shadowsActive() || !s.shadowWorld) shadowScenery_.clear();
+    if (!s.shadowsActive() || !s.shadowWorld) clearShadowScenery();
     if (!s.waterV2 || s.iceWater) clearRiverScenery();
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) pavingScenery_.clear();
 }
@@ -1190,8 +1193,7 @@ template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool allEdge
            item.stamps[1]==SceneryStamp(m.indices,false) && item.stamps[2]==SceneryStamp(m.art,false);
 }
 
-void SceneFX::rememberBank(const MirrorMesh &mesh) {
-    const auto &m = *mesh;
+static uint64_t LandPatchKey(const auto &m) {
     // The native land VB contains 9x9 patches. Index ranges change with LOD,
     // but the vertex base identifies the patch across all material layers.
     const auto &draw = m.draw;
@@ -1202,6 +1204,12 @@ void SceneFX::rememberBank(const MirrorMesh &mesh) {
     for (const auto &row : m.world.m)
         for (float v : row) mix(std::bit_cast<unsigned>(v));
 
+    return key;
+}
+
+void SceneFX::rememberBank(const MirrorMesh &mesh) {
+    const auto &m = *mesh;
+    const auto key=LandPatchKey(m);
     auto it = riverBanks_.find(key);
     if (it != riverBanks_.end() && it->second.frame != sceneryFrame_) {
         // Replace the complete old material stack, even if a layer was removed.

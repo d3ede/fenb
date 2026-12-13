@@ -13,7 +13,7 @@ void SceneFX::resetShadows(bool release) {
     if (!release) return;
     nativeShadowMap_.out();
     shadowFallback_ = false;
-    shadowScenery_.clear();
+    clearShadowScenery();
     shadowOutput_.clear();
     shadowMask_.clear();
     shadowRigidVS_.out();
@@ -222,6 +222,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     }
     cmd->terrain = terrain;
     cmd->draw = draw;
+    if (terrain && rememberShadowTerrain(cmd)) return;
     if (!skinned && !terrain && !memcmp(&view,&view_,sizeof(view)) &&
         (cmd->world._41 || cmd->world._42 || cmd->world._43))
         rememberScenery(shadowScenery_,cmd,3072);
@@ -231,12 +232,61 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     triangles += draw.primitives;
 }
 
+// The terrain is stored in world-space patches, often with an identity
+// transform. Retain one depth draw per patch independently of WaterFX.
+// Return true only for a duplicate material layer in the current frame.
+bool SceneFX::rememberShadowTerrain(const std::shared_ptr<ShadowCommand> &cmd) {
+    const auto key=LandPatchKey(*cmd);
+    auto it=shadowTerrain_.find(key);
+    if (it!=shadowTerrain_.end()) {
+        auto &old=it->second;
+        if (old.mesh->indices.p==cmd->indices.p &&
+            old.stamps[0]==SceneryStamp(cmd->vertices,false) &&
+            old.stamps[1]==SceneryStamp(cmd->indices,false)) {
+            const auto &a=old.mesh->draw, &b=cmd->draw;
+            if (old.frame==sceneryFrame_)
+                return a.type==b.type && a.first==b.first && a.primitives==b.primitives &&
+                       a.baseVertex==b.baseVertex && a.minVertex==b.minVertex && a.vertices==b.vertices;
+            old.mesh=cmd;
+            old.frame=sceneryFrame_;
+            return false;
+        }
+        shadowTerrain_.erase(it);
+    }
+    if (shadowTerrain_.size()>=4096) return false;
+    D3DVERTEXBUFFER_DESC vb{};
+    D3DINDEXBUFFER_DESC ib{};
+    if (FAILED(cmd->vertices->GetDesc(&vb)) || (cmd->indices.p && FAILED(cmd->indices->GetDesc(&ib))) ||
+        ((vb.Usage|ib.Usage)&D3DUSAGE_DYNAMIC)) return false;
+    auto vertex=SceneryStamp(cmd->vertices,true),index=SceneryStamp(cmd->indices,true);
+    if (vertex && (!cmd->indices.p || index))
+        shadowTerrain_.emplace(key,StaticMesh<ShadowCommand>{cmd,sceneryFrame_,true,{vertex,index,0}});
+    return false;
+}
+
 void SceneFX::recoverShadowCasters() {
     auto &map = shadows_[0];
+    // The light frustum can still see the far side of the valley after
+    // the main camera stops submitting it. Keep the terrain budget separate.
+    for (auto it=shadowTerrain_.begin(); it!=shadowTerrain_.end();) {
+        auto &item=it->second;
+        if (item.frame==sceneryFrame_) { ++it; continue; }
+        if (item.stamps[0]!=SceneryStamp(item.mesh->vertices,false) ||
+            item.stamps[1]!=SceneryStamp(item.mesh->indices,false)) {
+            it=shadowTerrain_.erase(it);
+            continue;
+        }
+        ++it;
+        const auto n=item.mesh->draw.primitives;
+        if (terrainDraws_>=4096 || n>320000-terrainTriangles_) continue;
+        map.commands.push_back(item.mesh);
+        ++terrainDraws_;
+        terrainTriangles_+=n;
+    }
     for (auto it=shadowScenery_.begin(); it!=shadowScenery_.end();) {
         auto &item = it->second;
         if (item.frame == sceneryFrame_) { ++it; continue; }
-        if (sceneryFrame_-item.frame > 180 || !reusable(item,true)) {
+        if (!reusable(item,true)) {
             it=shadowScenery_.erase(it);
             continue;
         }
