@@ -297,7 +297,7 @@ class SceneFX {
     IDirect3DTexture9 *balanceHistory() const {
         return balance_[balanceIndex_].texture;
     }
-    bool beginSky(const Settings &, DWORD materialTag, bool separateStars = false);
+    bool beginSky(const Settings &, DWORD materialTag, bool separateStars = false, bool cube = false);
     bool timedSky() const { return dynamicSky_; }
     void applySkySun(float *direction) const;
     bool beginTerrainCloud(const Settings &, const SurfaceDraw &, IDirect3DTexture9 *);

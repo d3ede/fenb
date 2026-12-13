@@ -2453,7 +2453,7 @@ int main(int argc, char **argv) {
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
                              DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1,
-                             ULONGLONG windMs = 0, bool stars = true, bool separateStars = false) {
+                             ULONGLONG windMs = 0, bool stars = true, bool separateStars = false, bool cube = false) {
         fx.sceneFX().beginFrame(false, minutes, windMs);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
@@ -2528,7 +2528,7 @@ int main(int argc, char **argv) {
                      {2, 1, 1, 0xff000000, 1, 0}};
             d->SetFVF(0x142);
             if (improve)
-                ok = fx.sceneFX().beginSky(s, skyTag, separateStars);
+                ok = fx.sceneFX().beginSky(s, skyTag, separateStars, cube);
             d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
             fx.sceneFX().endSky();
         } else {
@@ -2636,6 +2636,15 @@ int main(int argc, char **argv) {
         CHECK(points > 10 && points < W * H / 20);
         CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false, true));
         for (auto pixel : Read(d)) CHECK((pixel >> 24) == 0);
+        // The small environment cube must contain visibility, never baked star points.
+        CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, true, true, true));
+        const auto environment = Read(d);
+        CHECK(ColorDifference(withoutStars, environment) == 0);
+        unsigned clearSky = 0;
+        for (auto pixel : environment) clearSky += (pixel >> 24) > 8;
+        CHECK(clearSky > W * H / 4);
+        CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false, true, true));
+        CHECK(Difference(environment, Read(d)) == 0);
     }
     // Face +X at solar noon, even with the native light pointing along Z.
     skyView._11 = skyView._33 = skyWorld._11 = skyWorld._33 = 0;

@@ -439,7 +439,7 @@ float3 SkySun(float3 rgb,float facing){
 }
 // One jittered star per occupied cell. Filter the core in pixel units so
 // magnification never turns it into a large, soft panorama texel.
-float3 CelestialStars(float3 d) {
+float3 CelestialStars(float3 d,float compact) {
     float2 p=d.xz*(193/dot(abs(d),float3(1,1,1)));
     float2 dx=ddx(p),dy=ddy(p);
     float2 cell=floor(p);
@@ -448,7 +448,7 @@ float3 CelestialStars(float3 d) {
     h=frac((h.xxy+h.yzz)*h.zyx);
     float2 v=frac(p)-.5-(h.xy-.5)*.64;
     float2 q=float2(v.x*dy.y-v.y*dy.x,dx.x*v.y-dx.y*v.x)/max(.00001,abs(dx.x*dy.y-dx.y*dy.x));
-    float r2=dot(q,q)*(1+.65*Cirrus.z);
+    float r2=dot(q,q)*(1+.65*compact);
     float bright=pow(frac(h.z*37.31),6);
     float star=exp2(-r2/(.54+.8*bright))*(.45+1.4*bright)+.14*bright*exp2(-r2*.086);
     return star*step(.957,h.z)*smoothstep(.015,.23,d.y)*lerp(float3(.65,.82,1),float3(1,.86,.69),h.x);
@@ -473,7 +473,7 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float sunlight=smoothstep(-.018,.034,solar.y)*(1-smoothstep(.49,.86,night));
     float aureole=pow(facing,9)*warmth*saturate(Camera.w*2)*sunlight;
     float3 sky=lerp(HorizonLight.rgb,UpperLight.rgb,ramp)+aureole*float3(.46,.22,.11);
-    float3 stars=CelestialStars(d)*SkyTexture.w*night*night*1.92;
+    float3 stars=CelestialStars(d,Cirrus.z)*SkyTexture.w*night*night*1.92;
     sky+=stars*(1-Cirrus.z);
     float backlight=pow(moonFacing,11)*moonLight;
     // A small pearl-white disc, with a bright inner halo and broad blue scatter.
@@ -559,7 +559,8 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float through=moonLight*exp2(-moonDist*17)+sunlight*exp2(-sunDist*18);
     sky+=(lit-sky*coverage)*lerp(.96,.84,warmth)*(1-.68*through);
     float gray=dot(sky,float3(.2126,.7152,.0722));
-    float starMask=stars.g*trans*(1-thin)*(1-bank*.83)*(1-moonDisc*moonLight);
+    // A 128px cube stores only sky visibility. Resolve stellar cores at the receiver resolution.
+    float starMask=(Cirrus.w>.5?night*night:stars.g)*trans*(1-thin)*(1-bank*.83)*(1-moonDisc*moonLight);
     return float4(saturate(lerp(gray.xxx,sky,.62+.4*HorizonLight.w)),lerp(alpha,saturate(starMask),Cirrus.z));
 }
 float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0):COLOR0 {
@@ -1124,9 +1125,12 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  float3 environment=base.rgb;
  if(SurfaceEnvironment.x>.5) {
   float3 worldRay=mul(direction,transpose((float3x3)View));
-  environment=texCUBElod(Atmosphere,float4(worldRay,0)).rgb;
+  float4 skySample=texCUBElod(Atmosphere,float4(worldRay,0));
+  environment=skySample.rgb;
   float3 broad=texCUBElod(Atmosphere,float4(normalize(lerp(worldRay,float3(0,1,0),rough*.7)),0)).rgb;
   environment=lerp(environment,broad,rough*.7);
+  float3 stars=CelestialStars(worldRay,1)*SurfaceEnvironment.z*skySample.a;
+  environment+=min(stars,.85)*(.62*(1-rough)*(1-rough));
  }
  // A miss gets only a restrained sky sheen. Object hits carry more colour.
  float coverage=saturate((sum.a/weight-1./255.)*(255./254.));

@@ -668,7 +668,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
         device_->SetPixelShaderConstantF(63,weather,1);
         float light[]={viewSun[0],viewSun[1],viewSun[2],sunValid_ && dir[1]>0 ? Daylight(sun_.Diffuse) : 0.f};
-        float environment[]={skyEnvironment_.p?1.f:0.f,flaris_?1.f:0.f,0,0};
+        float environment[]={skyEnvironment_.p?1.f:0.f,flaris_?1.f:0.f,dynamicSky_&&s.sky?s.skyStars:0.f,0};
         device_->SetPixelShaderConstantF(57,light,1);
         device_->SetPixelShaderConstantF(58,environment,1);
         device_->SetTexture(7,skyEnvironment_);
@@ -2178,7 +2178,7 @@ void SceneFX::applySkySun(float *direction) const {
     direction[2] = sun.z;
 }
 
-bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars) {
+bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars, bool cube) {
     // Keep the native draw order, but never stack painted stars, clouds or
     // a second moon over the procedural panorama, including additive layers.
     if (dynamicSky_ && !skyState_ && s.sky &&
@@ -2254,7 +2254,7 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars) {
         skyTexture->GetType()!=D3DRTYPE_TEXTURE ||
         FAILED(static_cast<IDirect3DTexture9*>(skyTexture.p)->GetLevelDesc(0,&textureDescription)))
         return false;
-    float detail[] = {1.f/textureDescription.Width,1.f/textureDescription.Height,s.skyDetail,s.skyStars};
+    float detail[] = {1.f/textureDescription.Width,1.f/textureDescription.Height,s.skyDetail,cube?0.f:s.skyStars};
     float direction[] = {-light.Direction.x, -light.Direction.y, -light.Direction.z,
                          lit && light.Direction.y < 0 ? Daylight(light.Diffuse) : 0.f};
     float illumination[4]{};
@@ -2306,7 +2306,7 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars) {
         device_->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
         device_->SetSamplerState(1, D3DSAMP_MIPMAPLODBIAS, 0);
     }
-    float drift[] = {cloudPhase_, dynamicSky_ ? 1.f : 0.f, separateStars ? 1.f : 0.f, 0};
+    float drift[] = {cloudPhase_, dynamicSky_ ? 1.f : 0.f, separateStars ? 1.f : 0.f, cube ? 1.f : 0.f};
     device_->SetPixelShaderConstantF(29, drift, 1);
     if (s.skyDetail > 0) {
         device_->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);

@@ -394,6 +394,7 @@ void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, 
         return;
     state.isolateTargets();
     device_->SetTexture(2, nullptr);
+    device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
     device_->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     device_->SetRenderState(D3DRS_STENCILENABLE, FALSE);
     device_->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
@@ -428,7 +429,7 @@ void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, 
             break;
         }
         if (sky && settings)
-            sky->beginSky(*settings, tag);
+            sky->beginSky(*settings, tag, true, true);
         const HRESULT draw = device_->DrawPrimitive(type, start, count);
         if (sky)
             sky->endSky();
