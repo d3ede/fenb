@@ -678,8 +678,7 @@ int main(int argc, char **argv) {
                     } else {
                         fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x112);
                     }
-                    fx.sceneFX().captureSurface(settings,[] { return E_FAIL; },
-                                                {D3DPT_TRIANGLELIST,0,2});
+                    fx.sceneFX().captureScenery(settings,{D3DPT_TRIANGLELIST,0,2},0x112);
                     fx.sceneFX().flushSurfaces();
                     if (fx.sceneFX().pendingSurfaces()) return false;
                 }

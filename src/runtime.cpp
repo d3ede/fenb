@@ -280,7 +280,7 @@ void Runtime::resetFrame(bool backbufferClear) {
     const auto now = GetTickCount64();
     static const auto windStart = now;
     effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive()) ? environment_.skyMinutes(settings) : -1.f,
-                                   now - windStart, backbufferClear && coastalWater);
+                                   now - windStart, backbufferClear, worldKey, coastalWater, planarPaving);
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), now, !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
@@ -368,14 +368,6 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
             grass_->beforeTranslucency(settings,!inScene_);
         }
     }
-    if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
-        !particle.data && sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ &&
-        (vertexShaderActive_ || (fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212))))
-        effects_->sceneFX().captureShadow(settings, particle.buffered, vertexShaderActive_, drawFVF_);
-    if (settings.waterV2 && !settings.iceWater && !lost_ && !hudStarted_ && settings.enabled && !compare &&
-        !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
-        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
-        effects_->sceneFX().captureRiver(particle.buffered);
     // Inspect native state before FENB material/tree shaders wrap this draw.
     if (!lost_ && !hudStarted_ && settings.enabled && (settings.ssao || settings.grass) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && sceneBackbuffer_ && drawTarget_==sceneBackbuffer_)
@@ -385,6 +377,16 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     const bool treeDraw=!lost_&&!hudStarted_&&TreeFX::enabled(settings,flaris_)&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&(drawFVF_==0x112||drawFVF_==0x212)&&
         sceneBackbuffer_&&drawTarget_==sceneBackbuffer_&&trees_->begin(settings,flaris_,particle.buffered);
+    // Material classification uses the original draw. Both mirrors and the
+    // shadow cutout must instead see the exact texture selected for this mesh.
+    if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
+        !particle.data && sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ &&
+        (vertexShaderActive_ || (fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212))))
+        effects_->sceneFX().captureShadow(settings, particle.buffered, vertexShaderActive_, drawFVF_);
+    if (!lost_ && !hudStarted_ && settings.enabled && !compare && !particle.data &&
+        !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
+        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
+        effects_->sceneFX().captureScenery(settings, particle.buffered, drawFVF_);
     if (!lost_ && settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_ &&
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {

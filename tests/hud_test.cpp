@@ -176,10 +176,16 @@ bool SurfaceBatchFrame(IDirect3DDevice9 *d,int mutation,std::vector<DWORD> &pixe
     d->SetStreamSource(0,vb,0,sizeof(V));d->SetIndices(ib);
     if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,4,0,4,6,2)))return false;
     // These native proxy writes must flush the old geometry/coverage before mutation.
+    IDirect3DResource9 *changed=mutation==1?static_cast<IDirect3DResource9 *>(vb.p):
+                                mutation==2?static_cast<IDirect3DResource9 *>(ib.p):texture.p;
+    uint64_t stamp=123;
+    if(FAILED(changed->SetPrivateData(SceneryTag,&stamp,sizeof(stamp),0)))return false;
     if(mutation==1){if(FAILED(vb->Lock(0,0,&data,0)))return false;for(auto &v:floor)v.x+=100;memcpy(data,floor,sizeof(floor));vb->Unlock();}
     if(mutation==2){if(FAILED(ib->Lock(0,0,&data,0)))return false;memset(data,0,sizeof(indices));ib->Unlock();}
     if(mutation==3){if(FAILED(texture->LockRect(0,&lock,nullptr,0)))return false;
         for(int y=0;y<2;++y)for(int x=0;x<2;++x)((DWORD*)((BYTE*)lock.pBits+y*lock.Pitch))[x]=0xff000000;texture->UnlockRect(0);}
+    DWORD bytes=sizeof(stamp);
+    if(SUCCEEDED(changed->GetPrivateData(SceneryTag,&stamp,&bytes)) != (mutation==0))return false;
     struct C {float x,y,z;DWORD color;};C wall[]={{-.7f,-1,6,0xff1030d0},{.7f,-1,6,0xff1030d0},{-.7f,1,6,0xff1030d0},{.7f,1,6,0xff1030d0}};
     d->SetTexture(0,nullptr);d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE);
     d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,wall,sizeof(C));

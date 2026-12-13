@@ -113,9 +113,23 @@ class SceneFX {
         DWORD cull = 0;
         float lighting[3][4]{}; // ambient + alpha cut, directional + range, light direction
     };
-    std::vector<std::unique_ptr<MirrorDraw>> mirrorDraws_;
-    // Only the water level persists for one frame. Replay current geometry with its current view.
-    std::vector<std::unique_ptr<MirrorDraw>> riverDraws_;
+    using MirrorMesh = std::shared_ptr<MirrorDraw>;
+    std::vector<MirrorMesh> mirrorDraws_, riverDraws_;
+    struct StaticMesh {
+        MirrorMesh mesh;
+        unsigned frame = 0;
+        bool stable = false;
+        uint64_t stamps[3]{};
+    };
+    using Scenery = std::unordered_map<uint64_t, StaticMesh>;
+    Scenery riverScenery_, pavingScenery_;
+    uint64_t sceneryWorld_ = 0;
+    unsigned sceneryFrame_ = 0, sceneryStyle_ = 0;
+    float sceneryOrigin_[3]{};
+    bool sceneryLocated_ = false;
+    void rememberScenery(const MirrorMesh &, bool river);
+    void recoverScenery(bool river, float distance);
+    void locateScenery(const Settings &);
     Target riverLevel_, riverSamples_, riverColor_;
     Com<IDirect3DSurface9> riverDepth_, sampleDepth_;
     Com<IDirect3DPixelShader9> levelPS_, riverPlanePS_, riverPS_;
@@ -220,7 +234,7 @@ class SceneFX {
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
     void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,
-                    bool backbufferClear = false);
+                    bool backbufferClear = false, uint64_t worldKey = 0, bool water = true, bool paving = true);
     void updatePuddles(const Settings &s, float rain, ULONGLONG now, bool active = true) {
         puddles_.update(s,rain,now,active);
         puddleRain_ = active && s.enabled ? rain : 0.f;
@@ -277,7 +291,7 @@ class SceneFX {
     }
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
-    void captureRiver(SurfaceDraw);
+    void captureScenery(const Settings &, SurfaceDraw, DWORD fvf);
     void captureShadow(const Settings &, SurfaceDraw, bool skinned, DWORD fvf);
     void finishRiver(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }

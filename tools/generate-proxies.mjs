@@ -63,14 +63,18 @@ for (const [,type,parent,body] of definitions) {
       if(type==='IDirect3DTexture9'&&name==='UnlockRect')after+='if(SUCCEEDED(hr)) InvalidateWaterTag(real_); ';
       if(['Lock','LockRect','LockBox'].includes(name) && !device && !root && !swap)
         before+=`if (!(${names.at(-1)} & D3DLOCK_READONLY)) { auto* rt=RuntimeFor(owner_); if(rt) rt->surfaceBarrier(); } `;
+      if((type==='IDirect3DVertexBuffer9'||type==='IDirect3DIndexBuffer9')&&name==='Lock')
+        after+=`if(SUCCEEDED(hr)&&!(${names.at(-1)} & D3DLOCK_READONLY))real_->FreePrivateData(SceneryTag); `;
       if(type==='IDirect3DVertexBuffer9'&&name==='Lock')after+=`if(SUCCEEDED(hr)&&${names[2]}){auto* rt=RuntimeFor(owner_);grassWrite_.begin(real_,${names[0]},${names[1]},*${names[2]},${names[3]},rt&&rt->settings.enabled&&rt->settings.grass);} `;
       if(type==='IDirect3DVertexBuffer9'&&name==='Unlock'){before+='grassWrite_.finish(real_); ';after+='if(FAILED(hr))real_->FreePrivateData(grass_bounds::Tag); ';}
       if(type==='IDirect3DVertexBuffer9'&&name==='Lock')after+=`if(SUCCEEDED(hr)&&${names[2]})particleWrite_.begin(real_,${names[0]},${names[1]},*${names[2]},${names[3]}); `;
       if(type==='IDirect3DVertexBuffer9'&&name==='Unlock'){before+='particleWrite_.finish(real_); ';after+='if(FAILED(hr))real_->FreePrivateData(particle_buffer::Tag); ';}
       if(name==='GetDC' && type==='IDirect3DSurface9')before+='auto* rt=RuntimeFor(owner_); if(rt) rt->surfaceBarrier(); ';
       if(device && ['UpdateSurface','UpdateTexture','ProcessVertices','ColorFill','StretchRect'].includes(name))before+='runtime_->surfaceBarrier(); ';
-      if(device && name==='ProcessVertices')after+=`if(SUCCEEDED(hr)&&${names[3]}){Unwrap(${names[3]})->FreePrivateData(grass_bounds::Tag);Unwrap(${names[3]})->FreePrivateData(particle_buffer::Tag);} `;
+      if(device && name==='ProcessVertices')after+=`if(SUCCEEDED(hr)&&${names[3]}){Unwrap(${names[3]})->FreePrivateData(SceneryTag);Unwrap(${names[3]})->FreePrivateData(grass_bounds::Tag);Unwrap(${names[3]})->FreePrivateData(particle_buffer::Tag);} `;
       if(type==='IDirect3DSurface9'&&name==='UnlockRect')after+='if(SUCCEEDED(hr)) InvalidateWaterSurface(real_); ';
+      if(type==='IDirect3DSurface9'&&name==='GetDC')after+='if(SUCCEEDED(hr)) InvalidateWaterSurface(real_); ';
+      if(device&&['ColorFill','StretchRect','GetRenderTargetData'].includes(name))after+=`if(SUCCEEDED(hr)) InvalidateWaterSurface(Unwrap(${names[name==='ColorFill'?0:name==='StretchRect'?2:1]})); `;
       if(device&&name==='UpdateSurface')after+=`if(SUCCEEDED(hr)) InvalidateWaterSurface(Unwrap(${names[2]})); `;
       if(device&&name==='UpdateTexture')after+=`if(SUCCEEDED(hr)) InvalidateWaterTag(Unwrap(${names[1]})); `;
       if(device && name==='SetFVF') after+=`if(SUCCEEDED(hr)) runtime_->drawFVF(${names[0]}); `;

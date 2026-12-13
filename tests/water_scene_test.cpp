@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
     bool steppedMesh = false;
     bool foregroundBank = false;
     bool translatedScene = false;
-    bool blendedBank = false, denseTerrain = false, remoteTile = false;
+    bool blendedBank = false, denseTerrain = false, remoteTile = false, culled = false;
     bool bakedScene = false, distantWall = false;
     bool cutoutFoliage = false;
     uint32_t waterWorld = 0;
@@ -246,8 +246,8 @@ int main(int argc, char **argv) {
         d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff9cb8cc, 1, 0);
         d->BeginScene();
-        scene.beginFrame(); // Present
-        if (settings.waterV2) scene.beginFrame(false, -1, 0, true); // full backbuffer Clear
+        scene.beginFrame(false,-1,0,false,waterWorld); // Present
+        if (settings.waterV2) scene.beginFrame(false, -1, 0, true,waterWorld); // full backbuffer Clear
         if (settings.waterV2) {
             scene.observe(settings);
             d->SetFVF(blendedBank ? 0x212 : 0x112);
@@ -260,7 +260,7 @@ int main(int argc, char **argv) {
                 farWorld._41 += 500;
                 d->SetTransform(D3DTS_WORLD, &farWorld);
                 d->SetFVF(0x212);
-                for (int i=0; i<3100; ++i) scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
+                for (int i=0; i<3100; ++i) scene.captureScenery(settings, {D3DPT_TRIANGLELIST, 0, 2}, 0x212);
                 d->SetTransform(D3DTS_WORLD, &sceneWorld);
                 d->SetFVF(0x112);
             }
@@ -270,7 +270,13 @@ int main(int argc, char **argv) {
                 d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
                 d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
             }
-            if (riverTime < 0) scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
+            if (riverTime < 0 && !culled) {
+                auto placement = sceneWorld;
+                placement._43 += 14;
+                d->SetTransform(D3DTS_WORLD, &placement);
+                scene.captureScenery(settings, {D3DPT_TRIANGLELIST, 0, 2}, blendedBank ? 0x212 : 0x112);
+                d->SetTransform(D3DTS_WORLD, &sceneWorld);
+            }
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
             d->SetTexture(0, nullptr);
@@ -403,8 +409,8 @@ int main(int argc, char **argv) {
         const auto saved=settings;
         // The second frame replays a rigid bank above a nonzero water plane.
         const float mesh[][10] = {
-            {-4,0,14,0,0,-1,0,0}, {4,0,14,0,0,-1,1,0}, {-4,6,14,0,0,-1,0,1},
-            {4,0,14,0,0,-1,1,0}, {4,6,14,0,0,-1,1,1}, {-4,6,14,0,0,-1,0,1}};
+            {-4,0,0,0,0,-1,0,0}, {4,0,0,0,0,-1,1,0}, {-4,6,0,0,0,-1,0,1},
+            {4,0,0,0,0,-1,1,0}, {4,6,0,0,0,-1,1,1}, {-4,6,0,0,0,-1,0,1}};
         CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(mesh),0,0x112,D3DPOOL_MANAGED,bank.out(),nullptr)));
         void *dst=nullptr;
         CHECK(SUCCEEDED(bank->Lock(0,sizeof(mesh),&dst,0)));
@@ -423,6 +429,43 @@ int main(int argc, char **argv) {
         unsigned reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
         CHECK(reflected>100);
+        // Tilt down until the entire source mesh is above the native frustum.
+        // Compare the recovered planar image to an actual draw at the new pitch.
+        CHECK(render(-2,false,true));
+        const auto initialView=view;
+        auto pitch=[&](float a) {
+            view._22=view._33=std::cos(a); view._32=std::sin(a); view._23=-view._32;
+            view._42=-4*view._22+8*view._32; view._43=-4*view._23+8*view._33;
+        };
+        culled=true;
+        for(float angle : {.71f,.76f,.74f}) {
+            pitch(angle);
+            CHECK(render(-2,false,true) && scene.riverReflection());
+        }
+        auto recovered=ReadFrame(d);
+        culled=false;
+        CHECK(render(-2,false,true));
+        const auto submitted=ReadFrame(d);
+        culled=true;
+        settings.flarisSummer=!settings.flarisSummer;
+        CHECK(render(-2,false,true) && !scene.riverReflection());
+        const auto absent=ReadFrame(d);
+        unsigned support=0, matched=0;
+        for(size_t i=0;i<submitted.size();++i) if(Difference(submitted[i],absent[i])>50) {
+            ++support;
+            matched+=Difference(submitted[i],recovered[i])<24;
+        }
+        printf("Tilted off-screen reflection: %u/%u matched pixels\n",matched,support);
+        CHECK(support>100 && matched>support*9/10);
+        settings.flarisSummer=!settings.flarisSummer;
+        culled=false;
+        CHECK(render(-2,false,true) && render(-2,false,true));
+        bank->FreePrivateData(SceneryTag); // same revision change as a write lock
+        culled=true;
+        CHECK(render(-2,false,true) && !scene.riverReflection());
+        culled=false;
+        view=initialView;
+        CHECK(render(-2,false,true));
         // A second Clear must not reuse a completed color image. A whole
         // Present interval without water must also expire the height samples.
         scene.beginFrame();

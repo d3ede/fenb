@@ -17,6 +17,7 @@ inline void InvalidateWaterTag(IDirect3DResource9 *resource) {
         resource->FreePrivateData(MaterialTag);
         resource->FreePrivateData(GrassTag);
         resource->FreePrivateData(SeasonTag);
+        resource->FreePrivateData(SceneryTag);
         resource->FreePrivateData(TreeTag);
     }
 }
