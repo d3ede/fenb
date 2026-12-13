@@ -77,6 +77,7 @@ class SceneFX {
     DWORD nativeShadowOp_ = D3DTOP_DISABLE;
     bool nativeShadowKept_ = false, shadowApplied_ = false, shadowFallback_ = false;
     UINT terrainDraws_ = 0, terrainTriangles_ = 0;
+    static constexpr UINT MaxTerrainDraws = 8192;
     void recoverShadowCasters();
     ShadowMap shadows_[2]; // scenery and animated meshes
     Target shadowMask_, shadowOutput_;
@@ -130,8 +131,16 @@ class SceneFX {
     };
     template<class T> using Scenery = std::unordered_map<uint64_t, StaticMesh<T>>;
     Scenery<MirrorDraw> riverScenery_, pavingScenery_;
-    Scenery<ShadowCommand> shadowScenery_, shadowTerrain_;
+    Scenery<ShadowCommand> shadowScenery_;
+    struct ShadowPatch {
+        struct Span { std::shared_ptr<ShadowCommand> mesh; uint64_t indices; };
+        std::vector<Span> parts;
+        unsigned frame;
+        uint64_t vertices;
+    };
+    std::unordered_map<uint64_t,ShadowPatch> shadowTerrain_;
     void clearShadowScenery() { shadowScenery_.clear(); shadowTerrain_.clear(); }
+    bool outsideShadowMap(const ShadowCommand &) const;
     bool rememberShadowTerrain(const std::shared_ptr<ShadowCommand> &);
     uint64_t sceneryWorld_ = 0;
     unsigned sceneryFrame_ = 0, sceneryStyle_ = 0;

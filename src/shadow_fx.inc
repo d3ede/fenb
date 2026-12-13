@@ -160,7 +160,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     auto &draws = terrain ? terrainDraws_ : map.draws;
     auto &triangles = terrain ? terrainTriangles_ : map.triangles;
     const UINT budget = terrain ? 320000 : skinned ? 420000 : 940000;
-    if (draws >= (skinned ? 1536u : 4096u) || draw.primitives > budget-triangles) return;
+    if (draws >= (terrain ? MaxTerrainDraws : skinned ? 1536u : 4096u) || draw.primitives > budget-triangles) return;
     DWORD z = 0, write = 0, blend = 0, test = 0, ref = 0;
     device_->GetRenderState(D3DRS_ZENABLE, &z);
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
@@ -222,7 +222,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     }
     cmd->terrain = terrain;
     cmd->draw = draw;
-    if (terrain && rememberShadowTerrain(cmd)) return;
+    if (terrain && (rememberShadowTerrain(cmd) || outsideShadowMap(*cmd))) return;
     if (!skinned && !terrain && !memcmp(&view,&view_,sizeof(view)) &&
         (cmd->world._41 || cmd->world._42 || cmd->world._43))
         rememberScenery(shadowScenery_,cmd,3072);
@@ -232,23 +232,64 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     triangles += draw.primitives;
 }
 
-// The terrain is stored in world-space patches, often with an identity
-// transform. Retain one depth draw per patch independently of WaterFX.
+// Reuse existing CPU bounds for native 9x9 terrain patches. Reject only
+// boxes wholly outside the light's XY projection, never the main camera's.
+bool SceneFX::outsideShadowMap(const ShadowCommand &cmd) const {
+    const auto &draw=cmd.draw;
+    if (!draw.indexed || draw.vertices!=grass_bounds::Block ||
+        cmd.stride!=grass_bounds::Stride || cmd.offset%cmd.stride) return false;
+    static constexpr D3DMATRIX identity{{{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}}};
+    if (memcmp(&cmd.world,&identity,sizeof(identity))) return false;
+    const int64_t first=int64_t(draw.baseVertex)+draw.minVertex+cmd.offset/cmd.stride;
+    if (first<0 || first%grass_bounds::Block) return false;
+    Com<grass_bounds::Bounds> bounds;
+    bounds.p=grass_bounds::get(cmd.vertices);
+    const auto block=size_t(first/grass_bounds::Block);
+    if (!bounds.p || bounds->stride!=cmd.stride || block>=bounds->boxes.size()) return false;
+    const auto &box=bounds->boxes[block];
+    if (!box.valid) return false;
+    for (int i=0;i<2;++i) {
+        const auto &axis=shadows_[0].worldRows[i];
+        double low=axis[3], high=axis[3];
+        for (int j=0;j<3;++j) {
+            low+=axis[j]*(axis[j]<0 ? box.hi[j] : box.lo[j]);
+            high+=axis[j]*(axis[j]<0 ? box.lo[j] : box.hi[j]);
+        }
+        if (low>1.01 || high< -1.01) return true;
+    }
+    return false;
+}
+
 // Return true only for a duplicate material layer in the current frame.
 bool SceneFX::rememberShadowTerrain(const std::shared_ptr<ShadowCommand> &cmd) {
     const auto key=LandPatchKey(*cmd);
     auto it=shadowTerrain_.find(key);
     if (it!=shadowTerrain_.end()) {
         auto &old=it->second;
-        if (old.mesh->indices.p==cmd->indices.p &&
-            old.stamps[0]==SceneryStamp(cmd->vertices,false) &&
-            old.stamps[1]==SceneryStamp(cmd->indices,false)) {
-            const auto &a=old.mesh->draw, &b=cmd->draw;
-            if (old.frame==sceneryFrame_)
-                return a.type==b.type && a.first==b.first && a.primitives==b.primitives &&
-                       a.baseVertex==b.baseVertex && a.minVertex==b.minVertex && a.vertices==b.vertices;
-            old.mesh=cmd;
-            old.frame=sceneryFrame_;
+        if (old.vertices==SceneryStamp(cmd->vertices,false)) {
+            // A 9x9 patch is submitted in separate index spans. Replace
+            // the entire previous LOD, then deduplicate only exact repeats.
+            if (old.frame!=sceneryFrame_) {
+                old.parts.clear();
+                old.frame=sceneryFrame_;
+            }
+            uint64_t stamp=0;
+            for (const auto &part:old.parts) {
+                if (part.mesh->indices.p!=cmd->indices.p) continue;
+                if (part.indices!=SceneryStamp(cmd->indices,false)) continue;
+                stamp=part.indices;
+                const auto &a=part.mesh->draw, &b=cmd->draw;
+                if (a.type==b.type && a.first==b.first && a.primitives==b.primitives &&
+                    a.baseVertex==b.baseVertex && a.minVertex==b.minVertex && a.vertices==b.vertices)
+                    return true;
+            }
+            if (old.parts.size()>=8) return false;
+            if (cmd->indices.p && !stamp) {
+                D3DINDEXBUFFER_DESC ib{};
+                if (FAILED(cmd->indices->GetDesc(&ib)) || (ib.Usage&D3DUSAGE_DYNAMIC) ||
+                    !(stamp=SceneryStamp(cmd->indices,true))) return false;
+            }
+            old.parts.push_back({cmd,stamp});
             return false;
         }
         shadowTerrain_.erase(it);
@@ -260,7 +301,7 @@ bool SceneFX::rememberShadowTerrain(const std::shared_ptr<ShadowCommand> &cmd) {
         ((vb.Usage|ib.Usage)&D3DUSAGE_DYNAMIC)) return false;
     auto vertex=SceneryStamp(cmd->vertices,true),index=SceneryStamp(cmd->indices,true);
     if (vertex && (!cmd->indices.p || index))
-        shadowTerrain_.emplace(key,StaticMesh<ShadowCommand>{cmd,sceneryFrame_,true,{vertex,index,0}});
+        shadowTerrain_.emplace(key,ShadowPatch{{{cmd,index}},sceneryFrame_,vertex});
     return false;
 }
 
@@ -271,17 +312,23 @@ void SceneFX::recoverShadowCasters() {
     for (auto it=shadowTerrain_.begin(); it!=shadowTerrain_.end();) {
         auto &item=it->second;
         if (item.frame==sceneryFrame_) { ++it; continue; }
-        if (item.stamps[0]!=SceneryStamp(item.mesh->vertices,false) ||
-            item.stamps[1]!=SceneryStamp(item.mesh->indices,false)) {
+        if (item.parts.empty() || item.vertices!=SceneryStamp(item.parts.front().mesh->vertices,false) ||
+            std::any_of(item.parts.begin(),item.parts.end(),[](const auto &part) {
+                return part.indices!=SceneryStamp(part.mesh->indices,false);
+            })) {
             it=shadowTerrain_.erase(it);
             continue;
         }
         ++it;
-        const auto n=item.mesh->draw.primitives;
-        if (terrainDraws_>=4096 || n>320000-terrainTriangles_) continue;
-        map.commands.push_back(item.mesh);
-        ++terrainDraws_;
-        terrainTriangles_+=n;
+        for (const auto &span:item.parts) {
+            const auto &part=span.mesh;
+            if (outsideShadowMap(*part)) continue;
+            const auto n=part->draw.primitives;
+            if (terrainDraws_>=MaxTerrainDraws || n>320000-terrainTriangles_) break;
+            map.commands.push_back(part);
+            ++terrainDraws_;
+            terrainTriangles_+=n;
+        }
     }
     for (auto it=shadowScenery_.begin(); it!=shadowScenery_.end();) {
         auto &item = it->second;

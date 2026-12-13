@@ -1,5 +1,6 @@
 #include "scene_fx.hpp"
 #include "sky_cycle.hpp"
+#include "grass_bounds.hpp"
 #include <generated/scene_shaders.hpp>
 #include <generated/shadow_shaders.hpp>
 #include "generated/terrain_cloud_art.hpp"

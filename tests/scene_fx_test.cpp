@@ -417,6 +417,7 @@ int main(int argc, char **argv) {
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false, splitPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
     bool extraCaster=false,terrainCaster=false;
+    Com<IDirect3DIndexBuffer9> casterIndices;
     float shadowSlope=0;
     bool pavingChecker=false, selfShadow=false;
     bool absoluteWorldVertices=false;
@@ -702,10 +703,10 @@ int main(int argc, char **argv) {
                         fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x112);
                     }
                     if(terrainCaster) {
-                        // An identity-world patch with two identical terrain material layers.
-                        d->SetStreamSource(0,mirrorWall,0,32);
-                        for(int layer=0;layer<2;++layer)
-                            fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x212);
+                        // Two spans in one patch, repeated for each material.
+                        d->SetIndices(casterIndices);
+                        for(int layer=0;layer<2;++layer) for(UINT first:{0u,3u})
+                            fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,first,1,0,6,0,true},false,0x212);
                     }
                     if(extraCaster) {
                         auto edge=sceneWorld;
@@ -1769,6 +1770,10 @@ int main(int argc, char **argv) {
             CHECK(SceneFXFixture::shadowCoverage(fx.sceneFX(),d)==coverage);
             settings.shadowDistance=44;settings.shadowLighting=0;
             cameraRadius=12;cameraHeight=4;
+            CHECK(SUCCEEDED(d->CreateIndexBuffer(12,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,casterIndices.out(),nullptr)));
+            CHECK(SUCCEEDED(casterIndices->Lock(0,0,&vertices,0)));
+            for(WORD i=0;i<6;++i) static_cast<WORD *>(vertices)[i]=i;
+            casterIndices->Unlock();
             // A stationary caster can move by whole texels in the light map,
             // but camera rotation alone must not change its silhouette area.
             sceneOffset={6994,100,3263};
@@ -1817,11 +1822,11 @@ int main(int argc, char **argv) {
             // edge. Keep its shadow until the mesh is written or replaced.
             extraCaster=terrainCaster=true;
             CHECK(render() && render());
-            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==1);
+            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==2);
             extraCaster=terrainCaster=false;
             SceneFXFixture::skipFrames(fx.sceneFX());
             CHECK(render() && SceneFXFixture::shadowDraws(fx.sceneFX())==2);
-            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==1);
+            CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==2);
             CHECK(SUCCEEDED(mirrorWall->FreePrivateData(SceneryTag)));
             CHECK(render() && SceneFXFixture::shadowDraws(fx.sceneFX())==1);
             CHECK(SceneFXFixture::terrainDraws(fx.sceneFX())==0);
