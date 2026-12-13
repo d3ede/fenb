@@ -198,10 +198,13 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float weight=surface*smoothstep(.025,.52,vertical)*exp(-vertical*.205)*(1-smoothstep(.068,.27,footprint));
         base+=lerp(float3(.113,.128,.145),float3(.102,.087,.082),warmth)*illumination*weight*
               (1-.55*reflectionWeight)*min(1.0,field);
-        // Broken wash at the depth intersection. No stripe over open water or skirts.
-        float wash=saturate(.51+.31*ripple.x+.23*second.y);
-        float crest=exp2(-vertical*vertical*40)*(.47+.53*wash);
-        base=lerp(base,float3(.91,.935,.93)*illumination,.32*crest*surface);
+        // A softer inland waterline. Move the crest with the existing wave
+        // field and taper both sides so the foam never outlines the mesh.
+        float reach=.088+.043*first.y+.026*fine.x;
+        float delta=(vertical-reach)*16;
+        float foam=exp2(-delta*delta)*saturate(.55+.16*ripple.x+.18*second.y);
+        foam*=saturate(vertical*30)*surface*rippleFade;
+        base=lerp(base,float3(.93,.95,.94)*illumination,foam);
         float3 h=normalize(v+GlintDirection.xyz);
         float spec=.26*pow(saturate(dot(n,h)),lerp(64,320,Sun.y))*Sun.x*GlintDirection.w;
         base+=LightColor.rgb*spec*shore*surface;
