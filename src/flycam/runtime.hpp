@@ -17,7 +17,7 @@ struct Runtime {
     std::array<bool,256> held{};
     int wheelDelta=0;
     bool suspended=false,wheelZoom=false,ending=false,recenter=false,hardwareCursor=false;
-    unsigned cursorHides=0;
+    unsigned cursorHides=0,elementFrames=0;
     void hideCursor();
     void releaseInput();
     void suspend();

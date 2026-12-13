@@ -2,12 +2,13 @@
 #include "scene_tags.hpp"
 #include "particle_buffer.hpp"
 #include "generated/sfx_catalog.hpp"
+#include "generated/flycam_effects.hpp"
 #include <cstdio>
 #include <cstring>
 #include <bcrypt.h>
 #include "generated/overlay_catalog.hpp"
 
-static bool hashBC1(IDirect3DTexture9 *tex,const D3DSURFACE_DESC &info,BYTE *digest) {
+static bool hashCompressed(IDirect3DTexture9 *tex,const D3DSURFACE_DESC &info,BYTE *digest) {
     D3DLOCKED_RECT lock{};
     if(FAILED(tex->LockRect(0,&lock,nullptr,D3DLOCK_READONLY)))return false;
     BCRYPT_ALG_HANDLE alg=nullptr;
@@ -15,7 +16,7 @@ static bool hashBC1(IDirect3DTexture9 *tex,const D3DSURFACE_DESC &info,BYTE *dig
     bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0&&
             BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)>=0;
     for(UINT i=0;ok&&i<(info.Height+3)/4;i++)
-        ok=BCryptHashData(hash,static_cast<BYTE *>(lock.pBits)+lock.Pitch*i,((info.Width+3)/4)*8,0)>=0;
+        ok=BCryptHashData(hash,static_cast<BYTE *>(lock.pBits)+lock.Pitch*i,((info.Width+3)/4)*(info.Format==D3DFMT_DXT1?8:16),0)>=0;
     ok=ok && BCryptFinishHash(hash,digest,32,0)>=0;
     if(hash)BCryptDestroyHash(hash);
     if(alg)BCryptCloseAlgorithmProvider(alg,0);
@@ -23,24 +24,36 @@ static bool hashBC1(IDirect3DTexture9 *tex,const D3DSURFACE_DESC &info,BYTE *dig
     return ok;
 }
 
-// Native gear effects can be emitted independently after the owner mesh.
-// Use only the same exact BC1 identities as the equipment lighting pass.
-static bool gearTexture(IDirect3DTexture9 *tex) {
-    constexpr GUID tag={0x41a3cc63,0x3461,0x47af,{0xab,0x04,0xc3,0x10,0x64,0xd4,0xc3,0x22}};
+// A single elemental effect mixes dedicated and generic particle layers.
+// A normal SfxTag selects shading, so it cannot exclude an equipment layer.
+enum class Layer : DWORD { Other, Gear, Element, Shared };
+static Layer gearTexture(IDirect3DTexture9 *tex) {
+    constexpr GUID tag={0x41a3cc63,0x3461,0x47af,{0xab,0x04,0xc3,0x10,0x64,0xd4,0xc3,0x23}};
     DWORD kind=0,size=sizeof(kind);
-    if(FAILED(tex->GetPrivateData(SfxTag,&kind,&size))) {
-        size=sizeof(kind);
-        if(FAILED(tex->GetPrivateData(tag,&kind,&size))) {
-            D3DSURFACE_DESC info{};
-            BYTE digest[32]{};
-            if(FAILED(tex->GetLevelDesc(0,&info))||info.Format!=D3DFMT_DXT1||info.Usage||
-               info.Pool!=D3DPOOL_MANAGED||!hashBC1(tex,info,digest))return false;
-            for(const auto &known:SfxIdentities)
-                if(!std::memcmp(known.hash,digest,sizeof(digest))){kind=known.kind;break;}
-            tex->SetPrivateData(tag,&kind,sizeof(kind),0);
-        }
+    if(SUCCEEDED(tex->GetPrivateData(SfxTag,&kind,&size))&&size==4) {
+        if(kind==9||kind==10)return Layer::Element;
+        if(kind==7||kind==8)return Layer::Gear;
     }
-    return kind>=7 && kind<=10;
+    Layer layer=Layer::Other;
+    size=sizeof(layer);
+    if(SUCCEEDED(tex->GetPrivateData(tag,&layer,&size)))return layer;
+    D3DSURFACE_DESC info{};
+    BYTE digest[32]{};
+    if(FAILED(tex->GetLevelDesc(0,&info))||info.Usage||info.Pool!=D3DPOOL_MANAGED||
+       (info.Format!=D3DFMT_DXT1&&info.Format!=D3DFMT_DXT3&&info.Format!=D3DFMT_DXT5)||
+       !hashCompressed(tex,info,digest))return Layer::Other;
+    for(const auto &known:FlyCamEffects) {
+        if(std::memcmp(known.hash,digest,sizeof(digest)))continue;
+        layer=known.shared?Layer::Shared:Layer::Element;
+        break;
+    }
+    if(layer==Layer::Other)for(const auto &known:SfxIdentities) {
+        if(known.kind<7||known.kind>10||std::memcmp(known.hash,digest,sizeof(digest)))continue;
+        layer=known.kind>=9?Layer::Element:Layer::Gear;
+        break;
+    }
+    tex->SetPrivateData(tag,&layer,sizeof(layer),0);
+    return layer;
 }
 bool Runtime::equipmentDraw(ParticleDraw draw) {
     using namespace flycam;
@@ -51,8 +64,9 @@ bool Runtime::equipmentDraw(ParticleDraw draw) {
        FAILED(device->GetRenderState(D3DRS_ZWRITEENABLE,&write))||write||
        FAILED(device->GetRenderState(D3DRS_ZENABLE,&depth))||!depth)return false;
     Com<IDirect3DBaseTexture9> base;
-    if(FAILED(device->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE||
-       !gearTexture(static_cast<IDirect3DTexture9 *>(base.p)))return false;
+    if(FAILED(device->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
+    const auto layer=gearTexture(static_cast<IDirect3DTexture9 *>(base.p));
+    if(layer==Layer::Other||(layer==Layer::Shared&&!elementFrames))return false;
     D3DMATRIX m{};
     if(FAILED(device->GetTransform(D3DTS_WORLD,&m)))return false;
     // Some effects use absolute vertices with an identity world transform.
@@ -62,7 +76,11 @@ bool Runtime::equipmentDraw(ParticleDraw draw) {
     if(draw.data) {
         if((draw.type!=D3DPT_TRIANGLEFAN&&draw.type!=D3DPT_TRIANGLESTRIP&&draw.type!=D3DPT_TRIANGLELIST)||
            !draw.primitives||draw.primitives>128||draw.stride!=(fvf==0x102?20u:24u))return false;
-        const UINT n=draw.type==D3DPT_TRIANGLELIST?3*draw.primitives:draw.primitives+2;
+        // Indexed UP calls can reuse the same four vertices for six indices.
+        // Never walk past the caller's declared vertex range.
+        if(draw.indices&&(draw.minVertex||!draw.vertices||draw.vertices>384))return false;
+        const UINT n=draw.indices?draw.vertices:
+            draw.type==D3DPT_TRIANGLELIST?3*draw.primitives:draw.primitives+2;
         for(UINT i=0;i<n;++i) {
             Vec v;std::memcpy(&v,static_cast<const BYTE *>(draw.data)+i*draw.stride,sizeof(v));
             local=local+v;
@@ -73,7 +91,11 @@ bool Runtime::equipmentDraw(ParticleDraw draw) {
                      m._42+local.x*m._12+local.y*m._22+local.z*m._32,
                      m._43+local.x*m._13+local.y*m._23+local.z*m._33};
     const auto delta=center-at<Vec>(game.self,0x160);
-    return delta.y>-.6f&&delta.y<3.2f&&delta.x*delta.x+delta.z*delta.z<2.25f;
+    if(!(delta.y>-.6f&&delta.y<3.2f&&delta.x*delta.x+delta.z*delta.z<2.25f))return false;
+    // Ribbons, rings and sparks can arrive in either order. Require a
+    // nearby elemental layer in this or the preceding frame for shared art.
+    if(layer==Layer::Element)elementFrames=2;
+    return true;
 }
 
 bool Runtime::beginSky(D3DMATRIX &saved) {
@@ -108,7 +130,7 @@ static bool marker(IDirect3DDevice9 *d) {
     DWORD match=0,bytes=sizeof(match);
     if(SUCCEEDED(tex->GetPrivateData(tag,&match,&bytes)))return match!=0;
     BYTE digest[32]{};
-    if(!hashBC1(tex,info,digest))return false;
+    if(!hashCompressed(tex,info,digest))return false;
     for(auto &known:OverlayHashes)if(!std::memcmp(known,digest,sizeof(digest)))match=1;
     tex->SetPrivateData(tag,&match,sizeof(match),0);
     return match!=0;
@@ -128,8 +150,8 @@ static bool finish(IDirect3DDevice9 *device) {
 }
 bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
     if(!active||ending)return false;
-    if(flight.invisible && !indexed && equipmentDraw(draw)) {
-        if(up)device->SetStreamSource(0,nullptr,0,0);
+    if(flight.invisible && (!indexed||!up||draw.indices) && equipmentDraw(draw)) {
+        if(up){device->SetStreamSource(0,nullptr,0,0);if(indexed)device->SetIndices(nullptr);}
         return true;
     }
     if(!flight.clean)return false;

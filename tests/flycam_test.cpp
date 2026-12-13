@@ -68,7 +68,7 @@ static void binding(const wchar_t *path) {
     printf("PASS camera, native input, self and attached effects, %u render callbacks restored\n",unsigned(game.actors.size()));
     supported=false;FreeLibrary(h);
 }
-static DWORD sample(IDirect3DDevice9 *d,const char *name) {
+static DWORD sample(IDirect3DDevice9 *d,const char *name,bool *lit=nullptr) {
     Com<IDirect3DSurface9> back,cpu;
     assert(SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out())));
     D3DSURFACE_DESC info{};back->GetDesc(&info);
@@ -82,6 +82,13 @@ static DWORD sample(IDirect3DDevice9 *d,const char *name) {
     D3DLOCKED_RECT lock{};
     assert(SUCCEEDED(cpu->LockRect(&lock,nullptr,D3DLOCK_READONLY)));
     DWORD pixel=reinterpret_cast<DWORD *>(lock.pBits)[0]&0xffffff;
+    if(lit) {
+        *lit=false;
+        for(UINT y=0;y<info.Height&&!*lit;y++) {
+            auto row=reinterpret_cast<const DWORD *>(static_cast<const BYTE *>(lock.pBits)+y*lock.Pitch);
+            for(UINT x=0;x<info.Width;x++)*lit|=bool(row[x]&0xffffff);
+        }
+    }
     if(name) {
         auto *file=fopen(name,"wb");assert(file);
         for(int i=0;i<100;i++)fwrite(static_cast<BYTE *>(lock.pBits)+lock.Pitch*i,4,800,file);
@@ -89,6 +96,77 @@ static DWORD sample(IDirect3DDevice9 *d,const char *name) {
     }
     cpu->UnlockRect();
     return pixel;
+}
+// Optional local fixture. Each file contains a DDS copied into the test
+// directory, with no asset data linked into the executable or DLL.
+static void elementalLayers(IDirect3DDevice9 *d,Runtime *r,const D3DMATRIX &hand) {
+    auto list=fopen("build/flycam/elements/list.txt","r");
+    if(!list)return;
+    unsigned tested=0;
+    char name[256];
+    while(fscanf(list,"%255s",name)==1) {
+        auto file=fopen((std::string("build/flycam/elements/")+name).c_str(),"rb");assert(file);
+        DWORD header[32];assert(fread(header,sizeof(header),1,file)==1);
+        const auto format=D3DFORMAT(header[21]);
+        const UINT w=header[4],h=header[3];
+        Com<IDirect3DTexture9> tex;
+        assert(SUCCEEDED(d->CreateTexture(w,h,1,0,format,D3DPOOL_MANAGED,tex.out(),nullptr)));
+        D3DLOCKED_RECT lock{};
+        assert(SUCCEEDED(tex->LockRect(0,&lock,nullptr,0)));
+        const UINT bytes=((w+3)/4)*(format==D3DFMT_DXT1?8:16);
+        for(UINT row=0;row<(h+3)/4;row++)
+            assert(fread(static_cast<BYTE *>(lock.pBits)+row*lock.Pitch,bytes,1,file)==1);
+        tex->UnlockRect(0);fclose(file);
+        // FENB already classified many of these as regular particles.
+        DWORD kind=1;tex->SetPrivateData(SfxTag,&kind,4,0);
+        d->SetTexture(0,tex);
+        const bool shared=std::strcmp(name,"sfx_dark_green_circle.dds")==0;
+        r->elementFrames=0;
+        if(shared)assert(!r->hideDraw(false,false));
+        if(!std::strcmp(name,"fly_sfx_green_line_up.dds")) {
+            assert(r->hideDraw(false,false)&&r->elementFrames==2);
+            // Submit the real wind material through the proxy. The same
+            // pixels must return after J, for both native and indexed quads.
+            Com<IDirect3DStateBlock9> saved;
+            assert(SUCCEEDED(d->CreateStateBlock(D3DSBT_ALL,saved.out())));
+            auto view=hand;view._41=-hand._41;view._42=-hand._42;view._43=1-hand._43;
+            d->SetTransform(D3DTS_VIEW,&view);
+            d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+            d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE);
+            d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+            const float quad[4][5]={{-1,1,0,0,0},{1,1,0,1,0},{1,-1,0,1,1},{-1,-1,0,0,1}};
+            const WORD indices[]={0,1,2,0,2,3};
+            for(bool indexed:{false,true})for(bool hidden:{false,true,false}){
+                if(hidden!=r->flight.invisible) {
+                    SendMessageW(r->window,WM_KEYDOWN,'J',0);
+                    SendMessageW(r->window,WM_KEYUP,'J',0);
+                }
+                assert(r->flight.invisible==hidden);
+                d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0);
+                assert(SUCCEEDED(d->BeginScene()));
+                const auto result=indexed?d->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,4,2,indices,D3DFMT_INDEX16,quad,20):
+                    d->DrawPrimitiveUP(D3DPT_TRIANGLEFAN,2,quad,20);
+                assert(SUCCEEDED(result)&&SUCCEEDED(d->EndScene()));
+                bool lit=false;
+                sample(d,hidden?"build/flycam/wind-hidden.bgra":"build/flycam/wind-visible.bgra",&lit);
+                assert(lit!=hidden);
+            }
+            SendMessageW(r->window,WM_KEYDOWN,'J',0);
+            SendMessageW(r->window,WM_KEYUP,'J',0);
+            assert(r->flight.invisible);
+            saved->Apply();
+        }
+        r->elementFrames=1;
+        float strip[42][5]{};
+        assert(r->hideDraw(true,false,{D3DPT_TRIANGLESTRIP,40,strip,20}));
+        assert(r->hideDraw(false,false));
+        ++game.foreignDepth;assert(!r->hideDraw(false,false));--game.foreignDepth;
+        auto distant=hand;distant._41+=6;d->SetTransform(D3DTS_WORLD,&distant);
+        assert(!r->hideDraw(false,false));d->SetTransform(D3DTS_WORLD,&hand);
+        ++tested;
+    }
+    fclose(list);assert(tested);
+    printf("PASS %u elemental textures, native fans, ribbons and foreign actors\n",tested);
 }
 static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     HWND w=CreateWindowW(L"STATIC",L"FlyCam",WS_OVERLAPPEDWINDOW,0,0,800,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -195,6 +273,7 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
             assert(r->hideDraw(false,false)==(kind!=1));
         }
         ++game.foreignDepth;assert(!r->hideDraw(false,false));--game.foreignDepth;
+        if(!ex&&!msaa)elementalLayers(d,r,hand);
         hand._41+=4;d->SetTransform(D3DTS_WORLD,&hand);assert(!r->hideDraw(false,false));
         d->SetTransform(D3DTS_WORLD,&identity);d->SetTexture(0,nullptr);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);game.detach();game.player=nullptr;

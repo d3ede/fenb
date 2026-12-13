@@ -43,7 +43,9 @@ for (const [,type,parent,body] of definitions) {
       if (flycam) {
         if(device && /^Draw(Indexed)?Primitive(UP)?$/.test(name)) {
           const up=name.endsWith('UP'), indexed=name.includes('Indexed');
-          const particle=indexed?'{}':up?`{${names.slice(0,4).join(',')}}`:
+          const particle=name==='DrawIndexedPrimitiveUP'?
+            `{${names[0]},${names[3]},${names[6]},${names[7]},${names[4]},${names[5]},${names[1]},${names[2]}}`:
+            indexed?'{}':up?`{${names.slice(0,4).join(',')}}`:
             `{${names[0]},${names[2]},nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{${names.slice(0,3).join(',')}}}`;
           before += `if(runtime_->active && runtime_->hideDraw(${up},${indexed},${particle}))return D3D_OK; `;
           if(name==='DrawPrimitive') {

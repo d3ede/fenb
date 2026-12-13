@@ -91,6 +91,7 @@ void Runtime::resume() {
 void Runtime::beforeReset() {
     if(ending){stop();return;}
     suspend();
+    elementFrames=0;
     releaseCapture();text.out();uploaded[0]=0;
     changedProjection=world=hud=false;
 }
@@ -118,6 +119,7 @@ void Runtime::stop() {
             device->SetTransform(D3DTS_PROJECTION,&originalProjection);
         changedProjection=false;
     }
+    elementFrames=0;
     releaseCapture();text.out();uploaded[0]=0;
     world=hud=validCapture=false;
 }
@@ -169,7 +171,7 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
                 f.clean=!f.clean;
                 r.syncCleanFrame();r.validCapture=false;
                 break;
-            case 'J': f.invisible=!f.invisible;break;
+            case 'J': f.invisible=!f.invisible;r.elementFrames=0;break;
             case 'V': f.smooth=!f.smooth;break;
             case 'Z':case 'X':
                 f.direction=int(r.held['X'])-int(r.held['Z']);
@@ -227,6 +229,7 @@ void Runtime::present(IDirect3DSwapChain9 *chain) {
         if(SetWindowSubclass(cp.hFocusWindow,input,UINT_PTR(this),DWORD_PTR(this)))window=cp.hFocusWindow;
     }
     if(!active)return;
+    if(elementFrames)--elementFrames;
     if(game.owner==this)game.finishFrame();
     if(game.owner!=this||!game.live()||!*game.camera||at<void **>(*game.camera,0)!=game.cameraTable||
        game.cameraTable[1]!=reinterpret_cast<void *>(&view)){stop();return;}
