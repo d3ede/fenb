@@ -1,5 +1,9 @@
 #pragma once
+#ifdef FLYCAM_MODULE
+#include "flycam/runtime.hpp"
+#else
 #include "runtime.hpp"
+#endif
 
 void WrapObject(REFIID iid, void** object, IUnknown* owner = nullptr);
 IUnknown* UnwrapUnknown(IUnknown* object);

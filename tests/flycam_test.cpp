@@ -1,0 +1,164 @@
+#include "flycam/client.hpp"
+#include "proxy.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace flycam;
+static void motion() {
+    for(int fps:{30,60,144,240}) {
+        Flight f;assert(f.start({1,1,1},{1,1,2}));
+        for(int i=0;i<fps;i++)f.tick(1.f/fps,0,0,1,false,0);
+        assert(std::abs(f.eye.z-9)<.001f);
+        f.smooth=true;
+        for(int i=0;i<fps;i++)f.tick(1.f/fps,0,1,0,true,0);
+        assert(std::abs(f.eye.y-(1+32*(1-.115f*(1-std::exp(-1/.115f)))))<.002f);
+        f.mouse(100,99999);f.tick(.01f,0,0,0,false,0);
+        assert(f.pitch<0&&f.pitch>f.tilt&&f.yaw>0&&f.yaw<f.aim);
+        for(int i=0;i<fps*5;i++)f.tick(1.f/fps,0,0,0,false,1);
+        assert(f.speed==128);
+        for(int i=0;i<fps*5;i++)f.tick(1.f/fps,0,0,0,false,-1);
+        assert(f.speed==.25f);
+        f.nativeFov=65;f.wheel(80,true,false);assert(f.fov==15);
+        f.wheel(-90,true,false);assert(f.fov==110);f.wheel(0,true,true);assert(!f.fov);
+        f.wheel(90,false,false);assert(f.sensitivity==5);f.wheel(0,false,true);assert(f.sensitivity==1);
+    }
+    puts("PASS flight, 30-240 fps, acceleration, limits, damping, wheel reset");
+}
+static bool receivedView=false;
+static void __thiscall fakeView(void *camera,void *,void *) {
+    auto eye=at<Vec>(camera,4),look=at<Vec>(camera,0x90);
+    receivedView=eye.x==4&&eye.y==9&&eye.z==12&&look.z==13&&game.vectors[1]==9;
+}
+static void binding(const wchar_t *path) {
+    auto h=LoadLibraryExW(path,nullptr,DONT_RESOLVE_DLL_REFERENCES);
+    assert(h&&game.discover(h));
+    Runtime r(nullptr);
+    alignas(16) BYTE actor[0x700]{},fx[0x700]{},cam[0x200]{},wnd[0x2400]{};
+    void *player=actor,*camera=cam,*panel=wnd;
+    game.player=&player;game.camera=&camera;game.panel=&panel;
+    at<void *>(actor,0x16c)=wnd;
+    at<void **>(cam,0)=game.cameraTable;
+    at<Vec>(cam,0x90)={0,0,1};
+    at<DWORD>(actor,0x2d4)=100;
+    at<DWORD>(fx,0x170)=3;at<DWORD>(fx,0x5f8)=101;
+    assert(hidden(actor,actor)&&!hidden(fx,actor));
+    at<DWORD>(fx,0x5fc)=100;assert(hidden(fx,actor));
+    at<DWORD>(wnd,game.layout.autoAttack)=1;
+    game.keys['C']=1;
+    auto previous=game.cameraTable[1];
+    supported=true;
+    assert(game.attach(&r));
+    assert(!game.keys['C']&&!at<DWORD>(wnd,game.layout.autoAttack)&&at<DWORD>(wnd,game.layout.command)==UINT32_MAX);
+    assert(game.cameraTable[1]==reinterpret_cast<void *>(&view));
+    for(auto [table,original]:game.actors)assert(table[9]==reinterpret_cast<void *>(&render));
+    game.transform=&fakeView;
+    r.flight.eye={4,9,12};
+    view(cam,nullptr,nullptr,wnd);
+    assert(receivedView&&at<Vec>(cam,4).y==0&&at<Vec>(cam,0x90).z==1);
+    game.detach();
+    assert(game.cameraTable[1]==previous);
+    for(auto [table,original]:game.actors)assert(table[9]==reinterpret_cast<void *>(original));
+    printf("PASS camera, native input, self and attached effects, %u render callbacks restored\n",unsigned(game.actors.size()));
+    supported=false;FreeLibrary(h);
+}
+static DWORD sample(IDirect3DDevice9 *d,const char *name) {
+    Com<IDirect3DSurface9> back,cpu;
+    assert(SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out())));
+    D3DSURFACE_DESC info{};back->GetDesc(&info);
+    assert(SUCCEEDED(d->CreateOffscreenPlainSurface(800,600,info.Format,D3DPOOL_SYSTEMMEM,cpu.out(),nullptr)));
+    Com<IDirect3DSurface9> resolved;
+    if(info.MultiSampleType) {
+        assert(SUCCEEDED(d->CreateRenderTarget(800,600,info.Format,D3DMULTISAMPLE_NONE,0,FALSE,resolved.out(),nullptr)));
+        assert(SUCCEEDED(d->StretchRect(back,nullptr,resolved,nullptr,D3DTEXF_NONE)));
+    }
+    assert(SUCCEEDED(d->GetRenderTargetData(resolved.p?resolved.p:back.p,cpu)));
+    D3DLOCKED_RECT lock{};
+    assert(SUCCEEDED(cpu->LockRect(&lock,nullptr,D3DLOCK_READONLY)));
+    DWORD pixel=reinterpret_cast<DWORD *>(lock.pBits)[0]&0xffffff;
+    if(name) {
+        auto *file=fopen(name,"wb");assert(file);
+        for(int i=0;i<100;i++)fwrite(static_cast<BYTE *>(lock.pBits)+lock.Pitch*i,4,800,file);
+        fclose(file);
+    }
+    cpu->UnlockRect();
+    return pixel;
+}
+static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
+    HWND w=CreateWindowW(L"STATIC",L"FlyCam",WS_OVERLAPPEDWINDOW,0,0,800,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    assert(w);
+    IDirect3D9 *factory=nullptr;
+    if(ex) {
+        IDirect3D9Ex *p=nullptr;assert(SUCCEEDED(Direct3DCreate9Ex(D3D_SDK_VERSION,&p)));factory=p;
+    } else factory=Direct3DCreate9(D3D_SDK_VERSION);
+    if(fenb) {
+        auto wrap=GetProcAddress(fenb,ex?"FlyffMod_WrapDirect3D9Ex":"FlyffMod_WrapDirect3D9");assert(wrap);
+        reinterpret_cast<void(WINAPI *)(IDirect3D9 **)>(wrap)(&factory);
+    }
+    if(ex){auto p=static_cast<IDirect3D9Ex *>(factory);Adopt(&p,nullptr);factory=p;}
+    else Adopt(&factory,nullptr);
+    D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow=w;pp.BackBufferWidth=800;pp.BackBufferHeight=600;pp.BackBufferFormat=D3DFMT_X8R8G8B8;
+    pp.EnableAutoDepthStencil=TRUE;pp.AutoDepthStencilFormat=D3DFMT_D16;
+    if(msaa)pp.MultiSampleType=D3DMULTISAMPLE_4_SAMPLES;
+    IDirect3DDevice9 *d=nullptr;
+    if(ex) {
+        IDirect3DDevice9Ex *p=nullptr;
+        assert(SUCCEEDED(static_cast<IDirect3D9Ex *>(factory)->CreateDeviceEx(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,nullptr,&p)));
+        d=p;
+    } else assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&d)));
+    Runtime *r=RuntimeFor(d);assert(r);
+    r->active=true;
+    auto key=[&](UINT msg,WPARAM key,LPARAM data=0){return Runtime::input(w,msg,key,data,0,DWORD_PTR(r));};
+    key(WM_KEYDOWN,'V');key(WM_KEYDOWN,'V',1<<30);assert(r->flight.smooth);
+    key(WM_KEYDOWN,'J');assert(r->flight.invisible);
+    key(WM_KEYDOWN,'H');assert(r->flight.clean);
+    key(WM_KEYDOWN,VK_CONTROL);key(WM_MOUSEWHEEL,MAKEWPARAM(0,120));
+    assert(r->flight.sensitivity>1&&r->ctrlWheel);key(WM_MBUTTONDOWN,0);assert(r->flight.sensitivity==1);
+    key(WM_KEYUP,VK_CONTROL);assert(!r->ctrlWheel);
+    key(WM_SYSKEYDOWN,VK_MENU);r->flight.nativeFov=70;
+    key(WM_MOUSEWHEEL,MAKEWPARAM(0,120));assert(r->flight.fov==68);
+    key(WM_MBUTTONDOWN,0);assert(r->flight.fov==0);key(WM_SYSKEYUP,VK_MENU);
+    D3DMATRIX m{};m._11=1.5;m._22=2;m._33=1;m._34=1;m._43=-.1f;
+    r->flight.fov=60;d->SetTransform(D3DTS_PROJECTION,&m);
+    D3DMATRIX out{};d->GetTransform(D3DTS_PROJECTION,&out);
+    assert(std::abs(out._22-std::sqrt(3.f))<.001f&&out._43==m._43);
+    assert(SUCCEEDED(d->BeginScene()));
+    d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff29374b,1,0);
+    float tri[9]={0,0,5,0,1,5,1,0,5};
+    d->SetFVF(D3DFVF_XYZ);d->SetRenderState(D3DRS_ZENABLE,TRUE);d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,tri,12);
+    assert(r->world);
+    d->SetFVF(D3DFVF_XYZRHW);d->SetRenderState(D3DRS_ZENABLE,FALSE);
+    float hud[12]={};d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,hud,16);
+    assert(r->hud&&r->validCapture);
+    d->EndScene();
+    auto color=sample(d,nullptr);
+    // Mimic an unrelated late overlay drawn through a different device path.
+    r->device->Clear(0,nullptr,D3DCLEAR_TARGET,0xff123456,1,0);
+    assert(sample(d,nullptr)==0x123456);
+    r->restore();
+    assert(sample(d,nullptr)==color);
+    key(WM_KEYDOWN,'H');r->flight.nativeFov=60;r->show();r->drawText();
+    assert(sample(d,ex?"build/flycam/ex.bgra":"build/flycam/base.bgra")==color);
+    key(WM_KEYDOWN,'W');
+    key(WM_SYSKEYDOWN,'C',1<<29);
+    assert(!r->active&&r->swallowC);
+    key(WM_SYSKEYDOWN,'C',(1<<29)|(1<<30));assert(!r->active);
+    key(WM_SYSKEYUP,'C');assert(!r->swallowC);
+    key(WM_KEYUP,'W');assert(!r->held['W']);
+    d->GetTransform(D3DTS_PROJECTION,&out);assert(out._22==2);
+    assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr)));
+    assert(r->window==w);
+    r->active=true;
+    SendMessageW(w,WM_KILLFOCUS,0,0);assert(!r->active);
+    d->Release();factory->Release();DestroyWindow(w);
+    printf("PASS DX9%s FENB=%d MSAA=%d, projection, toggles, independent overlay removal and indicator\n",ex?"Ex":"",bool(fenb),msaa);
+}
+int wmain(int argc,wchar_t **argv) {
+    motion();
+    if(argc>1&&*argv[1])binding(argv[1]);
+    graphics(false,nullptr);graphics(true,nullptr);graphics(false,nullptr,true);
+    auto fenb=LoadLibraryW(L"build/flycam/FENB.dll");
+    if(fenb){graphics(false,fenb);graphics(true,fenb);graphics(true,fenb,true);}
+    return 0;
+}

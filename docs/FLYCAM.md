@@ -1,0 +1,29 @@
+# FlyCam
+
+FlyCam is an optional, separate camera mod for the supported Windows x86 DirectX 9 Homesickness client. It uses [flyff-modloader](https://github.com/d3ede/flyff-modloader/releases) factory-filter ABI v1 (baseline f1). Install the loader separately. Copy only `mods/flycam.dll` into the client's `mods` directory. Keep the loader's root `d3d9.dll` and any other mods in place. FlyCam can run independently of FENB. Remove the DLL with the game closed to uninstall.
+
+Start in the world with the character idle and the game window focused.
+
+| Input | Action |
+| --- | --- |
+| Alt + C | Enter or leave free flight |
+| Mouse | Look around without holding a button |
+| W / S, A / D | Move along the view direction and strafe |
+| Ctrl / Space | Descend / ascend |
+| Shift | Hold for four times the current speed |
+| Z / X | Slow down / speed up, hold to repeat. Base range 0.25–128 world units per second |
+| Alt + wheel / middle click | Adjust vertical field of view from 15° to 110° / restore the game projection |
+| Ctrl + wheel / middle click | Adjust mouse sensitivity from 0.1× to 5× / reset to 1× |
+| V | Toggle cinematic easing for movement and rotation |
+| H | Toggle a clean frame, including the FlyCam indicator |
+| J | Toggle the local character and recognized linked effects |
+
+Hold the same modifier for the wheel and the middle-click reset. The white indicator appears briefly after a change. A filled circle marks an active toggle. Flight ends on focus loss, device reset or a player or world change. It starts with fresh settings each time.
+
+FlyCam consumes keyboard and mouse messages in flight, clears the client's held input and cancels pending local commands and auto-attack. World updates continue. Previously accepted actions, server events and movement already in progress can still occur. The available scenery depends on the client's loaded area. Detached effects without a player association can remain visible.
+
+Clean view copies the completed scene at the first qualifying HUD draw and restores it before presentation. It can remove later game overlays drawn into the same backbuffer. External overlays or layers inserted after that restore can remain. Matching render targets require one extra backbuffer-sized GPU allocation while clean view is active.
+
+## Development
+
+Run `./build-flycam.ps1 -Tests` with the local portable LLVM-MinGW compiler and Node.js. The module is written to `dist/flycam/mods/flycam.dll`. Add `-NativeTestImage` with a disposable copy of a supported executable to check native bindings and restoration without starting the game. For combined graphics tests, place a test copy of FENB.dll in `build/flycam`. All generated proxies and test data stay in ignored directories. The module leaves unsupported hosts untouched.
