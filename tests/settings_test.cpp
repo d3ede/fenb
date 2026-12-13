@@ -11,6 +11,36 @@
     } while (0)
 int main() {
     {
+        const wchar_t *path = L"build/v20-settings.ini";
+        constexpr char original[] = "; personal notes\r\n[General]\r\nlanguage=ru\r\n"
+            "[WaterFX]\r\nwater=0\r\n[SceneFX]\r\nao_strength=1.5\r\nshadow_strength=1.2\r\n"
+            "[Custom]\r\nkeep_this=1";
+        FILE *legacy = _wfopen(path, L"wb");
+        CHECK(legacy && fputs(original, legacy) >= 0 && fclose(legacy) == 0);
+        CHECK(Settings::upgradeConfig(path));
+        Settings upgraded, shipped;
+        CHECK(upgraded.load(path) && shipped.load(L"config/FENB.ini"));
+        CHECK(upgraded.language == Language::Russian && !upgraded.water && upgraded.aoStrength == 1.5f);
+        CHECK(upgraded.waterV2 == shipped.waterV2 && upgraded.aoGrassStrength == shipped.aoGrassStrength);
+        CHECK(upgraded.shadowFX == shipped.shadowFX && upgraded.shadowLightDistance == shipped.shadowLightDistance);
+        CHECK(upgraded.shadowStrength == 1.2f);
+        auto readIni = [path] {
+            char bytes[2048]{};
+            FILE *file = _wfopen(path, L"rb");
+            if (!file) return std::string{};
+            const auto length = fread(bytes, 1, sizeof(bytes), file);
+            fclose(file);
+            return std::string(bytes, length);
+        };
+        auto text = readIni();
+        CHECK(text.starts_with("; personal notes\r\n") && text.ends_with("[Custom]\r\nkeep_this=1"));
+        CHECK(text.find("[WaterFX]\r\nwater=0\r\nwater_v2=0\r\n") != text.npos);
+        CHECK(text.find("ao_grass_strength=0.25\r\n") != text.npos);
+        CHECK(Settings::upgradeConfig(path) && readIni() == text);
+        CHECK(DeleteFileW(path));
+        CHECK(!Settings::upgradeConfig(path) && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
+    }
+    {
         Settings section;
         section.enabled = false;
         section.unlockFps = true;

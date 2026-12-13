@@ -19,7 +19,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 
 **[Releases](https://github.com/d3ede/fenb/releases)** · [Effects](#effects-in-action) · [Comparisons](#in-game-comparisons) · [Installation](#installation) · [Hotkeys](#hotkeys) · [Report an issue](https://github.com/d3ede/fenb/issues)
 
-**New in 2.0a** · Snowdrifts and trails, richer vegetation, character lighting, improved paving reflections and optional updates through flyff-modloader. [Release notes](docs/releases/2.0a.md).
+**New in 2.1a** · WaterFX 2.0, dynamic sun and moon shadows, a redesigned SkyFX day/night cycle and four hardware profiles. [Release notes](docs/releases/2.1a.md).
 
 </div>
 
@@ -41,7 +41,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 | **Time & weather** | Live time-of-day controls, freeze time and clear/rain/snow with adjustable intensity on the supported Homesickness client. Time works with image effects disabled. Switch either override off to follow the game. |
 | **ShadowFX** | Dynamic sun and moon shadows for scenery, characters and monsters. Set shadow and lighting distances independently. Adjust strength, softness and light tint under Image → ShadowFX. Scenery and characters have separate switches and length controls. ShadowFX replaces the game's projected shadows on supported surfaces. Off by default. |
 | **WaterFX** | WaterFX 2.0 combines scenery reflections, depth-based transparency and subtle caustics. Running leaves a short wake, and landings create a wider ripple with spray. Coral Island, Azria and Kronna also have coastal waves and shoreline foam. Turn it off to restore manual wave, refraction and SSR controls. |
-| **Surface reflections** | Polished paving and stone with captured sky, directional highlights and adjustable strength, roughness and distance. High scene quality adds a mirrored view of rigid scenery on one paving level. Other surfaces use screen-space reflections. Grass stays matte. |
+| **Surface reflections** | Polished paving and stone with captured sky, directional highlights and adjustable strength, roughness and distance. High scene quality can mirror rigid scenery on the street and on a raised paving level in the same scene. Remaining surfaces use screen-space reflections. Grass stays matte. |
 | **Rain puddles** | Optional gradual rain accumulation and drying on recognized, nearly level paving, grass and soil. World-anchored irregular pools, captured sky and screen-space object reflections, and rain rings. Separate coverage by material, size, reflection strength and fill/dry times. Unknown textures and snow are excluded; sheltered ground cannot be detected. Off by default. |
 | **Particle processing** | Optional color, intensity, soft edges and local glow for recognized world particles, with detailed texture reconstruction, native blending and enhanced recognized world-light curtains. Smooth glow joins supported refinement trails into drifting mist. Supported flying boards have five trail styles and five separate particle shapes. Armor, weapon, board trail and board particle colors each have a hue wheel, RGB and HEX inputs. The game effects are the defaults. Particle processing and detailed effect quality are off by default. |
 | **Antialiasing** | FXAA, SMAA and hardware MSAA where supported. |
@@ -50,7 +50,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 | **Optimization** | Faster submission of native particle quads and cached resource lookups. Optional shop-sign and native effect filters, plus separate visibility switches and 1–200% draw-distance controls for other players, monsters and pets. 100% keeps native distance, your character and peaceful NPCs stay visible, and gameplay keeps running. |
 | **Profiles** | Four built-in profiles. Both high-end variants use WaterFX 2.0, ShadowFX and surface reflections. Mid-range reduces grass density, drawing distances and reflection resolution. Low-end uses FXAA and lighter water, with dense grass, SSAO and ShadowFX disabled. All four keep the lightning trail and native skate particles. Armor and weapon colors stay native unless customized manually. |
 | **In-game controls** | Grouped navigation and a dedicated settings pane in English, Russian, Spanish and Brazilian Portuguese. Inactive effect names stay readable, with status indicators, individual switches, numeric inputs and parameter resets. Small windows use a section dropdown. Tahoma typography, muted violet accents and the optional compact cursor are retained. FPS unlock and background activity stay together in the footer and remain independent between running clients. Processing preserves the game HUD. |
-| **Automatic updates** | Optional background downloads through flyff-modloader f2. The loader applies updates on the next launch and restores the previous DLL if the new one fails to load. |
+| **Automatic updates** | Optional background downloads through flyff-modloader f2. The loader applies updates on the next launch and restores the previous DLL if the new one fails to load. FENB 2.1a adds the new keys to the existing INI when it starts. |
 
 ## Effects in action
 
@@ -125,13 +125,13 @@ Three water configurations in the same scene, showing different surface color an
 
 ## Installation
 
-### FENB 2.0a
+### FENB 2.1a
 
 Requires Windows and a 32-bit DirectX 9 Flyff client. Install [flyff-modloader](https://github.com/d3ede/flyff-modloader/releases) separately. The minimum verified version is f1 for graphics filtering. Choose [f2](https://github.com/d3ede/flyff-modloader/releases/tag/f2) for automatic updates.
 
 1. Close all game clients. Place the loader's `d3d9.dll` beside `Neuz.exe`.
-2. Download **[FENB-2.0a-win32.zip](https://github.com/d3ede/fenb/releases/download/v2.0a/FENB-2.0a-win32.zip)**. Copy `mods/FENB.dll` into the game's `mods/` folder and keep FENB's `LICENSES.txt` in the game root.
-3. For a new installation, copy `FENB.ini` beside `Neuz.exe`. When upgrading, keep your existing INI and `FENB-presets/`.
+2. Download **[FENB-2.1a-win32.zip](https://github.com/d3ede/fenb/releases/download/v2.1a/FENB-2.1a-win32.zip)**. Copy `mods/FENB.dll` into the game's `mods/` folder and keep FENB's `LICENSES.txt` in the game root.
+3. For a new installation, copy `FENB.ini` beside `Neuz.exe`. When upgrading, keep your existing INI and `FENB-presets/`. FENB adds missing WaterFX 2.0, grass SSAO and ShadowFX keys to the INI on launch, preserving your existing values.
 4. Launch the game and press **Shift + Enter** to open the panel.
 
 **Migrating from [1.0a](https://github.com/d3ede/fenb/releases/tag/v1.0a) or earlier** requires these manual steps once. In step 1, replace the old FENB proxy with the loader. If another tool owns the root `d3d9.dll`, check compatibility before replacing it.

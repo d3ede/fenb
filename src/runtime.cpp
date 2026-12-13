@@ -49,6 +49,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
         streamParticleFans_=(creation.BehaviorFlags & (D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE|
             D3DCREATE_HARDWARE_VERTEXPROCESSING))==D3DCREATE_HARDWARE_VERTEXPROCESSING;
     configPath = ModuleDirectory() + L"FENB.ini";
+    Settings::upgradeConfig(configPath);
     settings.load(configPath);
     grass_->beginFrame(settings.enabled&&settings.hasGroundCover());
     recognizeProfile();

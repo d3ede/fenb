@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <span>
+#include <string_view>
 
 void Settings::resetColor() {
     const Settings d;
@@ -160,6 +162,102 @@ void Settings::resetSceneSection(int group) {
 #include "scene_settings.inc"
 #undef SCENE_BOOL
 #undef SCENE_FLOAT
+}
+
+namespace {
+struct ConfigFile {
+    HANDLE handle;
+    ~ConfigFile() { close(); }
+    bool valid() const { return handle != INVALID_HANDLE_VALUE; }
+    void close() {
+        if (valid()) CloseHandle(handle);
+        handle = INVALID_HANDLE_VALUE;
+    }
+};
+
+std::string_view TrimIni(std::string_view text) {
+    auto start = text.find_first_not_of(" \t\r");
+    if (start == text.npos) return {};
+    return text.substr(start, text.find_last_not_of(" \t\r") - start + 1);
+}
+
+bool AddMissingIniKeys(std::string &ini, std::string_view section, std::span<const std::string_view> defaults) {
+    std::string_view text(ini);
+    auto newline = text.find("\r\n") != text.npos ? "\r\n" : "\n";
+    bool inSection = false;
+    auto insertAt = text.npos;
+    std::vector<std::string_view> keys;
+    for (size_t start = text.starts_with("\xef\xbb\xbf") ? 3 : 0; start < text.size();) {
+        auto end = text.find('\n', start);
+        auto line = TrimIni(text.substr(start, end == text.npos ? end : end - start));
+        if (line.starts_with('[')) {
+            inSection = line == section;
+            if (inSection) insertAt = end == text.npos ? text.size() : end + 1;
+        } else if (auto equals = line.find('='); equals != line.npos) {
+            // Settings::load accepts keys independent of section, including duplicates.
+            keys.push_back(TrimIni(line.substr(0, equals)));
+        }
+        if (end == text.npos) break;
+        start = end + 1;
+        if (inSection) insertAt = start;
+    }
+
+    std::string additions;
+    for (auto entry : defaults) {
+        auto key = entry.substr(0, entry.find('='));
+        if (std::find(keys.begin(), keys.end(), key) != keys.end()) continue;
+        additions += entry;
+        additions += newline;
+    }
+    if (additions.empty()) return false;
+    if (insertAt == text.npos) {
+        insertAt = text.size();
+        additions.insert(0, std::string(newline) + std::string(section) + newline);
+    }
+    if (insertAt && text[insertAt - 1] != '\n') additions.insert(0, newline);
+    ini.insert(insertAt, additions);
+    return true;
+}
+} // namespace
+
+bool Settings::upgradeConfig(const std::wstring &path) {
+    ConfigFile original{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (!original.valid()) return false;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(original.handle, &size) || size.QuadPart > 256 * 1024) return false;
+    std::string ini(static_cast<size_t>(size.QuadPart), '\0');
+    DWORD read = 0;
+    if (!ReadFile(original.handle, ini.data(), static_cast<DWORD>(ini.size()), &read, nullptr) ||
+        read != ini.size() || ini.find('\0') != ini.npos) return false;
+
+    constexpr std::string_view water[] = {"water_v2=0"};
+    constexpr std::string_view scene[] = {"ao_grass_strength=0.25", "shadow_fx=0", "shadow_detailed=0",
+        "shadow_strength=.92", "shadow_softness=.78", "shadow_distance=44", "shadow_light_distance=110",
+        "shadow_lighting=.72", "shadow_world=1", "shadow_world_length=1", "shadow_actors=1", "shadow_actor_length=1"};
+    bool addWater = AddMissingIniKeys(ini, "[WaterFX]", water);
+    bool addScene = AddMissingIniKeys(ini, "[SceneFX]", scene);
+    if (!addWater && !addScene) return true;
+
+    // Share the temporary filename with save(), so two running clients cannot commit over each other.
+    auto temp = path + L".tmp";
+    ConfigFile output{CreateFileW(temp.c_str(), GENERIC_WRITE, FILE_SHARE_DELETE, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (!output.valid()) return false;
+    BY_HANDLE_FILE_INFORMATION before{}, current{};
+    ConfigFile target{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    DWORD written = 0;
+    bool ready = target.valid() && GetFileInformationByHandle(original.handle, &before) &&
+        GetFileInformationByHandle(target.handle, &current) && before.dwVolumeSerialNumber == current.dwVolumeSerialNumber &&
+        before.nFileIndexHigh == current.nFileIndexHigh && before.nFileIndexLow == current.nFileIndexLow &&
+        WriteFile(output.handle, ini.data(), static_cast<DWORD>(ini.size()), &written, nullptr) &&
+        written == ini.size() && FlushFileBuffers(output.handle);
+    target.close();
+    original.close();
+    if (ready && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(temp.c_str());
+    return false;
 }
 
 bool Settings::load(const std::wstring &path) {

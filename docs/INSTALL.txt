@@ -2,7 +2,7 @@ FENB — flyff-modloader installation / Установка
 
 ENGLISH
 -------
-FENB 2.0a
+FENB 2.1a
 FENB is a graphics mod for Flyff, inspired by ENBSeries. Requires Windows and
 an x86 DirectX 9 Flyff client. Homesickness is the current target; other clients
 and live coexistence with other mods still require verification. Depth effects
@@ -13,7 +13,8 @@ need a supported NVIDIA depth-copy path; unsupported effects remain inactive.
    Loader releases: https://github.com/d3ede/flyff-modloader/releases
 2. Put this build's FENB.dll in mods/. Keep FENB's LICENSES.txt in the game root.
 3. For a new installation copy the shipped FENB.ini to the game root. Preserve
-   an existing FENB.ini and FENB-presets/ there: the mod continues using them.
+   an existing FENB.ini and FENB-presets/ there. On launch, FENB adds missing
+   WaterFX 2.0, grass SSAO and ShadowFX keys and keeps existing values.
 4. Launch normally. Shift + Enter opens the panel; either Shift key works.
    Right Shift + F12 toggles image effects. Ctrl + S saves with the panel open.
 5. Choose English, Русский, Español or Português (Brasil). English is the default.
@@ -35,7 +36,7 @@ may remain. Preserve the modloader while other mods use it.
 
 РУССКИЙ
 -------
-FENB 2.0a
+FENB 2.1a
 FENB — графический мод для Flyff, вдохновлённый ENBSeries. Требуются Windows и
 x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; другие клиенты и
 совместная работа модов в игре ещё требуют проверки. Эффектам глубины нужен
@@ -46,7 +47,8 @@ x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; �
    Релизы загрузчика: https://github.com/d3ede/flyff-modloader/releases
 2. Положите FENB.dll этой сборки в mods/. LICENSES.txt FENB сохраните в корне игры.
 3. Для новой установки скопируйте стандартный FENB.ini в корень игры. Существующие
-   FENB.ini и FENB-presets/ сохраняйте: мод продолжает использовать их там же.
+   FENB.ini и FENB-presets/ сохраните. При запуске FENB добавит недостающие
+   параметры WaterFX 2.0, SSAO для травы и ShadowFX, сохранив текущие значения.
 4. Запустите игру. Shift + Enter открывает панель; работают обе клавиши Shift.
    Правый Shift + F12 переключает эффекты. Ctrl + S сохраняет при открытой панели.
 5. Выберите English, Русский, Español или Português (Brasil). По умолчанию English.

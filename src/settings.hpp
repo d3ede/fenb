@@ -71,6 +71,7 @@ struct Settings {
     bool operator==(const Settings &) const = default;
     void sanitize();
     bool load(const std::wstring &path);
+    static bool upgradeConfig(const std::wstring &path);
     bool save(const std::wstring &path) const;
     void preset(int index);
     int matchingPreset() const;
