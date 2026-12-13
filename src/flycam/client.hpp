@@ -21,6 +21,21 @@ struct Client {
     Runtime *owner=nullptr;
     void *self=nullptr,*scene=nullptr;
     DWORD thread=0;
+    void *pending=nullptr;
+    Vec savedEye{},savedLook{},appliedEye{},appliedLook{};
+    std::array<float,9> savedVectors{};
+    bool inView=false;
+    unsigned foreignDepth=0;
+    void finishFrame() {
+        if(pending && live() && *camera==pending) {
+            auto &eye=at<Vec>(pending,4),&look=at<Vec>(pending,0x90);
+            if(!std::memcmp(&eye,&appliedEye,sizeof(Vec))&&!std::memcmp(&look,&appliedLook,sizeof(Vec))) {
+                eye=savedEye;look=savedLook;
+                std::copy(savedVectors.begin(),savedVectors.end(),vectors);
+            }
+        }
+        pending=nullptr;
+    }
     bool discover(HMODULE module) {
         client_detail::Image image(module);
         auto c=presentation_detail::camera(image);
@@ -63,6 +78,7 @@ struct Client {
     }
     bool attach(Runtime *);
     void detach() {
+        finishFrame();
         changes.clear();
         owner=nullptr;self=scene=nullptr;
     }
@@ -72,17 +88,28 @@ inline bool supported=false;
 
 inline void __fastcall view(void *p,void *,void *d,void *world) {
     auto &g=game;
-    if(!g.live()||p!=*g.camera)return g.transform(p,d,world);
+    if(!g.live()||p!=*g.camera||g.owner->ending||g.inView)return g.transform(p,d,world);
+    g.finishFrame();
     auto &f=g.owner->flight;
     auto &eye=at<Vec>(p,4),&look=at<Vec>(p,0x90);
     auto &quake=at<int>(p,0xe0);
-    const auto oldEye=eye,oldLook=look;
+    g.savedEye=eye;g.savedLook=look;
     const int oldQuake=quake;
-    float old[9];std::copy_n(g.vectors,9,old);
-    eye=f.eye;look=eye+f.forward();quake=0;
-    const Vec values[]={eye,look,f.forward()};
-    std::memcpy(g.vectors,values,sizeof(values));
+    std::copy_n(g.vectors,9,g.savedVectors.begin());
+    g.appliedEye=f.eye;g.appliedLook=f.eye+f.forward();
+    const Vec values[]={g.appliedEye,g.appliedLook,f.forward()};
+    auto publish=[&] {
+        eye=g.appliedEye;look=g.appliedLook;
+        std::memcpy(g.vectors,values,sizeof(values));
+    };
+    publish();quake=0;
+    g.inView=true;
     g.transform(p,d,world);
+    g.inView=false;
+    quake=oldQuake;
+    // The sky, visibility and reflection passes read the pose after Transform.
+    // Keep it published until Present, including when a camera adapter ran.
+    publish();g.pending=p;
     // Some views reuse the projection instead of setting it each frame.
     if(f.fov||g.owner->changedProjection) {
         D3DMATRIX m{},out{};
@@ -91,8 +118,6 @@ inline void __fastcall view(void *p,void *,void *d,void *world) {
             if(selected!=&m)g.owner->device->SetTransform(D3DTS_PROJECTION,selected);
         }
     }
-    eye=oldEye;look=oldLook;quake=oldQuake;
-    std::copy_n(old,9,g.vectors);
 }
 inline bool hidden(void *object,void *self) {
     if(object==self)return true;
@@ -101,9 +126,16 @@ inline bool hidden(void *object,void *self) {
     return id && id!=UINT32_MAX && (at<DWORD>(object,0x5f8)==id||at<DWORD>(object,0x5fc)==id);
 }
 inline void __fastcall render(void *p,void *,void *device) {
-    if(game.live()&&game.owner->flight.invisible&&hidden(p,game.self))return;
+    const bool hiding=game.live()&&!game.owner->ending&&game.owner->flight.invisible;
+    if(hiding&&hidden(p,game.self))return;
     const auto it=game.actors.find(at<void **>(p,0));
-    if(it!=game.actors.end())it->second(p,device);
+    if(it==game.actors.end())return;
+    // Never use proximity to hide gear submitted by another identified actor.
+    const bool foreign=hiding&&(at<DWORD>(p,0x170)==5 ||
+        (at<DWORD>(p,0x170)==3 && at<DWORD>(p,0x5f8) && at<DWORD>(p,0x5f8)!=UINT32_MAX));
+    if(foreign)++game.foreignDepth;
+    it->second(p,device);
+    if(foreign)--game.foreignDepth;
 }
 inline bool Client::attach(Runtime *r) {
     if(owner||!supported||!*player||!*panel||!*camera||at<void **>(*camera,0)!=cameraTable)return false;

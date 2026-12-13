@@ -1,6 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include "flight.hpp"
+#include "draw_call.hpp"
 #include <array>
 #include <chrono>
 #include <commctrl.h>
@@ -15,8 +16,15 @@ struct Runtime {
     flycam::Flight flight;
     std::array<bool,256> held{};
     int wheelDelta=0;
-    bool ctrlWheel=false;
-    Clock::time_point descendAfter{};
+    bool wheelZoom=false,ending=false,recenter=false,hardwareCursor=false;
+    unsigned cursorHides=0;
+    void hideCursor();
+    void releaseInput();
+    void requestStop();
+    void syncCleanFrame();
+    bool beginSky(D3DMATRIX &saved);
+    bool equipmentDraw(ParticleDraw draw);
+    void releaseCapture();
     Clock::time_point last{},until{};
     wchar_t caption[128]{},uploaded[128]{};
     Com<IDirect3DTexture9> text;
@@ -31,7 +39,7 @@ struct Runtime {
     void restore();
     void drawText();
     void present(IDirect3DSwapChain9 *chain);
-    bool hideDraw(bool up,bool indexed);
+    bool hideDraw(bool up,bool indexed,ParticleDraw draw={});
     const D3DMATRIX *transform(D3DTRANSFORMSTATETYPE,const D3DMATRIX *,D3DMATRIX &);
     static LRESULT CALLBACK input(HWND,UINT,WPARAM,LPARAM,UINT_PTR,DWORD_PTR);
 };

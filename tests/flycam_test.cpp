@@ -1,5 +1,6 @@
 #include "flycam/client.hpp"
 #include "proxy.hpp"
+#include "scene_tags.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -54,7 +55,13 @@ static void binding(const wchar_t *path) {
     game.transform=&fakeView;
     r.flight.eye={4,9,12};
     view(cam,nullptr,nullptr,wnd);
-    assert(receivedView&&at<Vec>(cam,4).y==0&&at<Vec>(cam,0x90).z==1);
+    assert(receivedView&&at<Vec>(cam,4).y==9&&game.vectors[1]==9);
+    r.flight.yaw=rad*90;view(cam,nullptr,nullptr,wnd);
+    assert(std::abs(game.vectors[6]-1)<.001f);
+    game.finishFrame();
+    assert(at<Vec>(cam,4).y==0&&at<Vec>(cam,0x90).z==1);
+    view(cam,nullptr,nullptr,wnd);at<Vec>(cam,4).y=37;
+    game.finishFrame();assert(at<Vec>(cam,4).y==37);
     game.detach();
     assert(game.cameraTable[1]==previous);
     for(auto [table,original]:game.actors)assert(table[9]==reinterpret_cast<void *>(original));
@@ -107,14 +114,23 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
         d=p;
     } else assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&d)));
     Runtime *r=RuntimeFor(d);assert(r);
+    assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr))&&r->window==w);
     r->active=true;
     auto key=[&](UINT msg,WPARAM key,LPARAM data=0){return Runtime::input(w,msg,key,data,0,DWORD_PTR(r));};
     key(WM_KEYDOWN,'V');key(WM_KEYDOWN,'V',1<<30);assert(r->flight.smooth);
     key(WM_KEYDOWN,'J');assert(r->flight.invisible);
     key(WM_KEYDOWN,'H');assert(r->flight.clean);
     key(WM_KEYDOWN,VK_CONTROL);key(WM_MOUSEWHEEL,MAKEWPARAM(0,120));
-    assert(r->flight.sensitivity>1&&r->ctrlWheel);key(WM_MBUTTONDOWN,0);assert(r->flight.sensitivity==1);
-    key(WM_KEYUP,VK_CONTROL);assert(!r->ctrlWheel);
+    assert(r->flight.sensitivity==1&&r->held[VK_CONTROL]);
+    key(WM_KEYUP,VK_CONTROL);key(WM_KEYDOWN,'R');
+    key(WM_MOUSEWHEEL,MAKEWPARAM(0,120));
+    assert(r->flight.sensitivity>1&&!r->held[VK_CONTROL]);key(WM_MBUTTONDOWN,0);
+    assert(r->flight.sensitivity==1);key(WM_KEYUP,'R');
+    assert(GetPropW(w,L"Flyff.CleanFrame.v1")==r);
+    for(auto button:{VK_PAUSE,VK_SNAPSHOT,VK_CANCEL}) {
+        key(WM_KEYDOWN,button);key(WM_KEYUP,button);
+        assert(!r->held[button]&&r->active&&!r->ending&&r->recenter);r->recenter=false;
+    }
     key(WM_SYSKEYDOWN,VK_MENU);r->flight.nativeFov=70;
     key(WM_MOUSEWHEEL,MAKEWPARAM(0,120));assert(r->flight.fov==68);
     key(WM_MBUTTONDOWN,0);assert(r->flight.fov==0);key(WM_SYSKEYUP,VK_MENU);
@@ -122,6 +138,67 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     r->flight.fov=60;d->SetTransform(D3DTS_PROJECTION,&m);
     D3DMATRIX out{};d->GetTransform(D3DTS_PROJECTION,&out);
     assert(std::abs(out._22-std::sqrt(3.f))<.001f&&out._43==m._43);
+    D3DMATRIX identity{};identity._11=identity._22=identity._33=identity._44=1;
+    d->SetTransform(D3DTS_VIEW,&identity);
+    d->SetFVF(0x142);d->SetRenderState(D3DRS_ZENABLE,FALSE);d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+    r->flight.eye={-20,4,30};
+    for(float yaw:{-.75f,0.f,1.f}) {
+        r->flight.yaw=yaw;r->flight.pitch=.31f;
+        D3DMATRIX saved{},sky{};
+        assert(r->beginSky(saved));d->GetTransform(D3DTS_VIEW,&sky);
+        assert(!sky._41&&!sky._42&&!sky._43);
+        assert(std::abs(sky._13-std::sin(yaw)*std::cos(.31f))<.00001f);
+        const auto cam=r->flight.viewMatrix(false);
+        assert(std::abs(cam._13-sky._13)<.00001f&&std::abs(cam._23-sky._23)<.00001f);
+        d->SetTransform(D3DTS_VIEW,&saved);
+    }
+    // The native panorama is drawn with rotation only. A fixed caller
+    // transform must still produce a different hemisphere after a yaw.
+    {
+        struct Sky {float x,y,z;DWORD color;float u,v;};
+        constexpr DWORD red=0xffee1122,green=0xff11ee22;
+        const Sky vertices[]={{-40,40,10,red,0,0},{0,40,10,red,0,0},{-40,-40,10,red,0,0},{0,-40,10,red,0,0},
+                              {0,40,10,green,0,0},{40,40,10,green,0,0},{0,-40,10,green,0,0},{40,-40,10,green,0,0}};
+        Com<IDirect3DVertexBuffer9> vb;
+        assert(SUCCEEDED(d->CreateVertexBuffer(sizeof(vertices),D3DUSAGE_WRITEONLY,0x142,D3DPOOL_DEFAULT,vb.out(),nullptr)));
+        void *bytes=nullptr;assert(SUCCEEDED(vb->Lock(0,0,&bytes,0)));
+        std::memcpy(bytes,vertices,sizeof(vertices));vb->Unlock();
+        d->SetStreamSource(0,vb,0,sizeof(Sky));d->SetTransform(D3DTS_WORLD,&identity);
+        d->SetRenderState(D3DRS_LIGHTING,FALSE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+        d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+        d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+        r->flight.pitch=0;
+        for(float yaw:{0.f,1.f,0.f}) {
+            r->flight.yaw=yaw;
+            d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0);
+            assert(SUCCEEDED(d->BeginScene()));
+            for(int i:{0,4})assert(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLESTRIP,i,2)));
+            assert(SUCCEEDED(d->EndScene()));
+            D3DMATRIX restored{};d->GetTransform(D3DTS_VIEW,&restored);
+            assert(!std::memcmp(&restored,&identity,sizeof(identity)));
+            auto pixel=sample(d,nullptr);
+            assert(yaw==0 ? (pixel>>16)>((pixel>>8)&255) : (pixel>>16)<((pixel>>8)&255));
+        }
+        d->SetStreamSource(0,nullptr,0,0);
+    }
+    {
+        alignas(16) BYTE actor[0x700]{};
+        void *player=actor;game.self=player;game.player=&player;game.owner=r;game.thread=GetCurrentThreadId();
+        at<Vec>(actor,0x160)={4,0,8};
+        Com<IDirect3DTexture9> tex;
+        assert(SUCCEEDED(d->CreateTexture(4,4,1,0,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,tex.out(),nullptr)));
+        d->SetTexture(0,tex);d->SetFVF(0x102);d->SetRenderState(D3DRS_ZENABLE,TRUE);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+        auto hand=identity;hand._41=4.5f;hand._42=1;hand._43=8;d->SetTransform(D3DTS_WORLD,&hand);
+        for(DWORD kind:{1u,7u,8u,9u,10u}) {
+            tex->SetPrivateData(SfxTag,&kind,4,0);
+            assert(r->hideDraw(false,false)==(kind!=1));
+        }
+        ++game.foreignDepth;assert(!r->hideDraw(false,false));--game.foreignDepth;
+        hand._41+=4;d->SetTransform(D3DTS_WORLD,&hand);assert(!r->hideDraw(false,false));
+        d->SetTransform(D3DTS_WORLD,&identity);d->SetTexture(0,nullptr);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);game.detach();game.player=nullptr;
+    }
     assert(SUCCEEDED(d->BeginScene()));
     d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff29374b,1,0);
     float tri[9]={0,0,5,0,1,5,1,0,5};
@@ -131,6 +208,8 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     d->SetFVF(D3DFVF_XYZRHW);d->SetRenderState(D3DRS_ZENABLE,FALSE);
     float hud[12]={};d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,hud,16);
     assert(r->hud&&r->validCapture);
+    key(WM_KEYDOWN,VK_PAUSE);
+    assert(r->validCapture&&r->hideDraw(true,false));
     d->EndScene();
     auto color=sample(d,nullptr);
     // Mimic an unrelated late overlay drawn through a different device path.
@@ -138,11 +217,11 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     assert(sample(d,nullptr)==0x123456);
     r->restore();
     assert(sample(d,nullptr)==color);
-    key(WM_KEYDOWN,'H');r->flight.nativeFov=60;r->show();r->drawText();
+    key(WM_KEYDOWN,'H');assert(!GetPropW(w,L"Flyff.CleanFrame.v1"));r->flight.nativeFov=60;r->show();r->drawText();
     assert(sample(d,ex?"build/flycam/ex.bgra":"build/flycam/base.bgra")==color);
     key(WM_KEYDOWN,'W');
     key(WM_SYSKEYDOWN,'C',1<<29);
-    assert(!r->active&&r->swallowC);
+    assert(r->ending&&r->swallowC);r->present(nullptr);assert(!r->active);
     key(WM_SYSKEYDOWN,'C',(1<<29)|(1<<30));assert(!r->active);
     key(WM_SYSKEYUP,'C');assert(!r->swallowC);
     key(WM_KEYUP,'W');assert(!r->held['W']);
@@ -150,7 +229,22 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr)));
     assert(r->window==w);
     r->active=true;
-    SendMessageW(w,WM_KILLFOCUS,0,0);assert(!r->active);
+    r->flight.clean=true;r->syncCleanFrame();
+    SendMessageW(w,WM_KILLFOCUS,0,0);
+    assert(r->ending&&!GetPropW(w,L"Flyff.CleanFrame.v1"));r->present(nullptr);assert(!r->active);
+    for(int i=0;i<5;++i){
+        r->active=true;key(WM_KEYDOWN,VK_PAUSE);
+        SendMessageW(w,WM_ACTIVATEAPP,FALSE,0);
+        assert(r->ending);r->present(nullptr);assert(!r->active&&!r->cursorHides);
+    }
+    r->active=true;r->flight.clean=true;r->syncCleanFrame();
+    assert(SUCCEEDED(r->device->CreateRenderTarget(800,600,pp.BackBufferFormat,pp.MultiSampleType,
+        pp.MultiSampleQuality,FALSE,r->capture.out(),nullptr)));
+    r->validCapture=true;
+    key(WM_KEYDOWN,VK_PAUSE);SendMessageW(w,WM_SIZE,SIZE_MINIMIZED,0);
+    assert(r->ending&&r->capture.p);
+    const auto reset=ex?static_cast<IDirect3DDevice9Ex *>(d)->ResetEx(&pp,nullptr):d->Reset(&pp);
+    assert(SUCCEEDED(reset)&&!r->active&&!r->capture.p&&!GetPropW(w,L"Flyff.CleanFrame.v1"));
     d->Release();factory->Release();DestroyWindow(w);
     printf("PASS DX9%s FENB=%d MSAA=%d, projection, toggles, independent overlay removal and indicator\n",ex?"Ex":"",bool(fenb),msaa);
 }

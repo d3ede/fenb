@@ -41,8 +41,18 @@ for (const [,type,parent,body] of definitions) {
     else if (name === 'Release') code = 'return release();';
     else {
       if (flycam) {
-        if(device && /^Draw(Indexed)?Primitive(UP)?$/.test(name))
-          before += `if(runtime_->hideDraw(${name.endsWith('UP')},${name.includes('Indexed')}))return D3D_OK; `;
+        if(device && /^Draw(Indexed)?Primitive(UP)?$/.test(name)) {
+          const up=name.endsWith('UP'), indexed=name.includes('Indexed');
+          const particle=indexed?'{}':up?`{${names.slice(0,4).join(',')}}`:
+            `{${names[0]},${names[2]},nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{${names.slice(0,3).join(',')}}}`;
+          before += `if(runtime_->active && runtime_->hideDraw(${up},${indexed},${particle}))return D3D_OK; `;
+          if(name==='DrawPrimitive') {
+            before+='D3DMATRIX savedView; const bool sky=runtime_->active && runtime_->beginSky(savedView); ';
+            after+='if(sky)real_->SetTransform(D3DTS_VIEW,&savedView); ';
+          }
+        }
+        if(device && name==='ShowCursor')
+          before+=`if(runtime_->active && !runtime_->ending)${names[0]}=FALSE; `;
         if(device && name==='SetTransform')
           before += `D3DMATRIX local{}; ${names[1]}=runtime_->transform(${names[0]},${names[1]},local); `;
         if(device && (name==='Reset'||name==='ResetEx')) before+='runtime_->stop(); ';

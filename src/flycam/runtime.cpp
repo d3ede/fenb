@@ -31,24 +31,65 @@ bool Runtime::start() {
     try {
         if(!game.attach(this)){if(!game.owner)game.detach();return false;}
     } catch(...) {game.detach();return false;}
-    active=true;held.fill(false);wheelDelta=0;ctrlWheel=false;
+    active=true;held.fill(false);wheelDelta=0;wheelZoom=ending=recenter=false;
     last=Clock::now();
     D3DMATRIX projection{};
     if(SUCCEEDED(device->GetTransform(D3DTS_PROJECTION,&projection))&&projection._22>0)
         flight.nativeFov=2*std::atan(1/projection._22)/rad;
     GetCursorPos(&cursor);
     POINT p=center(window);SetCursorPos(p.x,p.y);
-    arrow=SetCursor(nullptr);
+    arrow=GetCursor();
+    hardwareCursor=device->ShowCursor(FALSE)!=FALSE;
+    SetPropW(window,L"Flyff.CameraInput.v1",this);
+    hideCursor();
     show();return true;
 }
-void Runtime::stop() {
-    if(active) {
-        game.neutral();game.detach();
-        if(GetForegroundWindow()==window) {
+void Runtime::hideCursor() {
+    // SetCursor alone loses to the client's next cursor update. Balance
+    // only our own ShowCursor calls on exit, even with other overlays.
+    CURSORINFO info{sizeof(CURSORINFO),0,nullptr,{}};
+    if(!cursorHides || (GetCursorInfo(&info) && (info.flags&CURSOR_SHOWING))) {
+        for(int i=0;i<32 && cursorHides<128;++i) {
+            ++cursorHides;
+            if(ShowCursor(FALSE)<0)break;
+        }
+    }
+    SetCursor(nullptr);
+}
+void Runtime::syncCleanFrame() {
+    if(!window)return;
+    const auto name=L"Flyff.CleanFrame.v1";
+    if(active && !ending && flight.clean)SetPropW(window,name,this);
+    else if(GetPropW(window,name)==this)RemovePropW(window,name);
+}
+void Runtime::releaseInput() {
+    if(window && GetPropW(window,L"Flyff.CameraInput.v1")==this) {
+        RemovePropW(window,L"Flyff.CameraInput.v1");
+        if(GetForegroundWindow()==window && !IsIconic(window)) {
             SetCursorPos(cursor.x,cursor.y);
             SetCursor(arrow);
         }
-        active=false;
+    }
+    while(cursorHides){ShowCursor(TRUE);--cursorHides;}
+    syncCleanFrame();
+}
+void Runtime::requestStop() {
+    if(!active || ending)return;
+    // Activation changes can re-enter a draw, a Reset or Present. Never
+    // release COM objects or touch client camera data from that callback.
+    ending=true;
+    releaseInput();
+}
+void Runtime::releaseCapture() {
+    capture.out();
+    validCapture=false;
+}
+void Runtime::stop() {
+    if(active) {
+        requestStop();
+        if(game.owner==this)game.detach();
+        if(hardwareCursor){device->ShowCursor(TRUE);hardwareCursor=false;}
+        active=ending=false;
     }
     if(changedProjection) {
         D3DMATRIX actual{};
@@ -56,27 +97,28 @@ void Runtime::stop() {
             device->SetTransform(D3DTS_PROJECTION,&originalProjection);
         changedProjection=false;
     }
-    capture.out();text.out();uploaded[0]=0;
+    releaseCapture();text.out();uploaded[0]=0;
     world=hud=validCapture=false;
 }
 LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR id,DWORD_PTR user) {
     auto &r=*reinterpret_cast<Runtime *>(user);
-    if(msg==WM_NCDESTROY||msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!key)) {
-        r.stop();r.swallowC=false;
+    if(msg==WM_NCDESTROY||msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!key)||
+       (msg==WM_ACTIVATE&&LOWORD(key)==WA_INACTIVE)||(msg==WM_SIZE&&key==SIZE_MINIMIZED)) {
+        r.requestStop();r.swallowC=false;
         if(msg==WM_NCDESTROY){RemoveWindowSubclass(w,input,id);r.window=nullptr;}
     }
     const bool press=msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN;
     const bool release=msg==WM_KEYUP||msg==WM_SYSKEYUP;
     const bool first=press&&!(data&(1L<<30));
     if((press||release)&&key=='C'&&(r.swallowC||(press&&((data&(1L<<29))||down(VK_MENU))))) {
-        if(first&&!r.swallowC) {
-            if(r.active)r.stop();else r.start();
+        if(first&&!r.swallowC&&!r.ending) {
+            if(r.active)r.requestStop();else r.start();
         }
         r.swallowC=press;
         return 0;
     }
     if(r.swallowC&&(msg==WM_SYSCHAR||msg==WM_CHAR))return 0;
-    if(!r.active) {
+    if(!r.active||r.ending) {
         // Keys held on exit must not turn into a game command on autorepeat.
         if((press||release)&&key<256&&r.held[key]) {
             if(first)r.held[key]=false;
@@ -84,22 +126,21 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
         }
         return DefSubclassProc(w,msg,key,data);
     }
-    if(msg==WM_SETCURSOR){SetCursor(nullptr);return TRUE;}
+    if(msg==WM_SETCURSOR){r.hideCursor();return TRUE;}
     if(msg==WM_INPUT)return DefWindowProcW(w,msg,key,data);
-    if(msg==WM_SYSKEYDOWN&&key==VK_TAB){r.stop();return DefSubclassProc(w,msg,key,data);}
-    if(press&&key==VK_F4&&down(VK_MENU)){r.stop();return DefSubclassProc(w,msg,key,data);}
+    if(msg==WM_SYSKEYDOWN&&key==VK_TAB){r.requestStop();return DefSubclassProc(w,msg,key,data);}
+    if(press&&key==VK_F4&&down(VK_MENU)){r.requestStop();return DefSubclassProc(w,msg,key,data);}
     auto &f=r.flight;
     if(press||release) {
+        // A system screenshot may swallow the key-up or temporarily warp
+        // the cursor. It is not a movement key or a native game command.
+        if(key==VK_PAUSE||key==VK_SNAPSHOT||key==VK_CANCEL){r.recenter=true;return 0;}
         if(key<256)r.held[key]=press;
-        if(key==VK_CONTROL) {
-            if(first)r.descendAfter=Clock::now()+std::chrono::milliseconds(140);
-            if(release)r.ctrlWheel=false;
-        }
         if(first) {
             switch(key) {
             case 'H':
                 f.clean=!f.clean;
-                if(!f.clean){r.capture.out();r.validCapture=false;}
+                r.syncCleanFrame();r.validCapture=false;
                 break;
             case 'J': f.invisible=!f.invisible;break;
             case 'V': f.smooth=!f.smooth;break;
@@ -115,8 +156,9 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
     }
     if(msg==WM_MOUSEWHEEL||msg==WM_MBUTTONDOWN||msg==WM_MBUTTONDBLCLK) {
         const bool alt=down(VK_MENU)||r.held[VK_MENU];
-        if(alt||down(VK_CONTROL)||r.held[VK_CONTROL]) {
-            r.ctrlWheel=!alt;
+        if(alt||r.held['R']) {
+            if(alt!=r.wheelZoom)r.wheelDelta=0;
+            r.wheelZoom=alt;
             const bool reset=msg!=WM_MOUSEWHEEL;
             r.wheelDelta=reset?0:r.wheelDelta+GET_WHEEL_DELTA_WPARAM(key);
             int steps=r.wheelDelta/WHEEL_DELTA;r.wheelDelta%=WHEEL_DELTA;
@@ -129,7 +171,12 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
     return DefSubclassProc(w,msg,key,data);
 }
 const D3DMATRIX *Runtime::transform(D3DTRANSFORMSTATETYPE state,const D3DMATRIX *m,D3DMATRIX &out) {
-    if(!active||!m||state!=D3DTS_PROJECTION||std::abs(m->_34-1)>.001f||std::abs(m->_44)>.001f||m->_22<=0)return m;
+    if(!active||ending||!m)return m;
+    if(state==D3DTS_VIEW && game.owner==this && game.inView) {
+        out=flight.viewMatrix(false);
+        return &out;
+    }
+    if(state!=D3DTS_PROJECTION||std::abs(m->_34-1)>.001f||std::abs(m->_44)>.001f||m->_22<=0)return m;
     if(changedProjection&&!std::memcmp(m,&adjusted,sizeof(adjusted)))m=&originalProjection;
     originalProjection=*m;
     flight.nativeFov=2*std::atan(1/m->_22)/rad;
@@ -145,6 +192,7 @@ void Runtime::present(IDirect3DSwapChain9 *chain) {
         Com<IDirect3DSwapChain9> main;
         if(FAILED(device->GetSwapChain(0,main.out()))||main.p!=chain)return;
     }
+    if(ending){stop();return;}
     if(!window) {
         D3DDEVICE_CREATION_PARAMETERS cp{};
         if(FAILED(device->GetCreationParameters(&cp))||!cp.hFocusWindow||
@@ -152,14 +200,18 @@ void Runtime::present(IDirect3DSwapChain9 *chain) {
         if(SetWindowSubclass(cp.hFocusWindow,input,UINT_PTR(this),DWORD_PTR(this)))window=cp.hFocusWindow;
     }
     if(!active)return;
-    if(!game.live()||GetForegroundWindow()!=window||*game.camera==nullptr||
+    if(game.owner==this)game.finishFrame();
+    if(game.owner!=this||!game.live()||GetForegroundWindow()!=window||IsIconic(window)||*game.camera==nullptr||
        game.cameraTable[1]!=reinterpret_cast<void *>(&view)){stop();return;}
     game.neutral();
     const auto now=Clock::now();
     const float dt=std::chrono::duration<float>(now-last).count();last=now;
-    POINT p{},c=center(window);SetCursor(nullptr);
-    if(GetCursorPos(&p)&&SetCursorPos(c.x,c.y))flight.mouse(float(p.x-c.x),float(p.y-c.y));
-    const bool descend=held[VK_CONTROL]&&!ctrlWheel&&now>=descendAfter;
+    POINT p{},c=center(window);hideCursor();
+    if(GetCursorPos(&p)&&SetCursorPos(c.x,c.y)&&!recenter&&dt<.25f)
+        flight.mouse(float(p.x-c.x),float(p.y-c.y));
+    recenter=false;
+    const bool descend=held[VK_CONTROL];
+    if(!flight.clean && capture.p)releaseCapture();
     if(flight.tick(dt,held['D']-held['A'],held[VK_SPACE]-descend,held['W']-held['S'],
                    held[VK_SHIFT],held['X']-held['Z']))show();
     restore();

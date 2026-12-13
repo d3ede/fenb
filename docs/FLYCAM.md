@@ -13,16 +13,16 @@ Start in the world with the character idle and the game window focused.
 | Shift | Hold for four times the current speed |
 | Z / X | Slow down / speed up, hold to repeat. Base range 0.25–128 world units per second |
 | Alt + wheel / middle click | Adjust vertical field of view from 15° to 110° / restore the game projection |
-| Ctrl + wheel / middle click | Adjust mouse sensitivity from 0.1× to 5× / reset to 1× |
+| R + wheel / middle click | Adjust mouse sensitivity from 0.1× to 5× / reset to 1× |
 | V | Toggle cinematic easing for movement and rotation |
 | H | Toggle a clean frame, including the FlyCam indicator |
 | J | Toggle the local character and recognized linked effects |
 
-Hold the same modifier for the wheel and the middle-click reset. The white indicator appears briefly after a change. A filled circle marks an active toggle. Flight ends on focus loss, device reset or a player or world change. It starts with fresh settings each time.
+Hold the same modifier for the wheel and the middle-click reset. Ctrl only controls descent. Pause and Print Screen remain available to system screenshot tools. The white indicator appears briefly after a change. A filled circle marks an active toggle. Flight ends on focus loss, device reset or a player or world change. It starts with fresh settings each time.
 
-FlyCam consumes keyboard and mouse messages in flight, clears the client's held input and cancels pending local commands and auto-attack. World updates continue. Previously accepted actions, server events and movement already in progress can still occur. The available scenery depends on the client's loaded area. Detached effects without a player association can remain visible.
+FlyCam consumes keyboard and mouse messages in flight, clears the client's held input and cancels pending local commands and auto-attack. World updates continue. Previously accepted actions, server events and movement already in progress can still occur. The available scenery depends on the client's loaded area. The sky and reflected environment use the flight orientation. Hiding the player also filters known detached equipment effects near the character. Unidentified effects can remain visible, and overlapping unowned effects of the same kind can be hidden.
 
-Clean view copies the completed scene at the first qualifying HUD draw and restores it before presentation. It can remove later game overlays drawn into the same backbuffer. External overlays or layers inserted after that restore can remain. Matching render targets require one extra backbuffer-sized GPU allocation while clean view is active.
+Clean view copies the completed scene at the first qualifying HUD draw and restores it before presentation. It skips subsequent HUD draws on the same target. Cooperating overlays can check the game window properties `Flyff.CleanFrame.v1` (omit UI and indicators) and `Flyff.CameraInput.v1` (leave keyboard, mouse and cursor control to the camera). Treat the values as presence flags only. Other overlays drawn after the restore can remain visible. Matching render targets require one extra backbuffer-sized GPU allocation while clean view is active.
 
 ## Development
 

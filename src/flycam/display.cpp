@@ -1,8 +1,98 @@
-#include "runtime.hpp"
+#include "client.hpp"
+#include "scene_tags.hpp"
+#include "particle_buffer.hpp"
+#include "generated/sfx_catalog.hpp"
 #include <cstdio>
 #include <cstring>
 #include <bcrypt.h>
 #include "generated/overlay_catalog.hpp"
+
+static bool hashBC1(IDirect3DTexture9 *tex,const D3DSURFACE_DESC &info,BYTE *digest) {
+    D3DLOCKED_RECT lock{};
+    if(FAILED(tex->LockRect(0,&lock,nullptr,D3DLOCK_READONLY)))return false;
+    BCRYPT_ALG_HANDLE alg=nullptr;
+    BCRYPT_HASH_HANDLE hash=nullptr;
+    bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0&&
+            BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)>=0;
+    for(UINT i=0;ok&&i<(info.Height+3)/4;i++)
+        ok=BCryptHashData(hash,static_cast<BYTE *>(lock.pBits)+lock.Pitch*i,((info.Width+3)/4)*8,0)>=0;
+    ok=ok && BCryptFinishHash(hash,digest,32,0)>=0;
+    if(hash)BCryptDestroyHash(hash);
+    if(alg)BCryptCloseAlgorithmProvider(alg,0);
+    tex->UnlockRect(0);
+    return ok;
+}
+
+// Native gear effects can be emitted independently after the owner mesh.
+// Use only the same exact BC1 identities as the equipment lighting pass.
+static bool gearTexture(IDirect3DTexture9 *tex) {
+    constexpr GUID tag={0x41a3cc63,0x3461,0x47af,{0xab,0x04,0xc3,0x10,0x64,0xd4,0xc3,0x22}};
+    DWORD kind=0,size=sizeof(kind);
+    if(FAILED(tex->GetPrivateData(SfxTag,&kind,&size))) {
+        size=sizeof(kind);
+        if(FAILED(tex->GetPrivateData(tag,&kind,&size))) {
+            D3DSURFACE_DESC info{};
+            BYTE digest[32]{};
+            if(FAILED(tex->GetLevelDesc(0,&info))||info.Format!=D3DFMT_DXT1||info.Usage||
+               info.Pool!=D3DPOOL_MANAGED||!hashBC1(tex,info,digest))return false;
+            for(const auto &known:SfxIdentities)
+                if(!std::memcmp(known.hash,digest,sizeof(digest))){kind=known.kind;break;}
+            tex->SetPrivateData(tag,&kind,sizeof(kind),0);
+        }
+    }
+    return kind>=7 && kind<=10;
+}
+bool Runtime::equipmentDraw(ParticleDraw draw) {
+    using namespace flycam;
+    if(game.owner!=this||game.foreignDepth||!game.live())return false;
+    DWORD blend=0,write=1,depth=0,fvf=0;
+    if(FAILED(device->GetFVF(&fvf))||(fvf!=0x102&&fvf!=0x142)||
+       FAILED(device->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!blend||
+       FAILED(device->GetRenderState(D3DRS_ZWRITEENABLE,&write))||write||
+       FAILED(device->GetRenderState(D3DRS_ZENABLE,&depth))||!depth)return false;
+    Com<IDirect3DBaseTexture9> base;
+    if(FAILED(device->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE||
+       !gearTexture(static_cast<IDirect3DTexture9 *>(base.p)))return false;
+    D3DMATRIX m{};
+    if(FAILED(device->GetTransform(D3DTS_WORLD,&m)))return false;
+    // Some effects use absolute vertices with an identity world transform.
+    particle_buffer::Snapshot snapshot{};
+    if(!draw.data)particle_buffer::read(device,draw.buffered,draw,snapshot);
+    Vec local{};
+    if(draw.data) {
+        if((draw.type!=D3DPT_TRIANGLEFAN&&draw.type!=D3DPT_TRIANGLESTRIP&&draw.type!=D3DPT_TRIANGLELIST)||
+           !draw.primitives||draw.primitives>128||draw.stride!=(fvf==0x102?20u:24u))return false;
+        const UINT n=draw.type==D3DPT_TRIANGLELIST?3*draw.primitives:draw.primitives+2;
+        for(UINT i=0;i<n;++i) {
+            Vec v;std::memcpy(&v,static_cast<const BYTE *>(draw.data)+i*draw.stride,sizeof(v));
+            local=local+v;
+        }
+        local=local*(1.f/n);
+    } else if(!m._41&&!m._42&&!m._43)return false;
+    const Vec center{m._41+local.x*m._11+local.y*m._21+local.z*m._31,
+                     m._42+local.x*m._12+local.y*m._22+local.z*m._32,
+                     m._43+local.x*m._13+local.y*m._23+local.z*m._33};
+    const auto delta=center-at<Vec>(game.self,0x160);
+    return delta.y>-.6f&&delta.y<3.2f&&delta.x*delta.x+delta.z*delta.z<2.25f;
+}
+
+bool Runtime::beginSky(D3DMATRIX &saved) {
+    if(ending||hud)return false;
+    DWORD fvf=0,z=1,write=1;
+    if(FAILED(device->GetFVF(&fvf))||fvf!=0x142||
+       FAILED(device->GetRenderState(D3DRS_ZENABLE,&z))||z||
+       FAILED(device->GetRenderState(D3DRS_ZWRITEENABLE,&write))||write||
+       FAILED(device->GetTransform(D3DTS_VIEW,&saved))||
+       std::abs(saved._41)+std::abs(saved._42)+std::abs(saved._43)>.001f)return false;
+    D3DMATRIX lens{};
+    if(FAILED(device->GetTransform(D3DTS_PROJECTION,&lens))||std::abs(lens._34-1)>.001f)return false;
+    Com<IDirect3DSurface9> target,back;
+    if(FAILED(device->GetRenderTarget(0,target.out()))||
+       FAILED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out()))||target.p!=back.p)return false;
+    // Apply rotation before the inner renderer samples the panorama for water.
+    const auto sky=flight.viewMatrix(true);
+    return SUCCEEDED(device->SetTransform(D3DTS_VIEW,&sky));
+}
 
 // The two native 3D arrows precede the usual screen-space interface.
 static bool marker(IDirect3DDevice9 *d) {
@@ -17,20 +107,9 @@ static bool marker(IDirect3DDevice9 *d) {
     constexpr GUID tag={0x1ca7105d,0x7584,0x4509,{0x82,0xdb,0xf6,0x17,0xab,0xbc,0xbc,0x42}};
     DWORD match=0,bytes=sizeof(match);
     if(SUCCEEDED(tex->GetPrivateData(tag,&match,&bytes)))return match!=0;
-    D3DLOCKED_RECT lock{};
-    if(FAILED(tex->LockRect(0,&lock,nullptr,D3DLOCK_READONLY)))return false;
-    BCRYPT_ALG_HANDLE alg=nullptr;
-    BCRYPT_HASH_HANDLE hash=nullptr;
     BYTE digest[32]{};
-    bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0&&
-            BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)>=0;
-    for(UINT i=0;ok&&i<info.Height/4;i++)
-        ok=BCryptHashData(hash,static_cast<BYTE *>(lock.pBits)+lock.Pitch*i,info.Width*2,0)>=0;
-    if(ok&&BCryptFinishHash(hash,digest,sizeof(digest),0)>=0)
-        for(auto &known:OverlayHashes)if(!std::memcmp(known,digest,sizeof(digest)))match=1;
-    if(hash)BCryptDestroyHash(hash);
-    if(alg)BCryptCloseAlgorithmProvider(alg,0);
-    tex->UnlockRect(0);
+    if(!hashBC1(tex,info,digest))return false;
+    for(auto &known:OverlayHashes)if(!std::memcmp(known,digest,sizeof(digest)))match=1;
     tex->SetPrivateData(tag,&match,sizeof(match),0);
     return match!=0;
 }
@@ -47,8 +126,13 @@ static bool finish(IDirect3DDevice9 *device) {
     saved->Apply();
     return ok;
 }
-bool Runtime::hideDraw(bool up,bool indexed) {
-    if(!active||!flight.clean||validCapture)return false;
+bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
+    if(!active||ending)return false;
+    if(flight.invisible && !indexed && equipmentDraw(draw)) {
+        if(up)device->SetStreamSource(0,nullptr,0,0);
+        return true;
+    }
+    if(!flight.clean)return false;
     DWORD depth=0,write=0,fvf=0;
     bool arrow=false;
     if(!hud) {
@@ -85,15 +169,15 @@ bool Runtime::hideDraw(bool up,bool indexed) {
             validCapture=capture.p&&SUCCEEDED(device->StretchRect(back,nullptr,capture,nullptr,D3DTEXF_NONE));
         }
     }
-    // Suppress late draws on the primary target if a matching copy isn't supported.
-    if(validCapture)return false;
+    // Keep pre-Present screenshots clean too. The snapshot also covers late
+    // overlays drawn via another device path before our Present callback.
     if(up){device->SetStreamSource(0,nullptr,0,0);if(indexed)device->SetIndices(nullptr);}
     return true;
 }
 
 void Runtime::show() {
     until=Clock::now()+std::chrono::milliseconds(1700);
-    std::swprintf(caption,std::size(caption),L"Z / X   %.2f    ·    FOV   %.0f°    ·    Ctrl   %.2f×    ·    V   %ls    ·    J   %ls",
+    std::swprintf(caption,std::size(caption),L"Z / X   %.2f    ·    FOV   %.0f°    ·    R   %.2f×    ·    V   %ls    ·    J   %ls",
         flight.speed*(held[VK_SHIFT]?4:1),flight.fov?flight.fov:flight.nativeFov,
         flight.sensitivity,flight.smooth?L"●":L"○",flight.invisible?L"●":L"○");
 }

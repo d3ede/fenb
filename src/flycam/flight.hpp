@@ -1,4 +1,5 @@
 #pragma once
+#include "common.hpp"
 #include "visual_transform.hpp"
 
 namespace flycam {
@@ -21,6 +22,18 @@ struct Flight {
     }
     Vec forward() const {
         return {std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)};
+    }
+    D3DMATRIX viewMatrix(bool sky) const {
+        const auto z=forward();
+        const Vec x{std::cos(yaw),0,-std::sin(yaw)};
+        const auto y=cross(z,x);
+        const Vec p=sky?Vec{}:eye;
+        D3DMATRIX m{};
+        m._11=x.x;m._12=y.x;m._13=z.x;
+        m._21=x.y;m._22=y.y;m._23=z.y;
+        m._31=x.z;m._32=y.z;m._33=z.z;
+        m._41=-dot(x,p);m._42=-dot(y,p);m._43=-dot(z,p);m._44=1;
+        return m;
     }
     void mouse(float dx,float dy) {
         aim+=dx*.0023f*sensitivity;
