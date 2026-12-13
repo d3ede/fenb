@@ -3,7 +3,7 @@
 void SceneFX::resetShadows(bool release) {
     restoreNativeShadow();
     nativeShadowKept_ = shadowFrame_ = shadowFailed_ = shadowApplied_ = false;
-    terrainDraws_ = terrainTriangles_ = 0;
+    terrainDraws_ = terrainTriangles_ = actorGap_ = 0;
     for (auto &map : shadows_) {
         map.commands.clear();
         map.draws = map.triangles = 0;
@@ -151,7 +151,7 @@ void SceneFX::setupShadows(const Settings &s) {
 }
 
 void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, DWORD fvf) {
-    if (!camera_ || !s.shadowsActive() || shadowFailed_ || !(skinned ? s.shadowActors : s.shadowWorld) ||
+    if (!camera_ || !s.shadowsActive() || shadowFailed_ || (!skinned && fvf==0x212 && !s.shadowWorld) ||
         !draw.primitives || (draw.type != D3DPT_TRIANGLELIST && draw.type != D3DPT_TRIANGLESTRIP) ||
         (!skinned && fvf != 0x112 && fvf != 0x212)) return;
     auto &map = shadows_[skinned ? 1 : 0];
@@ -206,8 +206,17 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
             FAILED(device_->GetVertexShaderConstantF(84,cmd->placement[0],4))) return;
         const float depth = cmd->placement[3][3];
         if (!std::isfinite(depth) || depth < -8 || depth > s.shadowDistance+8) return;
-        cmd->pose = std::make_unique<float[]>(84*4);
-        if (FAILED(device_->GetVertexShaderConstantF(0,cmd->pose.get(),84))) return;
+        // Unproject the model origin from the same constants as ShadowSkinVS.
+        // Fixed-function WORLD may still belong to the previous model.
+        const float x=(cmd->placement[0][3]-projection_._31*depth)/projection_._11;
+        const float y=(cmd->placement[1][3]-projection_._32*depth)/projection_._22;
+        for (int i=0;i<3;++i)
+            actorOrigin_[i]=eye_[i]+x*view_.m[i][0]+y*view_.m[i][1]+depth*view_.m[i][2];
+        actorGap_=8;
+        if (s.shadowActors) {
+            cmd->pose = std::make_unique<float[]>(84*4);
+            if (FAILED(device_->GetVertexShaderConstantF(0,cmd->pose.get(),84))) return;
+        }
     } else {
         if (FAILED(device_->GetTransform(D3DTS_WORLD,&cmd->world))) return;
     }
@@ -222,14 +231,69 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     }
     cmd->terrain = terrain;
     cmd->draw = draw;
-    if (terrain && (rememberShadowTerrain(cmd) || outsideShadowMap(*cmd))) return;
-    if (!skinned && !terrain && !memcmp(&view,&view_,sizeof(view)) &&
-        (cmd->world._41 || cmd->world._42 || cmd->world._43))
-        rememberScenery(shadowScenery_,cmd,3072);
+    if (terrain) {
+        actorGap_=0;
+        if (rememberShadowTerrain(cmd) || outsideShadowMap(*cmd)) return;
+    }
+    // Flyff interleaves rigid attachments with RenderSkin. Match only
+    // adjacent indexed draws near the current model, in either draw order.
+    auto attached=[&](const ShadowCommand &part) {
+        const auto &m=part.world;
+        const float x=m._41-actorOrigin_[0],y=m._42-actorOrigin_[1],z=m._43-actorOrigin_[2];
+        return part.draw.indexed && part.stride==32 && !part.terrain &&
+               y>=-.15f && y<3.25f && x*x+z*z<2.25f;
+    };
+    auto &actors=shadows_[1], &world=shadows_[0];
+    auto addAttachment=[&](const std::shared_ptr<ShadowCommand> &part) {
+        if (!s.shadowActors || actors.draws>=1536 || part->draw.primitives>420000-actors.triangles) return;
+        actors.commands.push_back(part);
+        ++actors.draws;
+        actors.triangles+=part->draw.primitives;
+    };
+    if (skinned) {
+        auto &q=world.commands;
+        for (size_t i=q.size(),left=8; i && left; --left) {
+            const auto &part=q[--i];
+            if (!part->cacheable || !attached(*part)) break;
+            addAttachment(part);
+            world.triangles-=part->draw.primitives;
+            --world.draws;
+            q.pop_back();
+        }
+        if (!s.shadowActors || actors.draws>=1536 || draw.primitives>420000-actors.triangles) return;
+    } else if (!terrain) {
+        cmd->cacheable=!memcmp(&view,&view_,sizeof(view)) &&
+                       (cmd->world._41 || cmd->world._42 || cmd->world._43);
+        if (actorGap_ && cmd->cacheable && attached(*cmd)) {
+            --actorGap_;
+            addAttachment(cmd);
+            return;
+        }
+        actorGap_=0;
+        cmd->actorOnly=!s.shadowWorld;
+    }
     if (map.commands.size() >= 384) flushSurfaces(true);
     map.commands.push_back(std::move(cmd));
     ++draws;
     triangles += draw.primitives;
+}
+
+// Wait until the adjacent skin draws are known before admitting any
+// placement to the static cache. Recovered commands are already classified.
+void SceneFX::finishShadowGroup() {
+    auto &world=shadows_[0];
+    std::erase_if(world.commands,[&](const auto &part) {
+        if (part->actorOnly) {
+            --world.draws;
+            world.triangles-=part->draw.primitives;
+            return true;
+        }
+        if (part->cacheable) {
+            rememberScenery(shadowScenery_,part,3072);
+            part->cacheable=false;
+        }
+        return false;
+    });
 }
 
 // Reuse existing CPU bounds for native 9x9 terrain patches. Reject only
@@ -354,6 +418,8 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
             D3DMULTISAMPLE_NONE,0,FALSE,map.depth.out(),nullptr))) ||
         (!shadowCastPS_.p && FAILED(d->CreatePixelShader(ShaderShadowCastPS,shadowCastPS_.out()))) ||
         !map.target.make(d,map.size,map.size,D3DFMT_R32F)) return false;
+    if (actor && !shadowRigidVS_.p &&
+        FAILED(d->CreateVertexShader(ShaderShadowRigidVS,shadowRigidVS_.out()))) return false;
     auto &vs = actor ? shadowSkinVS_ : shadowRigidVS_;
     if (!vs.p && FAILED(d->CreateVertexShader(actor ? ShaderShadowSkinVS : ShaderShadowRigidVS,vs.out())))
         return false;
@@ -389,14 +455,21 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
     d->SetVertexShaderConstantF(88,lens,1);
     if (actor) d->SetVertexShaderConstantF(89,map.rows[0],3);
     if (!actor && FAILED(d->SetFVF(0x112))) return false;
+    bool skinActive=actor;
     for (const auto &cmd : map.commands) {
+        const bool skin=bool(cmd->pose);
+        if (skinActive!=skin) {
+            if (FAILED(d->SetVertexShader(skin ? shadowSkinVS_.p : shadowRigidVS_.p)) ||
+                (!skin && FAILED(d->SetFVF(0x112)))) return false;
+            skinActive=skin;
+        }
         const auto &draw = cmd->draw;
         const float material[] = {cmd->cut,cmd->terrain ? -1.f : 1.f,0,0};
-        if (actor && (FAILED(d->SetVertexDeclaration(cmd->declaration)) ||
+        if (skin && (FAILED(d->SetVertexDeclaration(cmd->declaration)) ||
                       FAILED(d->SetVertexShaderConstantF(0,cmd->pose.get(),84)))) return false;
         // Avoid a view-space round trip for rigid casters. With kilometer-scale
         // map coordinates even tiny camera rotations used to move cutout edges.
-        if (!actor) {
+        if (!skin) {
             for (int i=0; i<3; ++i)
                 for (int j=0; j<4; ++j) {
                     double v = 0;
@@ -404,7 +477,7 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
                     cmd->placement[i][j] = float(v);
                 }
         }
-        if (FAILED(d->SetVertexShaderConstantF(84,cmd->placement[0],actor ? 4 : 3)) ||
+        if (FAILED(d->SetVertexShaderConstantF(84,cmd->placement[0],skin ? 4 : 3)) ||
             FAILED(d->SetPixelShaderConstantF(0,material,1)) || FAILED(d->SetTexture(0,cmd->art)) ||
             FAILED(d->SetStreamSource(0,cmd->vertices,cmd->offset,cmd->stride))) return false;
         if (draw.indexed) {

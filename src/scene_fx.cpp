@@ -537,7 +537,10 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         recoverScenery(false, s.surfaceDistance);
     if (!shadowFailed_ && s.shadowsActive() && s.shadowWorld && camera_) {
         if (!shadowFrame_ && (!shadowTerrain_.empty() || !shadowScenery_.empty())) setupShadows(s);
-        if (shadowFrame_) recoverShadowCasters();
+        if (shadowFrame_) {
+            finishShadowGroup();
+            recoverShadowCasters();
+        }
     }
     flushSurfaces();
     PointSampler localSampler(device_, 4);
@@ -1750,6 +1753,7 @@ void SceneFX::applySurface(const SurfaceCommand &command) {
 void SceneFX::flushSurfaces(bool deferMirror) {
     // Internal batch limits and UP draws do not mutate buffered meshes. Wait
     // for the remaining receiver layers unless a real write barrier intervenes.
+    finishShadowGroup();
     const bool cast = !shadows_[0].commands.empty() || !shadows_[1].commands.empty();
     if(!cast && surfaceCommands_.empty() && riverDraws_.empty() && (deferMirror || mirrorDraws_.empty()))return;
     StateGuard state(device_);

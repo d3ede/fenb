@@ -61,7 +61,7 @@ class SceneFX {
         SurfaceDraw draw;
         UINT offset = 0, stride = 0;
         float cut = 0;
-        bool terrain = false;
+        bool terrain = false, cacheable = false, actorOnly = false;
     };
     struct ShadowMap {
         Target target;
@@ -78,6 +78,9 @@ class SceneFX {
     bool nativeShadowKept_ = false, shadowApplied_ = false, shadowFallback_ = false;
     UINT terrainDraws_ = 0, terrainTriangles_ = 0;
     static constexpr UINT MaxTerrainDraws = 8192;
+    float actorOrigin_[3]{};
+    unsigned actorGap_ = 0;
+    void finishShadowGroup();
     void recoverShadowCasters();
     ShadowMap shadows_[2]; // scenery and animated meshes
     Target shadowMask_, shadowOutput_;

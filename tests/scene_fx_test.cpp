@@ -20,6 +20,8 @@ void Log(const char *s) {
 }
 struct SceneFXFixture {
     static UINT terrainDraws(const SceneFX &fx) { return fx.terrainDraws_; }
+    static UINT actorDraws(const SceneFX &fx) { return fx.shadows_[1].draws; }
+    static bool actorReady(const SceneFX &fx) { return fx.shadows_[1].ready && !fx.shadowFailed_; }
     static void skipFrames(SceneFX &fx) { fx.sceneryFrame_+=240; }
     static UINT shadowDraws(const SceneFX &fx) { return fx.shadows_[0].draws; }
     static int shadowCoverage(SceneFX &fx, IDirect3DDevice9 *d) {
@@ -416,8 +418,10 @@ int main(int argc, char **argv) {
     Com<IDirect3DVertexBuffer9> mirrorWall;
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false, splitPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
-    bool extraCaster=false,terrainCaster=false;
+    bool extraCaster=false,terrainCaster=false,attachmentCaster=false;
     Com<IDirect3DIndexBuffer9> casterIndices;
+    Com<IDirect3DVertexBuffer9> skinVertices;
+    Com<IDirect3DVertexDeclaration9> skinLayout;
     float shadowSlope=0;
     bool pavingChecker=false, selfShadow=false;
     bool absoluteWorldVertices=false;
@@ -707,6 +711,32 @@ int main(int argc, char **argv) {
                         d->SetIndices(casterIndices);
                         for(int layer=0;layer<2;++layer) for(UINT first:{0u,3u})
                             fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,first,1,0,6,0,true},false,0x212);
+                    }
+                    if(attachmentCaster) {
+                        auto &scene=fx.sceneFX();
+                        const SurfaceDraw tri{D3DPT_TRIANGLELIST,0,1,0,3,0,true};
+                        auto gear=sceneWorld;
+                        gear._41+=.4f;gear._42+=1;gear._43+=4;
+                        d->SetIndices(casterIndices);
+                        d->SetTransform(D3DTS_WORLD,&gear);
+                        scene.captureShadow(settings,tri,false,0x112);
+                        // Skin origin on the view axis. Test both sides of the
+                        // skin draw and a stale fixed-function world matrix.
+                        d->SetVertexDeclaration(skinLayout);
+                        d->SetStreamSource(0,skinVertices,0,44);
+                        const float depth=std::hypot(cameraRadius,cameraHeight);
+                        float placement[4][4]{};
+                        placement[0][3]=projection._31*depth;
+                        placement[1][3]=projection._32*depth;
+                        placement[3][3]=depth;
+                        d->SetVertexShaderConstantF(84,placement[0],4);
+                        scene.captureShadow(settings,tri,true,0);
+                        d->SetFVF(0x112);
+                        d->SetStreamSource(0,mirrorWall,0,32);
+                        gear._41-=.8f;
+                        d->SetTransform(D3DTS_WORLD,&gear);
+                        scene.captureShadow(settings,tri,false,0x112);
+                        d->SetTransform(D3DTS_WORLD,&sceneWorld);
                     }
                     if(extraCaster) {
                         auto edge=sceneWorld;
@@ -1774,6 +1804,24 @@ int main(int argc, char **argv) {
             CHECK(SUCCEEDED(casterIndices->Lock(0,0,&vertices,0)));
             for(WORD i=0;i<6;++i) static_cast<WORD *>(vertices)[i]=i;
             casterIndices->Unlock();
+            const D3DVERTEXELEMENT9 layout[]={
+                {0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+                {0,12,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_BLENDWEIGHT,0},
+                {0,20,D3DDECLTYPE_SHORT2,0,D3DDECLUSAGE_BLENDINDICES,0},
+                {0,24,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_NORMAL,0},
+                {0,36,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0}, D3DDECL_END()};
+            CHECK(SUCCEEDED(d->CreateVertexDeclaration(layout,skinLayout.out())));
+            CHECK(SUCCEEDED(d->CreateVertexBuffer(132,0,0,D3DPOOL_MANAGED,skinVertices.out(),nullptr)));
+            CHECK(SUCCEEDED(skinVertices->Lock(0,0,&vertices,0)));
+            memset(vertices,0,132);
+            skinVertices->Unlock();
+            attachmentCaster=true;
+            CHECK(render() && SceneFXFixture::actorDraws(fx.sceneFX())==3);
+            CHECK(SceneFXFixture::actorReady(fx.sceneFX()) && SceneFXFixture::shadowDraws(fx.sceneFX())==1);
+            settings.shadowActors=false;
+            CHECK(render() && SceneFXFixture::actorDraws(fx.sceneFX())==0 && SceneFXFixture::shadowDraws(fx.sceneFX())==1);
+            settings.shadowActors=true;
+            attachmentCaster=false;
             // A stationary caster can move by whole texels in the light map,
             // but camera rotation alone must not change its silhouette area.
             sceneOffset={6994,100,3263};
