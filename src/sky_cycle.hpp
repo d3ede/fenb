@@ -9,6 +9,15 @@ constexpr bool panorama(unsigned tag) {
     return tag == Day || tag == Twilight || tag == Night || tag == Special;
 }
 
+// Match the native world clock even when the procedural sky is turned off.
+// Clients without a readable clock retain manual local lighting.
+inline float lampWeight(float minute) {
+    if (!(minute >= 0 && minute <= 1440) || minute <= 340 || minute >= 1190) return 1;
+    if (minute >= 420 && minute <= 1080) return 0;
+    const float t = minute < 420 ? (420-minute)/80 : (minute-1080)/110;
+    return t*t*(3-2*t);
+}
+
 struct Key {
     float minute;
     std::uint32_t horizon, upper, shadow, rim;

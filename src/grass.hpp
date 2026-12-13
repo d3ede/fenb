@@ -107,6 +107,7 @@ class GrassFX {
     DWORD worldSrgb_=FALSE;
     int builtQuality_=-1,builtStyle_=-1;
     float builtDensity_=0,builtDistance_=0,builtModelWidth_=0;
+    bool equipmentEnabled_=true;
     bool enabled_=false,initialized_=false,started_=false,rendered_=false,clear_=true,failed_=false,checked_=false,capable_=false;
     size_t bufferBytes_=0;
     unsigned classify(IDirect3DTexture9 *);
@@ -131,7 +132,7 @@ public:
     bool supported();
     bool isTerrainCloud(IDirect3DTexture9 *texture) { return classify(texture) == 8; }
     bool understoryUnavailable(const Settings &) const;
-    void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false);
+    void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false,bool equipmentEnabled=true);
     void invalidate();
     IDirect3DTexture9 *coverage() const { return coverageReady_ ? coverage_.p : nullptr; }
     void capture(const Settings &,DrawCall,SurfaceDraw={},bool water=false);

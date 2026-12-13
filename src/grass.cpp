@@ -119,7 +119,8 @@ void GrassFX::invalidate(){
     plantCellCount_=0;understoryFrame_=plantProgramsFailed_=false;
     resolution_=0;bufferBytes_=0;builtQuality_=-1;initialized_=started_=rendered_=false;clear_=true;failed_=false;checked_=false;
 }
-void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris){
+void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris,bool equipmentEnabled){
+    equipmentEnabled_=equipmentEnabled;
     coverageReady_=false;
     flaris_=flaris;
     if(!flaris){snowPressureSurface_.out();snowPressure_.out();}
@@ -987,7 +988,7 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
             device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,7);
-            const bool equipmentLight=s.localLighting&&s.characterLights&&s.sfx&&s.sfxAura>0&&s.localStrength>0;
+            const bool equipmentLight=equipmentEnabled_&&s.localLighting&&s.characterLights&&s.sfx&&s.sfxAura>0&&s.localStrength>0;
             bool mask=dense&&(s.fog||equipmentLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
             const GrassView frustum(view_,projection_);
             if(dense)for(auto &b:bands_){if(!b.count)continue;

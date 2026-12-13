@@ -299,6 +299,9 @@ int main(int argc, char **argv) {
     DWORD tag = lightBenchmark?257:1;
     emitter->SetPrivateData(EmitterTag, &tag, 4, 0); // Synthetic recognized source.
     bool character = false, fullNativeLights = false, glowDetail = false;
+    Com<IDirect3DTexture9> darkonPost;
+    bool showPost=false;
+    float clockMinutes=-1;
     bool alphaWindow = false;
     bool emit = false, nativePoint = true, occluded = false, foreground = false;
     float cameraYaw = 0, cameraHeight = 4, cameraRadius=12;
@@ -462,7 +465,7 @@ int main(int argc, char **argv) {
     };
     Com<IDirect3DTexture9> grassMask;
     auto render = [&](bool solid = false) {
-        fx.sceneFX().beginFrame(flarisPaving);
+        fx.sceneFX().beginFrame(flarisPaving,clockMinutes);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
         d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
@@ -841,6 +844,21 @@ int main(int argc, char **argv) {
                 if(FAILED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(lateGround.size()/3),lateGround.data(),sizeof(Vertex))))return false;
             }
         }
+        if (showPost) {
+            // The two native 0x112 submeshes share a placement. Neither is the beam.
+            StateGuard state(d);
+            d->SetFVF(0x112);
+            d->SetTexture(0,darkonPost);
+            d->SetRenderState(D3DRS_ZENABLE,TRUE);
+            d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+            auto world=sceneWorld;world._43+=9;
+            d->SetTransform(D3DTS_WORLD,&world);
+            bool replayed=false;
+            for(unsigned triangles:{582u,76u})
+                fx.sceneFX().captureEmitter(settings,[&](){replayed=true;return E_FAIL;},triangles);
+            if(replayed)return false;
+        }
         if (emit) {
             struct E {
                 float x, y, z, u, v;
@@ -983,7 +1001,8 @@ int main(int argc, char **argv) {
             d->SetRenderState(D3DRS_MULTISAMPLEMASK,0);
             d->SetRenderState(D3DRS_WRAP0,D3DWRAP_U|D3DWRAP_V);
         }
-        {
+        // Match Runtime::finishWorld's early out for the isolated light benchmark.
+        if (!lightBenchmark || settings.postEnabled(fx.sceneFX().localLights(settings))) {
             StateGuard state(d);
             if (fx.prepare(bb, settings)) {
                 state.isolateTargets();
@@ -1010,6 +1029,8 @@ int main(int argc, char **argv) {
     };
     if(lightBenchmark) {
         emit=true;nativePoint=false;
+        const bool daytime=argc>2 && !strcmp(argv[2],"--day");
+        clockMinutes=daytime?720.f:0.f;
         Com<IDirect3DQuery9> fence;CHECK(SUCCEEDED(d->CreateQuery(D3DQUERYTYPE_EVENT,fence.out())));
         auto flush=[&] {
             if(FAILED(fence->Issue(D3DISSUE_END)))return false;
@@ -1022,9 +1043,11 @@ int main(int argc, char **argv) {
         LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);
         for(bool detailed:{false,true})for(unsigned sources:{1u,12u,32u})for(bool enabled:{false,true}) {
             settings.localLighting=enabled;settings.sceneQuality=detailed;farEmitters=sources-1;
+            // Each workload starts with an empty atlas, as after an idle Present.
+            fx.idle(settings);
             for(int i=0;i<12;i++)CHECK(render());
             CHECK(flush());
-            if(enabled)CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==sources);
+            if(enabled)CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==(daytime?0u:sources));
             LARGE_INTEGER start{},end{};QueryPerformanceCounter(&start);
             for(int i=0;i<120;i++){cameraYaw=.28f*std::sin(.051f*i);CHECK(render());}
             CHECK(flush());QueryPerformanceCounter(&end);
@@ -1577,10 +1600,15 @@ int main(int argc, char **argv) {
     for(const wchar_t *name:{L"SFX/Texture/obj_GenLight01.dds",L"SFX/Texture/sfx_light02.dds",
                             L"Model/Texture/Obj_MaFlReq-light.dds",L"Model/Texture/Obj_MaFlHo01-light.dds",
                             L"Model/Texture/Obj_MaFlAr01-light.dds",L"Model/Texture/Obj_MaSaHo01-light.dds",
-                            L"Model/Texture/Obj_MaDaPrLightSmall-light.dds",L"Model/Texture/Obj_MaDaPrLightBig-light.dds"}) {
+                            L"Model/Texture/Obj_MaDaPrLightSmall-light.dds",L"Model/Texture/Obj_MaDaPrLightBig-light.dds",
+                            L"Model/Texture/Obj_MaDaPrLightSmall-02.dds"}) {
         auto path=std::wstring(L"X:/Games/Homesickness/")+name;
         if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
         settings.localLighting=false;CHECK(render());
+        if (wcsstr(name,L"LightSmall-02.dds")) {
+            CHECK(LoadMaterial(d,path.c_str(),darkonPost));
+            continue;
+        }
         CHECK(LoadMaterial(d,path.c_str(),emitter));
         settings.localLighting=true;CHECK(render());
         DWORD actualTag=0,size=4;
@@ -1700,6 +1728,29 @@ int main(int argc, char **argv) {
     CHECK(nightOn[12 * W + 12] == nightOff[12 * W + 12]); // HUD remains exact.
     CHECK(Save(nightOff, L"build/scene-night-light-off.bmp"));
     CHECK(Save(nightOn, L"build/scene-night-light-on.bmp"));
+    CHECK(sky_cycle::lampWeight(0)==1 && sky_cycle::lampWeight(1440)==1 && sky_cycle::lampWeight(720)==0);
+    CHECK(sky_cycle::lampWeight(380)==.5f && sky_cycle::lampWeight(1135)==.5f);
+    CHECK(sky_cycle::lampWeight(-1)==1);
+    emit=false;settings.localLighting=false;CHECK(render());const auto noPost=Read(d);
+    if(!darkonPost.p) {
+        darkonPost.p=emitter.p;darkonPost->AddRef();
+        DWORD fixture=1|256|65536;
+        darkonPost->SetPrivateData(EmitterTag,&fixture,4,0);
+    }
+    settings.localLighting=true;showPost=true;clockMinutes=720;
+    CHECK(render() && !fx.sceneFX().hasLightSource());
+    clockMinutes=0;CHECK(render() && fx.sceneFX().hasLightSource());
+    const auto postLit=Read(d);
+    unsigned brightPaving=0;
+    for(UINT y=H/2;y<H;++y)for(UINT x=W/4;x<W*3/4;++x)
+        brightPaving+=Luma(postLit[y*W+x])>Luma(noPost[y*W+x])+30;
+    printf("Darkon post: %u illuminated ground pixels without native beam\n",brightPaving);
+    CHECK(brightPaving>1000);
+    CHECK(Save(postLit,L"build/scene-darkon-light.bmp"));
+    showPost=false;cameraYaw=.45f;CHECK(render());cameraYaw=0;CHECK(render());
+    CHECK(Difference(postLit,Read(d))<W*H/100);
+    clockMinutes=720;CHECK(render() && !fx.sceneFX().hasLightSource());
+    clockMinutes=-1;
     }
     darkScene = false;
     emit = occluded = false;
@@ -1813,6 +1864,22 @@ int main(int argc, char **argv) {
             const auto shaded=Read(d);
             CHECK(ColorDifference(unlit,shaded)>100);
             CHECK(shaded[12*W+12]==unlit[12*W+12]);
+            // A distant wall must not block a nearby downward lamp. Check
+            // only receivers actually darkened by the directional shadow.
+            if(darkonPost.p) {
+                const auto noLamp=settings;
+                settings.localLighting=true;settings.localRange=2;settings.localStrength=2;
+                showPost=true;CHECK(render());const auto relit=Read(d);
+                unsigned shadowPixels=0,litShadowPixels=0;
+                for(size_t i=0;i<shaded.size();++i)if(Luma(unlit[i])>Luma(shaded[i])+8) {
+                    ++shadowPixels;
+                    litShadowPixels+=Luma(relit[i])>Luma(shaded[i])+8;
+                }
+                printf("Darkon light inside directional shadow: %u/%u pixels\n",litShadowPixels,shadowPixels);
+                CHECK(litShadowPixels>100);
+                showPost=false;settings=noLamp;
+                CHECK(render());
+            }
             {
                 StateGuard restore(d);
                 CHECK(restore.valid());

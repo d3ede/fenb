@@ -7,6 +7,7 @@ sampler2D SkyBackdrop : register(s5);
 sampler2D MeanSky : register(s6);
 sampler2D TerrainCloudCoverage : register(s7);
 sampler2D GrassCoverage : register(s8);
+sampler2D BeforeShadows : register(s9);
 samplerCUBE Atmosphere : register(s7);
 float4 SurfaceControls : register(c56); // planar replay, filter radius in pixels, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
@@ -38,6 +39,7 @@ float4 Resolution : register(c17);
 float4 Quality : register(c18);
 float4 Local : register(c19); // count, strength, radius scale
 float4 ActiveSources[32] : register(c116); // atlas UV, fade and radius scale
+float4 PostBulbs[24] : register(c148); // view-space centers and radii
 float4 SourceToEye : register(c52);
 float4 FogBackdrop : register(c53);
 float4 NativeFog : register(c54);
@@ -269,7 +271,11 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
     if((Local.w>.5 || equipment) && raw<.999999){
         float3 light=fields.rgb;
         [branch]if(equipment)light+=EquipmentLight(uv,p,reflectance)*Local.y;
-        float3 extra=reflectance*min(3,light)*(1-emissiveCore);
+        // Tree shadows attenuate the directional light only. Recover the receiver
+        // from the same frame before ShadowFX, only inside the local light pool.
+        float3 direct=tex2Dlod(BeforeShadows,float4(uv,0,0)).rgb;
+        float3 material=max(reflectance,min(.8,direct*direct*Illumination.w));
+        float3 extra=(reflectance*min(3,light)+(material-reflectance+.026)*fields.rgb)*(1-emissiveCore);
         // Soft bounded response avoids hard clipping and harsh polygon-shaped light patches.
         rgb+=saturate(1-rgb)*(1-exp(-extra));
     }
@@ -767,6 +773,20 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
         float falloff=pow(saturate(1-d/max(.01,r)),2);
         float attenuation=max(.1,dot(LightAttenuation[j].xyz,float3(1,d,d*d)));
         light+=LightColors[j].rgb*(saturate((dot(n,delta)+.6)/(d+.6))*falloff/attenuation);
+    }
+    [loop]for(int bulb=0;bulb<24;++bulb){
+        if(bulb>=SourceToEye.w)break;
+        float4 entry=PostBulbs[bulb];
+        float3 delta=entry.xyz-p;
+        float radius=entry.w*Local.z;
+        float d2=dot(delta,delta);
+        if(d2<radius*radius){
+            float d=sqrt(d2), falloff=saturate(1-d/radius);
+            float facing=saturate((dot(n,delta)+.6)/(d+.6));
+            // Downward lamp shades. Suppress spill above each shade.
+            float down=smoothstep(-.1,.55,dot(delta,View[1].xyz)/max(.01,d));
+            light+=float3(1,.79,.38)*falloff*falloff*facing*down;
+        }
     }
     [loop]for(int i=0;i<32;++i){
         if(i>=Quality.y)break;

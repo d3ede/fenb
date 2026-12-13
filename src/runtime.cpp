@@ -270,7 +270,6 @@ void Runtime::resetFrame(bool backbufferClear) {
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
     season_->beginFrame(effectsEnabled && settings.flarisSummer && flaris_);
-    grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_);
     sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare,
                      settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0,
                      coastalWater && hasPlayer ? player : nullptr, coastalWater ? worldKey : 0);
@@ -280,8 +279,10 @@ void Runtime::resetFrame(bool backbufferClear) {
                                     settings.skateParticleCustomColor||grassEnabled));
     const auto now = GetTickCount64();
     static const auto windStart = now;
-    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive()) ? environment_.skyMinutes(settings) : -1.f,
+    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive() || settings.localLighting || settings.surfaceReflections || settings.puddles) ? environment_.skyMinutes(settings) : -1.f,
                                    now - windStart, backbufferClear, worldKey, coastalWater, planarPaving);
+    grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_,
+                       effects_->sceneFX().localLights(settings));
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), now, !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
@@ -395,7 +396,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
         CharacterLight light;
         if (sfx_->begin(settings, waterDraws > 0, !hudStarted_,hudStarted_?ParticleDraw{}:particle,
-                        hudStarted_ ? nullptr : &light) && light.power > 0)
+                        hudStarted_ || !effects_->sceneFX().localLights(settings) ? nullptr : &light) && light.power > 0)
             effects_->sceneFX().addCharacterLight(light);
         if(sfx_->skipNativeDraw()&&sawWorld_&&settings.hasGroundVegetation()) {
             // Armor mist is translucent and is submitted when its native
@@ -469,8 +470,8 @@ void Runtime::emitterDraw(DrawCall draw, SurfaceDraw geometry) {
     if (lost_ || !settings.enabled || compare || vertexShaderActive_ ||
         !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return;
-    if (settings.localLighting)
-        effects_->sceneFX().captureEmitter(settings, draw);
+    if (effects_->sceneFX().localLights(settings))
+        effects_->sceneFX().captureEmitter(settings, draw, geometry.primitives);
     if ((settings.surfaceReflections || settings.puddles) && !hudStarted_)
         effects_->sceneFX().captureSurface(settings, draw, geometry);
     const bool summer=!hudStarted_&&season_->begin(settings,flaris_);
@@ -565,7 +566,7 @@ void Runtime::finishWorld() {
 #ifdef FENB_DIAGNOSTICS
     grass_->probe(*probe_,true);
 #endif
-    if (!settings.postEnabled()) {
+    if (!settings.postEnabled(effects_->sceneFX().localLights(settings))) {
         if(settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld();
         return;
     }
@@ -669,11 +670,12 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
     bool panel = visible && main && initUI();
     if (!visible || !settings.customCursor || (main && !panel))
         updateCursor(false);
-    if (!settings.enabled || !settings.postEnabled())
+    const bool post = settings.postEnabled(effects_->sceneFX().localLights(settings));
+    if (!settings.enabled || !post)
         effects_->idle(settings);
     // Final-frame filtering would recolor HUD. Only use this fallback if the frame
     // contains confirmed world geometry and no screen-space UI was drawn at all.
-    bool process = sawWorld_ && !sawScreenSpace_ && !hudStarted_ && settings.enabled && !compare && settings.postEnabled();
+    bool process = sawWorld_ && !sawScreenSpace_ && !hudStarted_ && settings.enabled && !compare && post;
     if (!panel && !process) {
         return;
     }

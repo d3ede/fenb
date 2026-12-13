@@ -46,8 +46,8 @@ struct Settings {
     bool shadowsActive() const {
         return shadowFX && (shadowWorld || shadowActors) && (shadowStrength > 0 || shadowLighting > 0);
     }
-    bool postEnabled() const {
-        return frostVignette || bloom || color || ssao || sunRays || fog || dof || adaptation || localLighting || fxaa ||
+    bool postEnabled(bool allowLocal = true) const {
+        return frostVignette || bloom || color || ssao || sunRays || fog || dof || adaptation || (allowLocal && localLighting) || fxaa ||
                smaa || shadowsActive() || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);
     }
     void resetSceneSection(int group);

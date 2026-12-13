@@ -106,6 +106,7 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     if (worldKey != sceneryWorld_ || flaris != flaris_ || (!backbufferClear && !shadowFrame_))
         clearShadowScenery();
     if (worldKey != sceneryWorld_) {
+        postCount_ = 0;
         memset(sources_, 0, sizeof(sources_));
         sourceOriginValid_ = false;
     }
@@ -113,6 +114,7 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     resetShadows(false);
     // Keep both representations of midnight bit-identical before computing
     // texture gradients. Adding 1 to wrapped UVs can change subtexel rounding.
+    lampWeight_ = sky_cycle::lampWeight(skyMinutes);
     skyMinutes_ = skyMinutes == 1440.f ? 0.f : skyMinutes;
     // Sample once for the visible sky, cubemap and water. Freezing the
     // lighting clock still lets wind travel one tile per real hour.
@@ -192,6 +194,7 @@ void SceneFX::invalidate() {
     for (auto &t : emitterPosition_)
         t.clear();
     localField_.clear();
+    postCount_ = 0;
     memset(sources_, 0, sizeof(sources_));
     sourceOriginValid_ = false;
     aoPS_.out();
@@ -250,6 +253,7 @@ void SceneFX::releasePost() {
     for (auto &t : emitterPosition_)
         t.clear();
     localField_.clear();
+    postCount_ = 0;
     memset(sources_, 0, sizeof(sources_));
     sourceOriginValid_ = false;
     exposureTime_ = 0;
@@ -281,7 +285,7 @@ size_t SceneFX::bytes() const {
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
 void SceneFX::observe(const Settings &s) {
-    if (camera_ || (!s.ssao && !s.sunRays && !s.fog && !s.dof && !s.localLighting && !s.lightingBalance &&
+    if (camera_ || (!s.ssao && !s.sunRays && !s.fog && !s.dof && !localLights(s) && !s.lightingBalance &&
                     s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2 && !s.shadowsActive()))
         return;
     DWORD z = 0;
@@ -341,7 +345,7 @@ void SceneFX::observe(const Settings &s) {
     for (int axis = 0; axis < 3; ++axis)
         eye_[axis] = -(v._41 * v.m[axis][0] + v._42 * v.m[axis][1] + v._43 * v.m[axis][2]);
     locateScenery(s);
-    if (s.localLighting && sourceOriginValid_ &&
+    if (localLights(s) && (sourceOriginValid_ || postCount_) &&
         (std::abs(eye_[0] - sourceOrigin_[0]) > 256 ||
          std::abs(eye_[1] - sourceOrigin_[1]) > 256 ||
          std::abs(eye_[2] - sourceOrigin_[2]) > 256)) {
@@ -349,6 +353,7 @@ void SceneFX::observe(const Settings &s) {
         // must not reuse quantized old-map positions or its still-live source slots. Rebase
         // before capturing new lights; the next capture clears both atlas attachments.
         // A generous cell margin avoids resetting lights at every ordinary cell crossing.
+        postCount_ = 0;
         memset(sources_, 0, sizeof(sources_));
         sourceOriginValid_ = false;
         emitters_ = false;
@@ -362,7 +367,7 @@ void SceneFX::observe(const Settings &s) {
     for (int i = 0; i < 3; ++i)
         illumination_[i] = std::clamp(
             float((ambient >> (16 - i * 8)) & 255) / 255 + (sunValid_ ? sunColor[i] : 0), .025f, 1.f);
-    if (s.localLighting)
+    if (localLights(s))
         for (DWORD i = 0; i < 8; ++i) {
             D3DLIGHT9 l{};
             on = FALSE;
@@ -381,7 +386,7 @@ void SceneFX::observe(const Settings &s) {
         }
 }
 void SceneFX::addCharacterLight(const CharacterLight &light) {
-    if (camera_) characterFilter_.add(light);
+    if (camera_ && lampWeight_ > 0) characterFilter_.add(light);
 }
 bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.fog) {
@@ -394,23 +399,24 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.smaa)
         smaa_.invalidate();
     if (!s.shadowsActive()) resetShadows(true);
-    const bool geometry = s.shadowsActive() || s.ssao || s.sunRays || s.fog || s.dof || s.localLighting || s.surfaceReflections || s.puddles;
+    const bool geometry = s.shadowsActive() || s.ssao || s.sunRays || s.fog || s.dof || localLights(s) || s.surfaceReflections || s.puddles;
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) releaseMirror();
     if ((!s.surfaceReflections || s.surfaceStrength<=0) && !s.puddles) {
         surfaceCommands_.clear();
         surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceCaptured_ = false;
     }
-    if (!s.localLighting) {
+    if (!localLights(s) && (sourceOriginValid_ || postCount_ || localField_.texture.p || emitterColor_[0].texture.p)) {
         for (auto &t : emitterColor_)
             t.clear();
         for (auto &t : emitterPosition_)
             t.clear();
         localField_.clear();
+        postCount_ = 0;
         memset(sources_, 0, sizeof(sources_));
         sourceOriginValid_ = false;
     }
     const auto now = GetTickCount64();
-    if (!camera_ || !s.localLighting || !s.characterLights || !s.sfx || s.sfxAura<=0)
+    if (!camera_ || !localLights(s) || !s.characterLights || !s.sfx || s.sfxAura<=0)
         characterFilter_.clear();
     else
         characterFilter_.resolve(view_,eye_,now);
@@ -430,7 +436,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     }
     // Slots remain stable in the atlas. Only visit live ones per receiver.
     activeCount_ = 0;
-    for (unsigned i = 0; s.localLighting && i < 32; ++i) {
+    for (unsigned i = 0; localLights(s) && i < 32; ++i) {
         const auto &slot = sources_[i];
         if (!slot.active(now)) continue;
         auto &entry = activeSources_[activeCount_++];
@@ -440,7 +446,24 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         // A window atlas can span several faces of the same building.
         entry[3] = slot.mask ? 1.4f : 1.f;
     }
-    emitters_ = activeCount_ != 0;
+    // Centers of the three shades in the rigid model's local space. The native
+    // cone mesh has a different pivot and wrapped UVs, so its centroid is not a bulb.
+    constexpr float bulbs[][3] = {{2.84f,5.08f,0}, {-1.01f,4.21f,-1.7f}, {0,3.71f,.32f}};
+    unsigned bulbCount=0;
+    for (unsigned index = 0; index < postCount_; ++index) {
+        const auto &m = posts_[index];
+        const float radius = std::clamp(7.f*std::hypot(m._21,m._22,m._23),4.f,20.f);
+        for (const auto &bulb : bulbs) {
+            float relative[3]{};
+            for (int j=0; j<3; ++j)
+                relative[j] = bulb[0]*m.m[0][j]+bulb[1]*m.m[1][j]+bulb[2]*m.m[2][j]+m.m[3][j]-eye_[j];
+            auto &entry=postBulbs_[bulbCount++];
+            for (int j=0; j<3; ++j)
+                entry[j]=relative[0]*view_.m[0][j]+relative[1]*view_.m[1][j]+relative[2]*view_.m[2][j];
+            entry[3]=radius;
+        }
+    }
+    emitters_ = activeCount_ != 0 || postCount_ != 0;
     depthReady_ = geometry && camera_ && worldDepth_.p && depth_.capture(width, height, worldDepth_);
 #ifdef FENB_DIAGNOSTICS
     // Report transitions only. A capture can then distinguish camera rejection
@@ -497,7 +520,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     } else if (!rays_.make(device_, w, h, D3DFMT_A16B16G16R16F) ||
                !raySource_.make(device_, w, h, D3DFMT_A16B16G16R16F))
         return false;
-    if (s.localLighting && (lights_ || emitters_) && !localField_.make(device_, w, h, D3DFMT_A16B16G16R16F))
+    if (localLights(s) && (lights_ || emitters_) && !localField_.make(device_, w, h, D3DFMT_A16B16G16R16F))
         return false;
     return true;
 }
@@ -628,11 +651,6 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     if (sunValid_)
         memcpy(c[10], &sun_.Diffuse, 16);
     memcpy(c[11], eye_, 16);
-    if (sourceOriginValid_) {
-        float originToEye[] = {sourceOrigin_[0] - eye_[0], sourceOrigin_[1] - eye_[1],
-                               sourceOrigin_[2] - eye_[2], 0};
-        device_->SetPixelShaderConstantF(52, originToEye, 1);
-    }
     memcpy(c[12], &view_, 64);
     memcpy(c[16], illumination_, 16);
     c[16][3]=1.f/std::max(.12f,.2126f*c[16][0]+.7152f*c[16][1]+.0722f*c[16][2]);
@@ -649,13 +667,13 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     c[18][3] = (s.sceneQuality?2.f:4.f)/h;
     c[17][2] = localField_.width ? 1.f / localField_.width : 0;
     c[17][3] = localField_.height ? 1.f / localField_.height : 0;
-    c[19][0] = s.localLighting ? float(lights_) : 0;
-    c[19][1] = s.localStrength;
+    c[19][0] = localLights(s) ? float(lights_) : 0;
+    c[19][1] = s.localStrength * lampWeight_;
     c[19][2] = s.localRange;
-    if (s.localLighting && emitters_)
+    if (activeCount_)
         reduceEmitters(s);
     c[18][1] = emitters_ ? float(activeCount_) : 0.f;
-    c[19][3] = s.localLighting && (lights_ || emitters_) && localField_.texture.p ? 1.f : 0.f;
+    c[19][3] = localLights(s) && (lights_ || emitters_) && localField_.texture.p ? 1.f : 0.f;
     device_->SetPixelShaderConstantF(0, c[0], 20);
     float depthPrecision[]={depth_.quantum(),(s.surfaceReflections || s.puddles) && surfaceCaptured_?1.f:0.f,
                             depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),
@@ -693,12 +711,17 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         }
         device_->SetTexture(7,nullptr);
     }
+    auto *beforeShadows = input;
     input = shadeWorld(input, s);
     device_->SetPixelShaderConstantF(20, positions_[0], 8);
     device_->SetPixelShaderConstantF(28, colors_[0], 8);
     device_->SetPixelShaderConstantF(36, attenuation_[0], 8);
     if (c[19][3] > .5f) {
-        if (emitters_) device_->SetPixelShaderConstantF(116, activeSources_[0], activeCount_);
+        const float originToEye[]={sourceOrigin_[0]-eye_[0],sourceOrigin_[1]-eye_[1],
+                                   sourceOrigin_[2]-eye_[2],float(3*postCount_)};
+        device_->SetPixelShaderConstantF(52,originToEye,1);
+        if (activeCount_) device_->SetPixelShaderConstantF(116,activeSources_[0],activeCount_);
+        if (postCount_) device_->SetPixelShaderConstantF(148,postBulbs_[0],3*postCount_);
         PointSampler sourcePositions(device_, 2), sourceColors(device_, 3);
         // Camera occlusion of the bulb does not imply occlusion from every receiver.
         // No sparse screen-space shadow test: it creates displaced copies of character silhouettes.
@@ -746,6 +769,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     device_->SetPixelShader(compositePS_);
     // Evaluate equipment at scene resolution. Skip the grass taps outside the
     // depth interval reached by any glow, including the depth filter margin.
+    const bool relight = c[19][3] > .5f;
     float glowBounds[] = {float(glows_), 10000.f, 0, 0};
     if (glows_) {
         for (unsigned i=0; i<glows_; ++i) {
@@ -764,6 +788,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     device_->SetTexture(4, c[19][3] > .5f ? localField_.texture.p : nullptr);
     device_->SetTexture(5, skyBackdropReady_ ? skyBackdrop_.texture.p : nullptr);
     device_->SetTexture(6, skyBackdropReady_ ? skyMean_[2].texture.p : nullptr);
+    device_->SetTexture(9, relight ? beforeShadows : nullptr);
     device_->SetTexture(7, terrainCloudCoverageReady ? terrainCloudCoverage_.texture.p : nullptr);
     struct V {
         float x, y, z, w, u, v;
@@ -774,6 +799,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
                       {w - .5f, h - .5f, 0, 1, 1, 1}};
     if (FAILED(device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V))))
         return input;
+    if (relight) device_->SetTexture(9, nullptr);
     if (s.dof && s.dofRadius > 0) {
         // Reuse the consumed world snapshot as the DoF output. No additional full-size target.
         Target borrowed;
@@ -840,7 +866,7 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
     tag = 0;
     for (auto &known : EmitterHashes)
         if (!memcmp(digest, known.hash, 32))
-            tag |= 1 | (known.persistent ? 256 : 0) | (known.mask ? 32768 : 0);
+            tag |= 1 | (known.persistent ? 256 : 0) | (known.mask ? 32768 : 0) | (known.fixture ? 65536 : 0);
     for (auto &known : FoliageHashes)
         if (!memcmp(digest, known, 32))
             tag |= 2;
@@ -1806,20 +1832,41 @@ void SceneFX::flushSurfaces(bool deferMirror) {
     if (!deferMirror) mirrorDraws_.clear();
     surfaceCommands_.clear();
 }
-void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
-    if (!s.localLighting || !camera_ || emitterDraws_ >= 96)
+void SceneFX::rememberPost(const D3DMATRIX &world) {
+    auto distance=[](const float *a,const float *b) {
+        float total=0;
+        for(int i=0;i<3;++i)total+=(a[i]-b[i])*(a[i]-b[i]);
+        return total;
+    };
+    float farthest=0;
+    unsigned replace=0;
+    for (unsigned i=0;i<postCount_;++i) {
+        if (distance(&posts_[i]._41,&world._41)<.04f) { posts_[i]=world; return; }
+        const float d=distance(&posts_[i]._41,eye_);
+        if(d>farthest){replace=i;farthest=d;}
+    }
+    if (!postCount_ && !sourceOriginValid_) std::copy_n(eye_,3,sourceOrigin_);
+    if(postCount_<std::size(posts_))posts_[postCount_++]=world;
+    else if(distance(&world._41,eye_)<.9f*farthest)posts_[replace]=world;
+}
+
+void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) {
+    if (!localLights(s) || !camera_ || emitterDraws_ >= 96)
         return;
     DWORD blend = 0, write = 1, source = 0, dest = 0, fvf = 0;
     device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    if (!blend)
-        return;
+    // Only the two known opaque submeshes (or their combined draw) can be posts.
+    const bool candidate=primitives==582 || primitives==76 || primitives==658;
+    if (!blend && !candidate) return;
     device_->GetFVF(&fvf);
     if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZ || !(fvf & D3DFVF_TEXCOUNT_MASK))
         return;
-    device_->GetRenderState(D3DRS_DESTBLEND, &dest);
-    device_->GetRenderState(D3DRS_SRCBLEND, &source);
+    if (blend) {
+        device_->GetRenderState(D3DRS_DESTBLEND, &dest);
+        device_->GetRenderState(D3DRS_SRCBLEND, &source);
+    }
     const bool additive = dest == D3DBLEND_ONE && (source == D3DBLEND_ONE || source == D3DBLEND_SRCALPHA);
-    if (!additive && !(dest == D3DBLEND_INVSRCALPHA && source == D3DBLEND_SRCALPHA))
+    if (!candidate && !additive && !(dest == D3DBLEND_INVSRCALPHA && source == D3DBLEND_SRCALPHA))
         return;
     Com<IDirect3DPixelShader9> ps;
     device_->GetPixelShader(ps.out());
@@ -1833,7 +1880,12 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
     base->GetPrivateData(EmitterTag, &emitterTag, &tagSize);
     const bool mask = (emitterTag & 32768) != 0;
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
-    if (!mask && (!additive || write)) return;
+    const bool post=(emitterTag & 65536)!=0;
+    if (post) {
+        DWORD depth=0;
+        if(!candidate || fvf!=0x112 || !write || FAILED(device_->GetRenderState(D3DRS_ZENABLE,&depth)) || !depth)return;
+    } else if (!blend || (!additive && !(mask && dest==D3DBLEND_INVSRCALPHA && source==D3DBLEND_SRCALPHA)) ||
+               (write && !mask)) return;
     // Native glows may be submitted after nameplates. They feed the next frame's cached lights;
     // 3D portraits and overlays with a different camera must never supply scene emitters.
     D3DMATRIX nativeView{}, nativeProjection{};
@@ -1847,6 +1899,18 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
             if (row < 3 && col < 3 && std::abs(nativeView.m[row][col] - view_.m[row][col]) > .00001f)
                 return;
         }
+    D3DMATRIX world{};
+    if (FAILED(device_->GetTransform(D3DTS_WORLD, &world)))
+        return;
+    // Recover the world anchor before comparing billboard layers or prioritizing sources.
+    for (int axis = 0; axis < 3; ++axis)
+        world.m[3][axis] += (nativeView._41 - view_._41) * view_.m[axis][0] +
+                            (nativeView._42 - view_._42) * view_.m[axis][1] +
+                            (nativeView._43 - view_._43) * view_.m[axis][2];
+    if (post) {
+        rememberPost(world);
+        return;
+    }
     DWORD lighting = 0, test = 0, transform = 0, coordinate = 0;
     device_->GetRenderState(D3DRS_LIGHTING, &lighting);
     device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
@@ -1906,14 +1970,6 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
         {}};
     rgba(factor, stages[2]);
     rgba(constant, stages[3]);
-    D3DMATRIX world{};
-    if (FAILED(device_->GetTransform(D3DTS_WORLD, &world)))
-        return;
-    // Recover the world anchor before comparing billboard layers or prioritizing sources.
-    for (int axis = 0; axis < 3; ++axis)
-        world.m[3][axis] += (nativeView._41 - view_._41) * view_.m[axis][0] +
-                            (nativeView._42 - view_._42) * view_.m[axis][1] +
-                            (nativeView._43 - view_._43) * view_.m[axis][2];
     const uint64_t key = reinterpret_cast<uintptr_t>(base.p);
     const auto now = GetTickCount64();
     unsigned slot = 32;

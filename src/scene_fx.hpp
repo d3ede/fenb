@@ -212,7 +212,13 @@ class SceneFX {
     };
     SourceSlot sources_[32]{};
     bool emitterDirty_ = false;
-    float activeSources_[32][4]{};
+    // Each recognized Darkon post supplies three fixed bulb positions independently
+    // of the camera-facing cone pass. The first 32 entries remain available to the atlas.
+    D3DMATRIX posts_[8]{};
+    unsigned postCount_ = 0;
+    void rememberPost(const D3DMATRIX &);
+    float lampWeight_ = 1;
+    float activeSources_[32][4]{}, postBulbs_[24][4]{};
     unsigned activeCount_ = 0;
     unsigned sourceFrame_ = 0;
     float sourceOrigin_[4]{};
@@ -334,7 +340,8 @@ class SceneFX {
             foliageActive_ = false;
         }
     }
-    void captureEmitter(const Settings &, DrawCall);
+    bool localLights(const Settings &s) const { return s.localLighting && s.localStrength > 0 && lampWeight_ > 0; }
+    void captureEmitter(const Settings &, DrawCall, UINT primitives = 0);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureScenery(const Settings &, SurfaceDraw, DWORD fvf);
     void observeShadowTarget(IDirect3DSurface9 *);

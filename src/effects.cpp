@@ -152,7 +152,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
     device_->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
     device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
     device_->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
-    for (DWORD i = 0; i < 9; ++i) {
+    for (DWORD i = 0; i < 10; ++i) {
         device_->SetSamplerState(i, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
         device_->SetSamplerState(i, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
         device_->SetSamplerState(i, D3DSAMP_MIPFILTER, D3DTEXF_NONE);

@@ -293,5 +293,20 @@
     "file": "Model/Texture/Obj_MaSuPrGateway-light.dds",
     "rawHash": "43a35802ee3ddd89343933d6185b2d3948f2cac9cd9c1400fafaa85b5f3f71bd",
     "sha256": "91b7d900b3e5da0bd3e58ed4d2b4d47d645931e378fcd1f29d67e1c457ff70c2"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrLightSmall-01.dds",
+    "rawHash": "be917ad7100539250a8b5bcaa27c6c94d7806808c87b4e0d938bc481309a7c0e",
+    "sha256": "06ea4dc864bba17d2b67325fa1756080de4976409f0efc72a7f6f7468669503b"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrLightSmall-01C.dds",
+    "rawHash": "f5b631916f1c5bedbd5b917554b7c16ccdd1b375fc02ba538a296bbd83640283",
+    "sha256": "8f4b0a481a2857ec6885c43f4e87d0b7b0f012712a5c913492d70e15613aae59"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrLightSmall-02.dds",
+    "rawHash": "e892cc56ea3f6b5786f1a1d4766a96c995f2e88b8392d70914663a8380b0dd65",
+    "sha256": "e41ddd61da8aa81f0eecb862de401c96430e51d86c7a262b900be3609247b40d"
   }
 ]
