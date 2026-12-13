@@ -66,7 +66,13 @@ float3 ClosestTangent(float2 uv,float2 stepUV,float3 p,out float instability) {
     instability=smoothstep(pixel,4*pixel+.0001,min(abs(a.z),abs(b.z))-noise)*
                 smoothstep(pixel,3*pixel+.0001,abs(a.z-b.z)-noise);
     float continuous=1-smoothstep(tolerance,2*tolerance,abs(a.z-b.z));
-    return lerp(dot(a,a)<dot(b,b)?a:b,(a+b)*.5,continuous);
+    // At a ridge the two sides can have equal lengths but opposite
+    // slopes. A hard shorter-side choice switches the lighting instantly
+    // when the eye passes the bisector. Use inverse squared distances so
+    // the nearer tangent dominates smoothly across a depth discontinuity.
+    float aa=dot(a,a),bb=dot(b,b);
+    float right=bb/max(aa+bb,1e-12);
+    return lerp(b,a,lerp(right,.5,continuous));
 }
 float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
                 float pitch,float softness,bool actor) {
@@ -91,19 +97,24 @@ float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
     // The two separable tents have unit area at every fractional position.
     float2 origin=floor(grid-.5)-.5;
     float shadow=0;
+    float grazing=smoothstep(.01,.055,abs(incidence));
     [loop]for(int j=0;j<16;j++) {
         float2 tap=origin+float2(j%4,j/4);
         float2 delta=tap-grid;
         float d=tex2Dlod(map,float4(tap*pitch*scale,0,0)).r;
-        float gap=(q.z-abs(d))*512+dot(slope,delta*pitch)-bias;
-        float hit=d<0 ? .8*smoothstep(.72,4.4,gap) : smoothstep(0,pitch*.68,gap);
+        // Terrain already rejects close contacts. At a crease the reconstructed
+        // normal can cross grazing incidence, but a distant blocker still casts.
+        float separation=(q.z-abs(d))*512;
+        float contact=d<0 ? 0 : 1-smoothstep(.35,1.1,separation);
+        float gap=separation+contact*(dot(slope,delta*pitch)-bias);
+        float hit=d<0 ? .8*smoothstep(.72,4.4,gap) : smoothstep(0,pitch*.68,gap)*lerp(1,grazing,contact);
         if(actor)hit*=1-smoothstep(5,9,gap);
         float2 narrow=saturate(1-abs(delta));
         float2 wide=.25*(2-abs(delta));
         float penumbra=saturate(.22+softness*(.53+.48*smoothstep(0,actor?2:4,gap)));
         shadow+=hit*lerp(narrow.x*narrow.y,wide.x*wide.y,penumbra);
     }
-    return shadow*(1-smoothstep(.80,.99,edge))*smoothstep(.01,.055,abs(incidence));
+    return shadow*(1-smoothstep(.80,.99,edge));
 }
 float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     // A half-resolution mask straddles four depth texels. Reconstruct the ray
