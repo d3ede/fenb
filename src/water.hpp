@@ -64,7 +64,7 @@ class WaterFX {
     bool causticAttempted_ = false, causticReady_ = false, causticFailed_ = false;
     Com<IDirect3DTexture9> riverSky_;
     bool riverSkyReady_ = false;
-    bool captureRiverSky(D3DPRIMITIVETYPE, UINT, UINT, D3DMATRIX, bool);
+    bool captureRiverSky(D3DPRIMITIVETYPE, UINT, UINT, D3DMATRIX, bool, SceneFX *, const Settings *, DWORD);
     Com<IDirect3DCubeTexture9> environment_;
     bool skySeen_ = false, environmentReady_ = false, environmentUpdating_ = false;
     bool environmentFailed_ = false;

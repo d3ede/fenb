@@ -1,4 +1,5 @@
 #include "scene_fx.hpp"
+#include "sky_cycle.hpp"
 #include <generated/scene_shaders.hpp>
 #include "generated/terrain_cloud_art.hpp"
 #include "generated/emitter_catalog.hpp"
@@ -86,7 +87,11 @@ bool SceneFX::programs() {
         return false;
     return skyVS_.p || SUCCEEDED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()));
 }
-void SceneFX::beginFrame(bool flaris) {
+void SceneFX::beginFrame(bool flaris, float skyMinutes) {
+    // Keep both representations of midnight bit-identical before computing
+    // texture gradients. Adding 1 to wrapped UVs can change subtexel rounding.
+    skyMinutes_ = skyMinutes == 1440.f ? 0.f : skyMinutes;
+    skyCycleBlend_ = 0;
     flaris_ = flaris;
     endGrassDepth();
     endTerrainCloud();
@@ -160,6 +165,8 @@ void SceneFX::invalidate() {
     reducePS_.out();
     adaptPS_.out();
     skyPS_.out();
+    cirrus_.out();
+    cirrusFailed_ = false;
     terrainCloudPS_.out();
     terrainCloudCoveragePS_.out();
     terrainCloudArt_.out();
@@ -211,6 +218,7 @@ size_t SceneFX::bytes() const {
     size_t n =
         depth_.bytes() + output_.bytes() + ao_.bytes() + rays_.bytes() + raySource_.bytes() +
         smaa_.bytes() + skyBackdrop_.bytes() + terrainCloudCoverage_.bytes();
+    if (cirrus_.p) n += (256 * 256 * 4 - 1) / 3;
     for (auto &t : luma_)
         n += t.bytes();
     for (auto &t : skyMean_) n += t.bytes();
@@ -567,7 +575,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     }
     memcpy(c[12], &view_, 64);
     memcpy(c[16], illumination_, 16);
-    float fogBackdrop[] = {skyBackdropReady_ ? 1.f : 0.f, terrainCloudSeen_ ? 1.f : 0.f,
+    float fogBackdrop[] = {skyBackdropReady_ ? 1.f : 0.f, terrainCloudSeen_ ? 1.f - skyCycleBlend_ : 0.f,
                            terrainCloudCoverageReady ? 1.f : 0.f,
                            ClearDayStrength(s, sunValid_ ? Daylight(sun_.Diffuse) : 1.f)};
     device_->SetPixelShaderConstantF(53, fogBackdrop, 1);
@@ -1666,8 +1674,59 @@ IDirect3DTexture9 *SceneFX::exposure(IDirect3DTexture9 *input, const Settings &s
                                 s.adaptBright, s.adaptDark, false)
                         : nullptr;
 }
+bool SceneFX::prepareCirrus() {
+    if (cirrus_.p || cirrusFailed_)
+        return cirrus_.p != nullptr;
+    cirrusFailed_ = true;
+    // Generate a seamless density tile once. Each octave wraps at its own grid
+    // period. Box-filter the mip chain for the grazing angles near the horizon.
+    constexpr unsigned size = 256;
+    Com<IDirect3DTexture9> tile;
+    if (FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_L8, D3DPOOL_MANAGED, tile.out(), nullptr)))
+        return false;
+    auto noise = [](unsigned x, unsigned y, unsigned period) {
+        unsigned h = (x % period) + (y % period) * 257 + period * 65537;
+        h = (h ^ (h >> 16)) * 0x7feb352du;
+        h = (h ^ (h >> 15)) * 0x846ca68bu;
+        return float(h >> 16) / 65535.f - .5f;
+    };
+    std::vector<BYTE> pixels(size * size);
+    for (unsigned y = 0; y < size; ++y)
+        for (unsigned x = 0; x < size; ++x) {
+            float value = .5f, amplitude = .54f;
+            for (unsigned n = 8; n <= size; n *= 2) {
+                unsigned u = x * n / size, v = y * n / size;
+                float a = float(x * n % size) / size, b = float(y * n % size) / size;
+                a *= a * (3 - 2 * a);
+                b *= b * (3 - 2 * b);
+                auto row = [&](unsigned j) { return noise(u,j,n) * (1-a) + noise(u+1,j,n) * a; };
+                value += amplitude * (row(v) * (1-b) + row(v+1) * b);
+                amplitude *= .59f;
+            }
+            pixels[y * size + x] = BYTE(std::clamp(value * 255.f, 0.f, 255.f));
+        }
+    for (unsigned width = size, level = 0; width; width /= 2, ++level) {
+        D3DLOCKED_RECT lock{};
+        if (FAILED(tile->LockRect(level, &lock, nullptr, 0)))
+            return false;
+        for (unsigned y = 0; y < width; ++y)
+            memcpy(static_cast<BYTE *>(lock.pBits) + y * lock.Pitch, pixels.data() + y * width, width);
+        if (FAILED(tile->UnlockRect(level)))
+            return false;
+        for (unsigned y = 0; y < width / 2; ++y)
+            for (unsigned x = 0; x < width / 2; ++x) {
+                const BYTE *p = pixels.data() + 2 * (y * width + x);
+                pixels[y * (width / 2) + x] = BYTE((p[0] + p[1] + p[width] + p[width+1] + 2) / 4);
+            }
+    }
+    std::swap(cirrus_.p, tile.p);
+    cirrusFailed_ = false;
+    return true;
+}
+
 bool SceneFX::beginSky(const Settings &s, DWORD tag) {
-    if ((!s.sky && !s.snowOvercast) || (tag != 3 && tag != 4 && tag != 5) || skyState_ || !programs())
+    if ((!s.sky && !s.snowOvercast) || (!sky_cycle::panorama(tag) && tag != sky_cycle::Clouds &&
+        tag != sky_cycle::Nebula) || skyState_ || !programs())
         return false;
     D3DMATRIX m[3]{};
     if (FAILED(device_->GetTransform(D3DTS_WORLD, m)) || FAILED(device_->GetTransform(D3DTS_VIEW, m + 1)) ||
@@ -1750,6 +1809,26 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
     device_->SetPixelShaderConstantF(16, illumination, 1);
     device_->SetPixelShaderConstantF(20, stages[0], 4);
     device_->SetPixelShaderConstantF(24, detail, 1);
+    auto palette = sky_cycle::sample(skyMinutes_, tag == sky_cycle::Special ? 0.f : ClearDayStrength(s, 1.f));
+    if (sky_cycle::panorama(tag))
+        skyCycleBlend_ = palette.rows[0][3];
+    else
+        palette.rows[0][3] = skyCycleBlend_;
+    palette.rows[3][3] = float(tag);
+    device_->SetPixelShaderConstantF(25, palette.rows[0], 4);
+    float drift[] = {skyMinutes_ / 1440.f, 0, 0, 0};
+    if (palette.rows[0][3] > 0 && sky_cycle::panorama(tag) && prepareCirrus() &&
+        SUCCEEDED(device_->SetTexture(1, cirrus_))) {
+        for (auto key : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
+            device_->SetSamplerState(1, key, D3DTADDRESS_WRAP);
+        for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER})
+            device_->SetSamplerState(1, key, D3DTEXF_LINEAR);
+        device_->SetSamplerState(1, D3DSAMP_SRGBTEXTURE, FALSE);
+        device_->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
+        device_->SetSamplerState(1, D3DSAMP_MIPMAPLODBIAS, 0);
+        drift[1] = 1;
+    }
+    device_->SetPixelShaderConstantF(29, drift, 1);
     if (s.skyDetail > 0) {
         device_->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
         device_->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);

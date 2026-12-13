@@ -313,6 +313,15 @@ float Environment::rainIntensity(const Settings &settings) const {
     return s.binding && *s.binding.player && *s.binding.weatherOption &&
            Field<int>(s.binding.sky,Mode) == 2 && Field<int>(s.binding.sky,Count) > 0 ? 1.f : 0.f;
 }
+float Environment::skyMinutes(const Settings &settings) const {
+    auto &s = State();
+    std::lock_guard lock(s.mutex);
+    if (!s.binding || !*s.binding.player)
+        return -1;
+    if (settings.timeOverride && s.installed && s.frame.time.selected == settings.timeMinutes)
+        return float(s.frame.time.seconds / 60.0);
+    return s.binding.clock->skyMinutes();
+}
 float Environment::minutes(const Settings &settings) const {
     auto &s = State();
     std::lock_guard lock(s.mutex);

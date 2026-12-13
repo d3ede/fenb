@@ -166,6 +166,10 @@ class SceneFX {
     ULONGLONG exposureTime_ = 0, balanceTime_ = 0;
     bool camera_ = false, sunValid_ = false, depthReady_ = false;
     bool skyApplied_ = false, sunOnScreen_ = false;
+    float skyMinutes_ = -1, skyCycleBlend_ = 0;
+    Com<IDirect3DTexture9> cirrus_;
+    bool cirrusFailed_ = false;
+    bool prepareCirrus();
     bool programs();
     bool emissive(IDirect3DTexture9 *);
     void reduceEmitters(const Settings &);
@@ -182,7 +186,7 @@ class SceneFX {
         if (hash_)
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
-    void beginFrame(bool flaris = false);
+    void beginFrame(bool flaris = false, float skyMinutes = -1);
     void updatePuddles(const Settings &s, float rain, ULONGLONG now, bool active = true) {
         puddles_.update(s,rain,now,active);
         puddleRain_ = active && s.enabled ? rain : 0.f;

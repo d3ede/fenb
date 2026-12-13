@@ -2018,8 +2018,8 @@ int main(int argc, char **argv) {
     skyArt->UnlockRect(0);
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
-                             DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr) {
-        fx.sceneFX().beginFrame();
+                             DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1) {
+        fx.sceneFX().beginFrame(false, minutes);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
         d->SetTransform(D3DTS_WORLD, &id);
@@ -2152,6 +2152,22 @@ int main(int argc, char **argv) {
     skyOnly.bloom = skyOnly.color = false;
     fx.idle(skyOnly);
     CHECK(fx.bytes() == 0 && skyProgram == SceneFXFixture::skyProgram(fx.sceneFX()));
+    // Both noise octaves must wrap at midnight.
+    auto timedSky = [&](float minutes) {
+        return materialFrame(true, true, true, false, false, false, false, 3, nullptr, minutes);
+    };
+    d->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    CHECK(timedSky(0));
+    auto midnightSky = Read(d);
+    CHECK(timedSky(1440));
+    CHECK(Difference(midnightSky, Read(d)) == 0);
+    CHECK(timedSky(1439.9999f));
+    CHECK(ColorDifference(midnightSky, Read(d)) < W * H / 1000);
+    CHECK(timedSky(720));
+    CHECK(Difference(midnightSky, Read(d)) > 1000);
+    DWORD restoredAddress = 0;
+    CHECK(SUCCEEDED(d->GetSamplerState(1, D3DSAMP_ADDRESSU, &restoredAddress)));
+    CHECK(restoredAddress == D3DTADDRESS_CLAMP);
     CHECK(materialFrame(false, false, false));
     auto darkLeaves = Read(d);
     CHECK(materialFrame(false, true, false));

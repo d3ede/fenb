@@ -151,6 +151,12 @@ int main() {
     auto savedSky = std::make_unique<unsigned char[]>(0x2b03c);
     memcpy(savedSky.get(), sky.get(), 0x2b03c);
     Clock clock{123456, 77, FALSE, 12, 34, 21, 7};
+    CHECK(std::abs(clock.skyMinutes() - 1294.2f) < .001f);
+    Clock midnight{};
+    midnight.hour = 24;
+    CHECK(midnight.skyMinutes() == 0);
+    midnight.minute = 60;
+    CHECK(midnight.skyMinutes() < 0);
     Clock savedClock = clock;
     auto renderFunction = std::bit_cast<environment_detail::Render>(&SimulateRender);
     int option = 0;

@@ -323,6 +323,12 @@ float4 SkyAlphaStage:register(c21);
 float4 SkyFactor:register(c22);
 float4 SkyConstant:register(c23);
 float4 SkyTexture:register(c24); // inverse native size, detail, fine stars
+float4 HorizonLight:register(c25); // horizon, cycle blend
+float4 UpperLight:register(c26); // upper sky, star visibility
+float4 CloudShade:register(c27); // cloud shadow, low sun warmth
+float4 CloudRim:register(c28); // illuminated edge, panorama tag
+float4 Cirrus:register(c29); // daily drift, tile bound
+sampler2D CloudNoise:register(s1);
 float4 ReconstructSky(float2 uv){
     float2 p=uv/SkyTexture.xy-.5,base=floor(p),f=frac(p);
     float2 w0=f*(-.5+f*(1-.5*f));
@@ -374,19 +380,24 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     float2 starDx=ddx(starCoordinates),starDy=ddy(starCoordinates);
     float2 uvDx=ddx(uv),uvDy=ddy(uv);
     float footprint=max(length(uvDx/SkyTexture.xy),length(uvDy/SkyTexture.xy));
+    float cycle=HorizonLight.w;
+    float night=lerp(Viewport.y,UpperLight.w,cycle);
+    float3 stars=0;
     [branch]if(SkyTexture.z>0){
         [branch]if(footprint<1.2)texel=lerp(texel,ReconstructSky(uv),SkyTexture.z);
-        [branch]if((Viewport.x<.5 || Viewport.x>1.5) && Viewport.y>.01){
+        [branch]if((Viewport.x<.5 || Viewport.x>1.5) && night>.01){
             float2 span=SkyTexture.xy*(Viewport.x>1.5?8:2.5);
             float3 base=min(texel.rgb,tex2Dgrad(Image,uv+span,uvDx,uvDy).rgb);
             base=min(base,tex2Dgrad(Image,uv-span,uvDx,uvDy).rgb);
             base=min(base,tex2Dgrad(Image,uv+span*float2(1,-1),uvDx,uvDy).rgb);
             base=min(base,tex2Dgrad(Image,uv+span*float2(-1,1),uvDx,uvDy).rgb);
-            texel.rgb=lerp(texel.rgb,base,Viewport.y*SkyTexture.z*.9);
+            texel.rgb=lerp(texel.rgb,base,night*lerp(SkyTexture.z*.9,1,cycle));
             // Gray cloud silhouettes baked into the panorama must occlude the new points.
             float clearSky=1-smoothstep(.08,.2,min(base.r,min(base.g,base.b)));
-            if(Viewport.x<.5)
-                texel.rgb+=FineSkyStars(starCoordinates,starDx,starDy,d.y)*(SkyTexture.z*SkyTexture.w*Viewport.y*clearSky);
+            if(Viewport.x<.5){
+                stars=FineSkyStars(starCoordinates,starDx,starDy,d.y)*(SkyTexture.z*SkyTexture.w*night);
+                texel.rgb+=stars*clearSky*(1-cycle);
+            }
         }
     }
     float3 nativeRGB=SkyOperation(SkyColorStage.x,SkyArgument(SkyColorStage.y,texel,color),SkyArgument(SkyColorStage.z,texel,color)).rgb;
@@ -401,7 +412,10 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
         return float4(cloudy,source.a*.3);
     }
     if(Viewport.x>.5){
-        if(Viewport.x<1.5)source.rgb=saturate((source.rgb-.5)*Camera.z+.5);
+        if(Viewport.x<1.5){
+            source.rgb=saturate((source.rgb-.5)*Camera.z+.5);
+            source.rgb=lerp(source.rgb,source.rgb*CloudRim.rgb,cycle);
+        }
         return source;
     }
     float height=pow(saturate(d.y),Camera.y);
@@ -419,6 +433,35 @@ float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0)
     float3 whites=lerp(rgb,float3(.97,.989,1)*saturate(.31+.82*luminance),.49);
     rgb=lerp(rgb,lerp(whites,daylight,smoothstep(.16,.54,source.b-source.r)),clearDay);
     float facing=saturate(dot(d,normalize(Eye.xyz+float3(0,.000001,0))));
+    float2 wind=d.xz*(.12/(.085+max(d.y,0)))+float2(Cirrus.x,.39);
+    float2 windX=ddx(wind),windY=ddy(wind);
+    [branch]if(cycle>0){
+        // The three panoramas encode cloud density differently. Work from the
+        // artwork before texture-stage fades, leaving the client's alpha intact.
+        float density=CloudRim.w<5 ? 1-(texel.b-texel.r)*1.48 :
+                      CloudRim.w<6.5 ? texel.r-texel.g+.16 : texel.g*3.1;
+        float cloud=smoothstep(.15,.91,(density-.5)*Camera.z+.5);
+        [branch]if(Cirrus.y>.5){
+            float field=tex2Dgrad(CloudNoise,wind,windX,windY).r;
+            // Both layers travel an integral number of tiles per game day.
+            float strands=tex2Dgrad(CloudNoise,wind*3,windX*3,windY*3).r;
+            float wisps=smoothstep(.527,.72,field*.76+strands*.24);
+            cloud=max(cloud,wisps*(1-smoothstep(.36,.83,d.y)));
+        }
+        float elevation=saturate(d.y*1.52);
+        float ramp=1-pow(1-elevation,1.15+1.9*(1-Camera.y));
+        float3 sky=lerp(HorizonLight.rgb,UpperLight.rgb,ramp);
+        float warmth=CloudShade.w;
+        float aureole=pow(facing,9)*warmth*saturate(Camera.w*2)*saturate(Eye.w*4);
+        sky+=aureole*float3(.46,.22,.11);
+        float silver=4*cloud*(1-cloud);
+        float light=saturate(.095+.43*texel.g+silver*.48+warmth*(.34-ramp*.64)+aureole*.35);
+        float3 bank=lerp(CloudShade.rgb,CloudRim.rgb,light);
+        float opacity=cloud*lerp(.98,.70,warmth)*smoothstep(-.05,.14,d.y);
+        sky=lerp(sky,bank,opacity);
+        sky+=stars*(1-cloud)*2.1;
+        rgb=lerp(rgb,sky,cycle);
+    }
     // Analytic angular falloff avoids the low-resolution disc and hard ring edges.
     // It belongs to the native sky pass, so opaque world geometry occludes it.
     float halo=(pow(facing,96)*.22+pow(facing,640)*.8)*Camera.w*Eye.w;

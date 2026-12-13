@@ -1,4 +1,5 @@
 #include "water.hpp"
+#include "sky_cycle.hpp"
 #include "scene_fx.hpp"
 #include "generated/water_catalog.hpp"
 #include <generated/water_vs.hpp>
@@ -290,9 +291,12 @@ DWORD WaterFX::classify(IDirect3DTexture9 *texture) {
                     for (auto &known : WaterHashes)
                         if (!memcmp(digest, known, 32))
                             tag = 1;
-                    for (auto &known : SkyHashes)
-                        if (!memcmp(digest, known, 32))
-                            tag = 3;
+                    // Catalog order starts with the three regular panoramas. Special
+                    // maps keep their authored palettes, including the green skies.
+                    constexpr unsigned regular[] = {sky_cycle::Day, sky_cycle::Twilight, sky_cycle::Night};
+                    for (size_t i = 0; i < std::size(SkyHashes); ++i)
+                        if (!memcmp(digest, SkyHashes[i], 32))
+                            tag = i < std::size(regular) ? regular[i] : sky_cycle::Special;
                     for (auto &known : CloudHashes)
                         if (!memcmp(digest, known, 32))
                             tag = 4;
@@ -311,7 +315,8 @@ DWORD WaterFX::classify(IDirect3DTexture9 *texture) {
 }
 // Preserve the native sky layers and the game's current projection. The cube is
 // shared with other effects and can be up to 250 ms behind the current frame.
-bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3DMATRIX view, bool first) {
+bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3DMATRIX view, bool first,
+                              SceneFX *sky, const Settings *settings, DWORD tag) {
     if (!first && !riverSkyReady_) return false;
     StateGuard guard(device_);
     if (!guard.valid()) return false;
@@ -331,7 +336,11 @@ bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3D
     DWORD fog = 0;
     device_->GetRenderState(D3DRS_FOGCOLOR, &fog);
     if (first && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET, fog, 1, 0))) return false;
-    return SUCCEEDED(device_->DrawPrimitive(type, start, count));
+    const bool styled = sky && settings && sky->beginSky(*settings, tag);
+    const HRESULT draw = device_->DrawPrimitive(type, start, count);
+    if (styled)
+        sky->endSky();
+    return SUCCEEDED(draw);
 }
 
 void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, SceneFX *sky,
@@ -347,7 +356,7 @@ void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, 
         FAILED(device_->GetTexture(0, texture.out())) || !texture.p || texture->GetType() != D3DRTYPE_TEXTURE)
         return;
     DWORD tag = classify(static_cast<IDirect3DTexture9 *>(texture.p));
-    if (tag != 3 && tag != 4 && tag != 5)
+    if (!sky_cycle::panorama(tag) && tag != sky_cycle::Clouds && tag != sky_cycle::Nebula)
         return;
     D3DMATRIX view{}, projection{};
     if (FAILED(device_->GetTransform(D3DTS_VIEW, &view)) ||
@@ -355,9 +364,9 @@ void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, 
         std::abs(view._41) + std::abs(view._42) + std::abs(view._43) > .001f ||
         std::abs(projection._34 - 1) > .001f)
         return;
-    const bool firstSky = tag == 3 && !skySeen_;
+    const bool firstSky = sky_cycle::panorama(tag) && !skySeen_;
     if (settings && settings->waterV2 && !settings->iceWater)
-        riverSkyReady_ = captureRiverSky(type, start, count, view, firstSky);
+        riverSkyReady_ = captureRiverSky(type, start, count, view, firstSky, sky, settings, tag);
     if (environmentFailed_) return;
     if (firstSky) {
         skySeen_ = true;

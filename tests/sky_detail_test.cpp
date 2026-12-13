@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "sky_cycle.hpp"
 #include <generated/scene_shaders.hpp>
 #include <cstdio>
 #include <cstring>
@@ -141,7 +142,7 @@ int main(int argc, char **) {
     projection._34 = 1;
     projection._43 = -.1f;
     auto render = [&](float detail, float stars, bool night, bool cloud = false, float yaw = 0,
-                      bool native = false, bool overcast = false, float clearDay = 0) {
+                      bool native = false, bool overcast = false, float clearDay = 0, float minute = -1) {
         D3DMATRIX view = id;
         view._11 = view._33 = std::cos(yaw);
         view._13 = std::sin(yaw);
@@ -193,6 +194,11 @@ int main(int argc, char **) {
         c[24][2] = detail;
         c[24][3] = stars;
         d->SetPixelShaderConstantF(0, c[0], 25);
+        auto palette = sky_cycle::sample(minute, .62f);
+        palette.rows[3][3] = night ? sky_cycle::Night : sky_cycle::Day;
+        d->SetPixelShaderConstantF(25, palette.rows[0], 4);
+        float noTile[4]{};
+        d->SetPixelShaderConstantF(29, noTile, 1);
         struct V {
             float x, y, z;
             DWORD color;
@@ -270,6 +276,37 @@ int main(int argc, char **) {
     CHECK((graded[blue] & 255) > (base[blue] & 255) + 20);
     CHECK(graded[W * (H / 2) + W / 2] == base[W * (H / 2) + W / 2]);
     CHECK(graded[W * (5 * H / 6) + W / 2] == base[W * (5 * H / 6) + W / 2]);
-    puts("PASS: neutral sky parity, daylight/cloud isolation, fine stars, overcast and camera round trip");
+    // Keep the source, light and camera constant. Only the world clock changes.
+    auto timed = [&](float minute, bool snow = false) {
+        return render(0, 0, false, false, 0, false, snow, 0, minute);
+    };
+    CHECK(timed(385));
+    auto dawn = Read(d);
+    CHECK(timed(1135));
+    auto sunset = Read(d);
+    CHECK(Difference(dawn, sunset) > W * H / 2);
+    CHECK((dawn[blue] & 255) > (sunset[blue] & 255));
+    CHECK(timed(720));
+    auto noon = Read(d);
+    CHECK((noon[blue] & 255) > (dawn[blue] & 255));
+    CHECK(timed(0));
+    auto midnight = Read(d);
+    CHECK((midnight[blue] & 255) < (noon[blue] & 255) / 2);
+    CHECK(timed(1440));
+    CHECK(Difference(midnight, Read(d)) == 0);
+    CHECK(timed(385, true));
+    auto snow = Read(d);
+    CHECK(timed(1135, true));
+    CHECK(Difference(snow, Read(d)) == 0);
+    CHECK(sky_cycle::sample(720, 0).rows[0][3] == 0);
+    auto previous = sky_cycle::sample(0, 1);
+    for (unsigned m = 1; m <= 1440; ++m) {
+        auto next = sky_cycle::sample(float(m), 1);
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                CHECK(std::abs(next.rows[i][j] - previous.rows[i][j]) < .03f);
+        previous = next;
+    }
+    puts("PASS: sky parity, fine stars, overcast, camera round trip and continuous clock palette");
     return 0;
 }
