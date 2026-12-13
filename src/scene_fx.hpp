@@ -73,7 +73,9 @@ class SceneFX {
         bool ready = false;
         std::vector<std::shared_ptr<ShadowCommand>> commands;
     };
-    bool nativeShadowMuted_ = false, shadowApplied_ = false, shadowFallback_ = false;
+    Com<IDirect3DTexture9> nativeShadowMap_;
+    DWORD nativeShadowOp_ = D3DTOP_DISABLE;
+    bool nativeShadowKept_ = false, shadowApplied_ = false, shadowFallback_ = false;
     UINT terrainDraws_ = 0, terrainTriangles_ = 0;
     void recoverShadowCasters();
     ShadowMap shadows_[2]; // scenery and animated meshes
@@ -316,6 +318,7 @@ class SceneFX {
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureScenery(const Settings &, SurfaceDraw, DWORD fvf);
+    void observeShadowTarget(IDirect3DSurface9 *);
     void muteNativeShadow(const Settings &);
     void restoreNativeShadow();
     void captureShadow(const Settings &, SurfaceDraw, bool skinned, DWORD fvf);

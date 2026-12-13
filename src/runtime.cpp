@@ -588,7 +588,13 @@ void Runtime::targetCleared(DWORD flags, DWORD rectangles) {
     D3DSURFACE_DESC desc{}; D3DVIEWPORT9 viewport{};
     if (FAILED(device_->GetRenderTarget(0, target.out())) ||
         FAILED(device_->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,backbuffer.out())) ||
-        target.p != backbuffer.p || FAILED(target->GetDesc(&desc)) ||
+        !target.p) return;
+    if (target.p != backbuffer.p) {
+        if (settings.enabled && !compare && settings.shadowsActive())
+            effects_->sceneFX().observeShadowTarget(target);
+        return;
+    }
+    if (FAILED(target->GetDesc(&desc)) ||
         FAILED(device_->GetViewport(&viewport)) || viewport.X || viewport.Y ||
         viewport.Width != desc.Width || viewport.Height != desc.Height) return;
     // A new full world render can start inside one Present interval. Previous

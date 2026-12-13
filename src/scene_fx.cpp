@@ -96,6 +96,8 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     if (!backbufferClear) {
         ++sceneryFrame_;
         shadowFallback_ = shadowFrame_ && !shadowApplied_;
+        // A backbuffer Clear may follow the native shadow pass within this Present.
+        nativeShadowMap_.out();
     }
     if (worldKey != sceneryWorld_ || flaris != flaris_ || !water) releaseRiver();
     if (!backbufferClear && !surfaceCaptured_ && !pavingScenery_.empty()) pavingScenery_.clear();

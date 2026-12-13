@@ -1675,6 +1675,42 @@ int main(int argc, char **argv) {
                 CHECK(op()==D3DTOP_SELECTARG1);
                 fx.sceneFX().restoreNativeShadow();
                 CHECK(op()==D3DTOP_MODULATE);
+                auto &scene=fx.sceneFX();
+                auto actorsOnly=settings;
+                actorsOnly.shadowWorld=false;
+                scene.beginFrame(false,839);
+                scene.observe(actorsOnly);
+                d->SetTextureStageState(2,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+                d->SetTextureStageState(2,D3DTSS_COLORARG2,D3DTA_CURRENT);
+                for (DWORD count : {3u,4u}) {
+                    d->SetTextureStageState(2,D3DTSS_TEXTURETRANSFORMFLAGS,count|D3DTTFF_PROJECTED);
+                    scene.muteNativeShadow(actorsOnly);
+                    CHECK(op()==D3DTOP_SELECTARG2);
+                    scene.restoreNativeShadow();
+                    CHECK(op()==D3DTOP_MODULATE);
+                }
+                Com<IDirect3DSurface9> rt,depth;
+                CHECK(SUCCEEDED(native->GetSurfaceLevel(0,rt.out())) &&
+                      SUCCEEDED(d->GetDepthStencilSurface(depth.out())));
+                CHECK(SUCCEEDED(d->SetDepthStencilSurface(nullptr)));
+                scene.observeShadowTarget(rt);
+                CHECK(SUCCEEDED(d->SetDepthStencilSurface(depth)));
+                scene.beginFrame(false,839,0,true);
+                scene.observe(settings);
+                d->SetTextureStageState(2,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE);
+                d->SetTextureStageState(2,D3DTSS_COLOROP,D3DTOP_MODULATE2X);
+                scene.muteNativeShadow(settings);
+                CHECK(op()==D3DTOP_SELECTARG2);
+                scene.restoreNativeShadow();
+                CHECK(op()==D3DTOP_MODULATE2X);
+                auto zero=settings;
+                zero.shadowStrength=0;
+                scene.muteNativeShadow(zero);
+                CHECK(op()==D3DTOP_MODULATE2X);
+                scene.beginFrame(false,839);
+                scene.observe(settings);
+                scene.muteNativeShadow(settings);
+                CHECK(op()==D3DTOP_MODULATE2X);
             }
             settings.shadowWorld=false;
             CHECK(render() && ColorDifference(unlit,Read(d))<100);

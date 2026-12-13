@@ -2,7 +2,7 @@
 // placements survive a frame boundary, with the same write stamps as mirrors.
 void SceneFX::resetShadows(bool release) {
     restoreNativeShadow();
-    shadowFrame_ = shadowFailed_ = shadowApplied_ = false;
+    nativeShadowKept_ = shadowFrame_ = shadowFailed_ = shadowApplied_ = false;
     terrainDraws_ = terrainTriangles_ = 0;
     for (auto &map : shadows_) {
         map.commands.clear();
@@ -11,6 +11,7 @@ void SceneFX::resetShadows(bool release) {
         if (release) { map.target.clear(); map.depth.out(); }
     }
     if (!release) return;
+    nativeShadowMap_.out();
     shadowFallback_ = false;
     shadowScenery_.clear();
     shadowOutput_.clear();
@@ -22,36 +23,69 @@ void SceneFX::resetShadows(bool release) {
     shadowResolvePS_.out();
 }
 
+static bool NativeShadowTarget(const D3DSURFACE_DESC &info) {
+    return (info.Usage & D3DUSAGE_RENDERTARGET) && info.Format==D3DFMT_R5G6B5 &&
+           info.Width==info.Height && (info.Width==2048 || info.Width==1024 || info.Width==512);
+}
+
+void SceneFX::observeShadowTarget(IDirect3DSurface9 *target) {
+    // Flyff draws the combined silhouette into a square RGB565 texture
+    // without a depth surface. Keep its identity only until Present.
+    D3DSURFACE_DESC info{};
+    Com<IDirect3DSurface9> depth;
+    if (FAILED(target->GetDesc(&info)) || !NativeShadowTarget(info) ||
+        device_->GetDepthStencilSurface(depth.out())!=D3DERR_NOTFOUND) return;
+    Com<IDirect3DTexture9> texture;
+    if (SUCCEEDED(target->GetContainer(IID_IDirect3DTexture9,reinterpret_cast<void **>(texture.out()))))
+        std::swap(nativeShadowMap_.p,texture.p);
+}
+
 // Flyff projects its combined character/prop map in stage 2, after the
 // terrain blend mask. Leave ordinary lightmaps and the source RT untouched.
 void SceneFX::muteNativeShadow(const Settings &s) {
-    if (!shadowFrame_ || shadowFailed_ || shadowFallback_ || nativeShadowMuted_ ||
+    if (!camera_ || shadowFailed_ || nativeShadowOp_!=D3DTOP_DISABLE ||
         !s.shadowsActive() || s.shadowStrength <= 0) return;
     Com<IDirect3DBaseTexture9> layer;
-    D3DSURFACE_DESC info{};
-    if (FAILED(device_->GetTexture(2,layer.out())) || !layer.p || layer->GetType()!=D3DRTYPE_TEXTURE ||
-        FAILED(static_cast<IDirect3DTexture9 *>(layer.p)->GetLevelDesc(0,&info)) ||
-        !(info.Usage & D3DUSAGE_RENDERTARGET) || info.Format!=D3DFMT_R5G6B5 ||
-        info.Width!=info.Height || (info.Width!=2048 && info.Width!=1024 && info.Width!=512)) return;
+    if (FAILED(device_->GetTexture(2,layer.out())) || !layer.p || layer->GetType()!=D3DRTYPE_TEXTURE) return;
     DWORD op=0,coord=0,flags=0,a=0,b=0;
     Com<IDirect3DPixelShader9> ps;
+    if (nativeShadowMap_.p) {
+        if (layer.p!=nativeShadowMap_.p) return;
+    } else {
+        // The clear can predate capture. Accept both the affine mapping and
+        // DX9's homogeneous texture coordinates with a projected divisor.
+        D3DSURFACE_DESC info{};
+        if (FAILED(static_cast<IDirect3DTexture9 *>(layer.p)->GetLevelDesc(0,&info)) ||
+            !NativeShadowTarget(info) ||
+            FAILED(device_->GetTextureStageState(2,D3DTSS_TEXCOORDINDEX,&coord)) ||
+            (coord & 0xffff0000)!=D3DTSS_TCI_CAMERASPACEPOSITION ||
+            FAILED(device_->GetTextureStageState(2,D3DTSS_TEXTURETRANSFORMFLAGS,&flags))) return;
+        const DWORD count=flags&7;
+        if ((flags&~DWORD(D3DTTFF_PROJECTED|7)) || count<2 || count>4 ||
+            ((flags&D3DTTFF_PROJECTED) && count<3)) return;
+    }
     if (FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
-        FAILED(device_->GetTextureStageState(2,D3DTSS_COLOROP,&op)) || op!=D3DTOP_MODULATE ||
-        FAILED(device_->GetTextureStageState(2,D3DTSS_TEXCOORDINDEX,&coord)) ||
-        (coord & 0xffff0000)!=D3DTSS_TCI_CAMERASPACEPOSITION ||
-        FAILED(device_->GetTextureStageState(2,D3DTSS_TEXTURETRANSFORMFLAGS,&flags)) || flags!=D3DTTFF_COUNT2 ||
+        FAILED(device_->GetTextureStageState(2,D3DTSS_COLOROP,&op)) ||
+        (op!=D3DTOP_MODULATE && op!=D3DTOP_MODULATE2X && op!=D3DTOP_MODULATE4X) ||
         FAILED(device_->GetTextureStageState(2,D3DTSS_COLORARG1,&a)) ||
         FAILED(device_->GetTextureStageState(2,D3DTSS_COLORARG2,&b))) return;
-    if (a==D3DTA_CURRENT && b==D3DTA_TEXTURE) op=D3DTOP_SELECTARG1;
-    else if (a==D3DTA_TEXTURE && b==D3DTA_CURRENT) op=D3DTOP_SELECTARG2;
+    DWORD pass;
+    if (a==D3DTA_CURRENT && b==D3DTA_TEXTURE) pass=D3DTOP_SELECTARG1;
+    else if (a==D3DTA_TEXTURE && b==D3DTA_CURRENT) pass=D3DTOP_SELECTARG2;
     else return;
-    nativeShadowMuted_=SUCCEEDED(device_->SetTextureStageState(2,D3DTSS_COLOROP,op));
+    // In actors-only mode the terrain receives the native map before
+    // the first skinned draw can initialize the ShadowFX light.
+    if (!shadowFrame_) setupShadows(s);
+    if (!shadowFrame_) return;
+    if (shadowFallback_ || FAILED(device_->SetTextureStageState(2,D3DTSS_COLOROP,pass)))
+        nativeShadowKept_=true;
+    else nativeShadowOp_=op;
 }
 
 void SceneFX::restoreNativeShadow() {
-    if (!nativeShadowMuted_) return;
-    device_->SetTextureStageState(2,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    nativeShadowMuted_=false;
+    if (nativeShadowOp_==D3DTOP_DISABLE) return;
+    device_->SetTextureStageState(2,D3DTSS_COLOROP,nativeShadowOp_);
+    nativeShadowOp_=D3DTOP_DISABLE;
 }
 
 void SceneFX::setupShadows(const Settings &s) {
@@ -302,7 +336,9 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
          (-1-(2*viewport_.X+1)/vx-projection_._31)/projection_._11,
          (1+(2*viewport_.Y+1)/vy-projection_._32)/projection_._22},
         {world.pitch,actors.pitch,.12f+.17f*s.shadowSoftness,s.shadowDistance},
-        {s.shadowStrength,s.shadowSoftness,s.shadowLighting,shadowWarmth_},
+        // The recovery frame may already contain the native projection.
+        // Keep lighting and verify the pass without darkening it twice.
+        {nativeShadowKept_ ? 0.f : s.shadowStrength,s.shadowSoftness,s.shadowLighting,shadowWarmth_},
         {shadowNight_,depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
         {1.f/w,1.f/h,1.f/shadowMask_.width,1.f/shadowMask_.height},
         {view_._21,view_._22,view_._23,0}
