@@ -27,7 +27,10 @@ class GrassFX {
     Com<IDirect3DVertexShader9> modelVS_;
     Com<IDirect3DPixelShader9> modelPS_;
     Com<IDirect3DVertexDeclaration9> modelDeclaration_;
+    struct Root { float x,z; };
     struct Band {
+        std::vector<Root> roots;
+        unsigned visible=0;
         Com<IDirect3DVertexBuffer9> mesh,instances;
         Com<IDirect3DIndexBuffer9> indices;
         unsigned vertices=0,triangles=0,count=0;

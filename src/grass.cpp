@@ -35,6 +35,29 @@ D3DMATRIX Multiply(const D3DMATRIX &a,const D3DMATRIX &b){D3DMATRIX m{};
     for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)m.m[r][c]+=a.m[r][k]*b.m[k][c];return m;}
 float Random(unsigned &s){s^=s<<13;s^=s>>17;s^=s<<5;return (s&65535)/65535.f;}
 void Color(DWORD v,float *out){for(int i=0;i<3;++i)out[i]=float((v>>(16-i*8))&255)/255;out[3]=1;}
+// Bound all four camera rays in XZ. This wedge is valid at any terrain
+// height. If the view includes the vertical, keep the full ring.
+struct GrassView {
+    float x=0,z=0,side=0,forward=0;
+    GrassView(const D3DMATRIX &v,const D3DMATRIX &p) {
+        const float h=std::hypot(v._13,v._33);
+        if(h<.001f||p._11<=0||p._22<=0||p._12||p._21||p._14||p._24||p._41||p._42)return;
+        x=v._13/h;z=v._33/h;
+        float nearest=h,wide=0;
+        for(float u:{-1.f,1.f})for(float w:{-1.f,1.f}){
+            const float dx=(u-p._31)/p._11,dz=(w-p._32)/p._22;
+            const float rx=dx*v._11+dz*v._12+v._13,rz=dx*v._31+dz*v._32+v._33;
+            nearest=std::min(nearest,x*rx+z*rz);
+            wide=std::max(wide,std::abs(z*rx-x*rz));
+        }
+        if(nearest<=0)return;
+        const float scale=1/std::hypot(nearest,wide);
+        side=nearest*scale;forward=wide*scale;
+    }
+    bool includes(float dx,float dz,float radius) const {
+        return side*std::abs(z*dx-x*dz)<=forward*(x*dx+z*dz)+radius;
+    }
+};
 struct StreamFrequencies {
     IDirect3DDevice9 *d;UINT values[2]{1,1};
     explicit StreamFrequencies(IDirect3DDevice9 *device):d(device){for(int i=0;i<2;++i)d->GetStreamSourceFreq(i,values+i);}
@@ -77,7 +100,7 @@ void GrassFX::invalidate(){
     contactSurface_.out();contacts_.out();leafArt_.out();winterArt_.out();
     captureVS_.out();capturePS_.out();bladeVS_.out();adaptedBladeVS_.out();bladePS_.out();declaration_.out();
     modelVS_.out();modelPS_.out();modelDeclaration_.out();
-    for(auto &b:bands_){b.mesh.out();b.instances.out();b.indices.out();b.count=b.vertices=b.triangles=0;}
+    for(auto &b:bands_){b.mesh.out();b.instances.out();b.indices.out();b.count=b.vertices=b.triangles=b.visible=0;std::vector<Root>().swap(b.roots);}
     snow_.mesh.out();snow_.instances.out();snow_.indices.out();
     snow_.count=snow_.vertices=snow_.triangles=0;
     snowSegments_=snowImprintCount_=0;
@@ -319,7 +342,8 @@ bool GrassFX::geometry(){
         b.inner=cuts[lod];b.outer=cuts[lod+1];b.factor=simple?1.f:float(1<<lod);
         b.spacing=baseSpacing*b.factor;
         const int cells=int(std::ceil(b.outer/b.spacing))+1;
-        std::vector<Cell> roots;
+        auto &roots=b.roots;
+        roots.clear();
         for(int z=-cells;z<=cells;++z)for(int x=-cells;x<=cells;++x){
             const float r=std::sqrt(float(x*x+z*z))*b.spacing;
             if(r>b.outer+b.spacing*2||r<std::max(0.f,b.inner-b.spacing*2))continue;
@@ -328,13 +352,12 @@ bool GrassFX::geometry(){
         if(roots.empty())continue;
         if(FAILED(device_->CreateVertexBuffer(UINT(meshBytes),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,b.mesh.out(),nullptr))||
            FAILED(device_->CreateIndexBuffer(UINT(indices.size()*2),D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,b.indices.out(),nullptr))||
-           FAILED(device_->CreateVertexBuffer(UINT(roots.size()*sizeof(Cell)),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,b.instances.out(),nullptr)))return false;
+           FAILED(device_->CreateVertexBuffer(UINT(roots.size()*sizeof(Root)),D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC,0,D3DPOOL_DEFAULT,b.instances.out(),nullptr)))return false;
         void *data=nullptr;
         if(FAILED(b.mesh->Lock(0,0,&data,0)))return false;memcpy(data,meshData,meshBytes);b.mesh->Unlock();
         if(FAILED(b.indices->Lock(0,0,&data,0)))return false;memcpy(data,indices.data(),indices.size()*2);b.indices->Unlock();
-        if(FAILED(b.instances->Lock(0,0,&data,0)))return false;memcpy(data,roots.data(),roots.size()*sizeof(Cell));b.instances->Unlock();
         b.vertices=simple?UINT(std::size(grass_model::Vertices)):UINT(mesh.size());b.triangles=UINT(indices.size()/3);b.count=UINT(roots.size());
-        bufferBytes_+=meshBytes+indices.size()*2+roots.size()*sizeof(Cell);
+        bufferBytes_+=meshBytes+indices.size()*2+roots.size()*sizeof(Root);
     }
     builtQuality_=quality;builtStyle_=style;builtDensity_=frame_.grassDensity;builtDistance_=frame_.grassDistance;builtModelWidth_=frame_.grassWidth;return true;
 }
@@ -918,17 +941,44 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             const float card[]={frame_.grassBrightness,frame_.grassSaturation,frame_.grassDryness,frame_.grassStyle};
             device_->SetPixelShaderConstantF(19,card,1);
             for(int axis=0;axis<3;++axis)p[16][axis]=view_.m[axis][2];
+            // Keep depth for downstream effects and later foliage. Blend only
+            // the coverage of thin edges, with an explicit destination alpha.
+            device_->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+            device_->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+            device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+            device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+            device_->SetRenderState(D3DRS_COLORWRITEENABLE,7);
+            const GrassView frustum(view_,projection_);
             if(dense)for(auto &b:bands_){if(!b.count)continue;
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);
                 p[15][1]=std::floor(center_[0]/b.spacing);p[15][2]=std::floor(center_[2]/b.spacing);
+                // Include random root jitter, the rotated model or spreading
+                // blades, and maximum wind displacement, even on steep slopes.
+                const float padding=simple ?
+                    .26f*b.spacing+2.86f*frame_.grassWidth/.03f+.68f*frame_.grassHeight*frame_.grassWind :
+                    2.85f*b.spacing/b.factor+frame_.grassHeight*(2.1f+1.9f*frame_.grassWind)+
+                    2*frame_.grassWidth*std::max(1.f,(b.outer+std::hypot(eye_[0]-center_[0],eye_[2]-center_[2]))/40);
+                void *data=nullptr;
+                if(FAILED(b.instances->Lock(0,0,&data,D3DLOCK_DISCARD))){failed_=true;break;}
+                auto *visible=static_cast<Root *>(data);
+                b.visible=0;
+                for(const auto &root:b.roots){
+                    const float x=(root.x+p[15][1])*b.spacing-eye_[0];
+                    const float z=(root.z+p[15][2])*b.spacing-eye_[2];
+                    if(frustum.includes(x,z,padding+.05f))visible[b.visible++]=root;
+                }
+                if(FAILED(b.instances->Unlock())){failed_=true;break;}
+                if(!b.visible)continue;
                 device_->SetVertexShaderConstantF(0,p[0],17);
                 device_->SetVertexShaderConstantF(17,center_,1);
                 const float lod[]={b.factor,b.spacing/b.factor,frame_.grassDistance,frame_.grassFade};
                 device_->SetVertexShaderConstantF(18,lod,1);
-                device_->SetStreamSource(0,b.mesh,0,simple?sizeof(grass_model::Vertex):sizeof(BladeVertex));device_->SetStreamSource(1,b.instances,0,sizeof(Cell));device_->SetIndices(b.indices);
-                device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|b.count);device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
+                device_->SetStreamSource(0,b.mesh,0,simple?sizeof(grass_model::Vertex):sizeof(BladeVertex));device_->SetStreamSource(1,b.instances,0,sizeof(Root));device_->SetIndices(b.indices);
+                device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|b.visible);device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
                 if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,b.vertices,0,b.triangles)))failed_=true;
             }
+            device_->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+            device_->SetRenderState(D3DRS_COLORWRITEENABLE,15);
             if(plants&&!failed_&&!drawUnderstory(p))plantProgramsFailed_=true;
             if(snow&&!failed_){
                 snowRendered_=drawSnow(p);

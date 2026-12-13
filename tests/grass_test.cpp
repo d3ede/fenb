@@ -42,6 +42,7 @@ struct GrassFXFixture {
     static bool failed(const GrassFX &g){return g.failed_;}
     static unsigned kind(GrassFX &g,IDirect3DTexture9 *texture){return g.classify(texture);}
     static UINT count(const GrassFX &g){UINT n=0;for(auto &b:g.bands_)n+=b.count;return n;}
+    static UINT visible(const GrassFX &g){UINT n=0;for(auto &b:g.bands_)n+=b.visible;return n;}
     static UINT bladeVertices(const GrassFX &g){return g.bands_[0].vertices;}
     static bool hasLeafArt(const GrassFX &g){return g.leafArt_.p&&g.winterArt_.p;}
     static bool hasOriginalModel(const GrassFX &g){for(const auto &b:g.bands_)if(b.vertices!=720||b.triangles!=720)return false;return true;}
@@ -630,9 +631,11 @@ int main(int argc,char **argv){
     settings.grassStyle=1;
     // Multi-leaf alpha strips must keep visible coverage as the camera rotates;
     // a field of similarly aligned carrier planes would disappear side-on.
-    for(float pitch:{.03f,.35f,.9f})for(float yaw:{-.6f,0.f,.6f}){
+    for(float pitch:{.03f,.35f,.9f,1.46f})for(float yaw:{-.6f,0.f,.6f}){
         camera(pitch,yaw);const auto bare=render(false),cards=render(true);
         unsigned visible=0;for(size_t px=0;px<bare.size();++px)visible+=bare[px]!=cards[px];
+        const auto submitted=GrassFXFixture::visible(grass),total=GrassFXFixture::count(grass);
+        CHECK(submitted>0 && (pitch>1.4f ? submitted==total : submitted<total));
         printf("Simple grass camera pitch=%.2f yaw=%.2f visible=%u\n",pitch,yaw,visible);
         CHECK(GrassFXFixture::started(grass)&&!GrassFXFixture::failed(grass)&&visible>1000);
     }
@@ -740,9 +743,11 @@ int main(int argc,char **argv){
     }
     followPlayer=maskOnly=nativeLeaf=false;cameraEye[1]=2.3f;cameraEye[2]=-5;camera(.16f,0);
     std::swap(dirt.p,terrainCloud.p);
-    for(float pitch:{.03f,.35f,.9f})for(float yaw:{-.6f,0.f,.6f}){
+    for(float pitch:{.03f,.35f,.9f,1.46f})for(float yaw:{-.6f,0.f,.6f}){
         camera(pitch,yaw);const auto bare=render(false),blades=render(true);
         unsigned visible=0;for(size_t px=0;px<bare.size();++px)visible+=bare[px]!=blades[px];
+        const auto submitted=GrassFXFixture::visible(grass),total=GrassFXFixture::count(grass);
+        CHECK(submitted>0 && (pitch>1.4f ? submitted==total : submitted<total));
         printf("Grass camera pitch=%.2f yaw=%.2f visible=%u\n",pitch,yaw,visible);
         CHECK(GrassFXFixture::started(grass)&&!GrassFXFixture::failed(grass)&&visible>1000);
         CHECK(GrassFXFixture::surface(grass,0,8)[1]>.99f);

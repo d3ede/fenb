@@ -105,7 +105,11 @@ Output GrassModelVS(Input i){
     o.uv=float3(i.uv.x,1-i.uv.y,snow);o.terrain=float4(groundColor.rgb,localWinter?snowCover:-1);return o;
 }
 float4 GrassModelPS(Output i):COLOR0 {
-    float4 art=lerp(tex2D(Summer,i.uv.xy),tex2D(Winter,i.uv.xy),i.uv.z);clip(art.a-.5);
+    float4 art=lerp(tex2D(Summer,i.uv.xy),tex2D(Winter,i.uv.xy),i.uv.z);
+    // Mip alpha represents fractional coverage. Keep the opaque core, but
+    // let filtered edges cross the old half-alpha threshold continuously.
+    float coverage=smoothstep(.22,.78,art.a);
+    clip(coverage-.14);
     clip(tex2D(Ground,i.groundUV).g);
     float shade=dot(art.rgb,float3(.2126,.7152,.0722));
     float3 color=lerp(art.rgb,float3(.58,.49,.20)*lerp(.62,1.2,shade),CardControl.z*(1-i.uv.z))*i.color.rgb;
@@ -117,7 +121,7 @@ float4 GrassModelPS(Output i):COLOR0 {
         color=lerp(color,matched*(.85+.15*shade)*i.color.rgb,.85);
     }
     float luma=dot(color,float3(.2126,.7152,.0722));color=lerp(luma,color,CardControl.y)*CardControl.x;
-    return float4(lerp(FogColor.rgb,color,i.color.a),1);
+    return float4(lerp(FogColor.rgb,color,i.color.a),coverage);
 }
 
 row_major float4x4 PlantMotion:register(c20);

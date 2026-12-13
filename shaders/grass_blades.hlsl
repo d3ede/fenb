@@ -203,9 +203,13 @@ float4 GrassBladePS(Output i):COLOR0 {
         color=lerp(luma,color,lerp(CardControl.y,min(CardControl.y,1),i.leaf.z))*CardControl.x;
         return float4(lerp(FogColor.rgb,color,i.color.a),1);
     }
+    // The signed cross-section is -1..1. A fragment covering much of
+    // that width is a subpixel tip or an edge-on blade.
+    float footprint=max(.001,fwidth(i.leaf.x));
+    float coverage=saturate(.5+(1-abs(i.leaf.x))/footprint)*clamp(2/footprint,.42,1);
     float rib=.99+.01*(1-abs(i.leaf.x));
     float3 color=i.color.rgb*rib;
     float luma=dot(color,float3(.2126,.7152,.0722));
     color=lerp(luma,color,lerp(CardControl.y,min(CardControl.y,1),i.leaf.z))*CardControl.x;
-    return float4(lerp(FogColor.rgb,color,i.color.a),1);
+    return float4(lerp(FogColor.rgb,color,i.color.a),coverage);
 }
