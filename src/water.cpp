@@ -742,16 +742,16 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
         auto *mirror = scene ? scene->riverReflection() : nullptr;
         const float warmth = std::clamp(std::max(fogColor[0] - fogColor[2],
             lit ? lightColor[0] - lightColor[2] : 0.f) * 2.4f, 0.f, 1.f);
-        const float mode[] = {warmth, mirror ? 1.f : 0.f, riverSkyReady_ ? (riverStars_ ? 2.f : 1.f) : 0.f, float(worldId_)};
+        const float mode[] = {warmth, splitLevel ? 1.f : 0.f, riverSkyReady_ ? (riverStars_ ? 2.f : 1.f) : 0.f, float(worldId_)};
+        // Share a unit direction between body lighting and the untimed sun.
+        const float length = std::max(.00001f, std::sqrt(dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]));
+        for (int i = 0; i < 3; ++i) dir[i] /= length;
         float glint[] = {dir[0], dir[1], dir[2], dir[3]};
         if (scene && scene->timedSky()) {
             scene->applySkySun(glint);
             glint[3] *= std::clamp(glint[1] * 20.f, 0.f, 1.f);
-        } else {
-            const float length = std::max(.00001f, std::sqrt(dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2]));
-            for (int i = 0; i < 3; ++i) glint[i] /= length;
         }
-        reflectionTarget[2] = mode[1];
+        reflectionTarget[2] = mirror ? 1.f : 0.f;
         if (FAILED(device_->SetTexture(9, mirror)) ||
             FAILED(device_->SetTexture(6, nullptr)) ||
             FAILED(device_->SetTexture(7, mirror ? scene->riverPlane() : nullptr)) ||

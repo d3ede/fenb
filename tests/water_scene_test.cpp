@@ -195,6 +195,7 @@ int main(int argc, char **argv) {
     settings.waterOpacity = .49f;
     settings.waterRefraction = .4f;
     float sceneLight = -1;
+    float riverTime = -1;
     float wallSlope = 0;
     bool foldedWall = false;
     bool wideWall = false;
@@ -268,7 +269,7 @@ int main(int argc, char **argv) {
                 d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
                 d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
             }
-            scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
+            if (riverTime < 0) scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
             d->SetTexture(0, nullptr);
@@ -345,6 +346,16 @@ int main(int argc, char **argv) {
             ok = water.begin(settings, sizeof(Vertex), &scene,
                              {D3DPT_TRIANGLESTRIP, 2, localVertices, sizeof(Vertex)});
             if (settings.waterV2) {
+                if (riverTime >= 0) {
+                    float eye[4], subsurface[4];
+                    d->GetPixelShaderConstantF(0, eye, 1);
+                    eye[3] = riverTime;
+                    d->SetVertexShaderConstantF(12, eye, 1);
+                    d->SetPixelShaderConstantF(0, eye, 1);
+                    d->GetPixelShaderConstantF(20, subsurface, 1);
+                    subsurface[0] = 0; // isolate foam from the independently timed caustic pass
+                    d->SetPixelShaderConstantF(20, subsurface, 1);
+                }
                 DWORD writes = FALSE;
                 d->GetRenderState(D3DRS_ZWRITEENABLE, &writes);
                 float ripple[4]{};
@@ -436,6 +447,25 @@ int main(int argc, char **argv) {
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],terrain[i])>50;
         CHECK(reflected>100);
         blendedBank=false;
+        // A shallow shelf stays bright but does not flash as small ripples move.
+        waterWorld=1;
+        riverTime=12;
+        CHECK(render(-.09f,false,true));
+        const auto shelf=ReadFrame(d);
+        riverTime+=.1f;
+        CHECK(render(-.09f,false,true));
+        const auto later=ReadFrame(d);
+        CHECK(shelf.size()==Width*Height && later.size()==shelf.size());
+        unsigned samples=0, bright=0, flashing=0;
+        for (UINT y=Height*2/3;y<Height*9/10;++y) for (UINT x=Width/3;x<Width*2/3;++x) {
+            const size_t i=y*Width+x;
+            ++samples;
+            bright+=int(shelf[i]&255)>110;
+            flashing+=Difference(shelf[i],later[i])>12;
+        }
+        printf("River foam: bright=%u flashing=%u samples=%u\n",bright,flashing,samples);
+        CHECK(bright>samples*3/4 && flashing<samples/100);
+        riverTime=-1;
         // The first submitted tile in the recorded frame is at 96, another at 86.
         // A visible wall missing from the rigid replay must still reflect on the
         // second plane. Count only water below the wall, never its original pixels.

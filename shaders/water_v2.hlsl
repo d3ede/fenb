@@ -1,5 +1,5 @@
 #include "water_ps.hlsl"
-float4 WaterMode : register(c24); // warmth, planar pass, sky (2 = stars in alpha), world ID
+float4 WaterMode : register(c24); // warmth, split levels, sky (2 = stars in alpha), world ID
 float4 GlintDirection : register(c25);
 sampler2D RiverSky : register(s8);
 
@@ -40,7 +40,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
     float t=EyeTime.w*Sun.w;
     float3 world=relative+EyeTime.xyz;
     // Unknown maps use complementary passes for DuAhplan's level 109 tiles.
-    if(WaterMode.w!=1 && WaterMode.w!=2 && WaterMode.w!=3)
+    if(WaterMode.y>.5)
         clip((abs(world.y-109)<.05)==ocean ? 1.0:-1.0);
     float2 p=world.xz*Surface.y;
     float2 footprintXY=max(abs(ddx(p)),abs(ddy(p)));
@@ -81,7 +81,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float2 wind=float2(.78*longWave.x-.626*longWave.y,.626*longWave.x+.78*longWave.y);
         float2 slope=(wind*.023+(ripple*.037+fine*.012)*rippleFade)*rcp(1+footprint*footprint*.63);
         float3 n=normalize(geometric+float3(slope.x,0,slope.y)*shore);
-        float3 light=normalize(LightDir.xyz+float3(0,.00001,0));
+        float3 light=LightDir.xyz;
         float3 illumination=saturate(BodyAmbient.rgb+BodyDiffuse.rgb*saturate(dot(n,light)));
         float2 projected=mul(float4(slope.x,0,slope.y,0),View).xy;
         float2 refSlope=projected;
@@ -138,7 +138,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float4 tex=tex2D(OriginalWater,uv+ripple*Surface.x*.008);
         float3 body=float3(.316,.544,.691);
         body=body*lerp(float3(.75,.78,.82),float3(1,1,1),saturate(color.rgb));
-        float3 light=normalize(LightDir.xyz+float3(0,.00001,0));
+        float3 light=LightDir.xyz;
         float3 illumination=saturate(BodyAmbient.rgb+BodyDiffuse.rgb*saturate(dot(n,light)));
         float haze=smoothstep(.79,.98,dot(FogColor.rgb,float3(.3,.55,.15)));
         body=lerp(body,float3(.31,.53,.645),haze*.38);
@@ -198,12 +198,15 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float weight=surface*smoothstep(.025,.52,vertical)*exp(-vertical*.205)*(1-smoothstep(.068,.27,footprint));
         base+=lerp(float3(.113,.128,.145),float3(.102,.087,.082),warmth)*illumination*weight*
               (1-.55*reflectionWeight)*min(1.0,field);
-        // A softer inland waterline. Move the crest with the existing wave
-        // field and taper both sides so the foam never outlines the mesh.
-        float reach=.088+.043*first.y+.026*fine.x;
-        float delta=(vertical-reach)*16;
-        float foam=exp2(-delta*delta)*saturate(.55+.16*ripple.x+.18*second.y);
-        foam*=saturate(vertical*30)*surface*rippleFade;
+        // A broad, slowly drifting crest in world space. Fine reflection
+        // ripples move too fast to drive either edge of a narrow foam band.
+        float2 swell=tex2Dlod(WaterNormals,float4(p*.019+t*float2(.003,.002),0,firstLOD)).rg;
+        // Filter a 0.075-unit band over the depth span of a pixel. Conserve
+        // coverage as the band becomes narrower than a pixel on steep banks.
+        float coverage=rcp(1+6*fwidth(vertical));
+        float delta=(vertical*13.33-(.95+.61*swell.y))*coverage;
+        float foam=exp2(-delta*delta)*(.34+.24*swell.x);
+        foam*=saturate(vertical*22)*surface*rippleFade*coverage;
         base=lerp(base,float3(.93,.95,.94)*illumination,foam);
         float3 h=normalize(v+GlintDirection.xyz);
         float spec=.26*pow(saturate(dot(n,h)),lerp(64,320,Sun.y))*Sun.x*GlintDirection.w;
