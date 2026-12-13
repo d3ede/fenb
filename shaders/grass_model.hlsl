@@ -104,7 +104,8 @@ Output GrassModelVS(Input i){
     // OBJ V is bottom-up; convert the convention only, without repacking UVs.
     o.uv=float3(i.uv.x,1-i.uv.y,snow);o.terrain=float4(groundColor.rgb,localWinter?snowCover:-1);return o;
 }
-float4 GrassModelPS(Output i,out float4 mask:COLOR1):COLOR0 {
+float4 Horizon:register(c31);
+float4 GrassModelPS(Output i,float2 pixel:VPOS,out float4 mask:COLOR1):COLOR0 {
     // Integrate a slightly wider footprint before testing thin blades.
     float4 sampleUV=float4(i.uv.xy,0,.55);
     float4 art=lerp(tex2Dbias(Summer,sampleUV),tex2Dbias(Winter,sampleUV),i.uv.z);
@@ -112,6 +113,9 @@ float4 GrassModelPS(Output i,out float4 mask:COLOR1):COLOR0 {
     // let filtered edges cross the old half-alpha threshold continuously.
     float coverage=smoothstep(.10,.90,art.a);
     clip(coverage-.09);
+    // Keep fine blades legible against bright sky without hardening the mip cutoff.
+    float elevation=dot(float3(pixel,1),Horizon.xyz);
+    coverage+=.9*coverage*(1-coverage)*smoothstep(-.35,0,elevation);
     clip(tex2D(Ground,i.groundUV).g);
     float shade=dot(art.rgb,float3(.2126,.7152,.0722));
     float3 color=lerp(art.rgb,float3(.58,.49,.20)*lerp(.62,1.2,shade),CardControl.z*(1-i.uv.z))*i.color.rgb;

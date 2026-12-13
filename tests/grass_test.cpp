@@ -316,9 +316,10 @@ int main(int argc,char **argv){
         CHECK(makeCard(nativeCard,0xffff00ff,2)&&makeCard(nativePlant,0xff00ffff,5));
     }
     bool flaris=false;
+    DWORD skyColor=0xff9aaeb7;
     auto render=[&](bool on){
         StateGuard outer(d);grass.beginFrame(on,followPlayer?player:nullptr,worldKey,flaris);
-        d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff9aaeb7,1,0);
+        d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,skyColor,1,0);
         d->SetTransform(D3DTS_WORLD,&identity);d->SetTransform(D3DTS_VIEW,&view);d->SetTransform(D3DTS_PROJECTION,&projection);
         d->SetVertexShader(nullptr);d->SetPixelShader(nullptr);d->SetFVF(terrainFVF);
         d->SetRenderState(D3DRS_ZENABLE,TRUE);d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
@@ -1031,12 +1032,40 @@ int main(int argc,char **argv){
         settings.ssao=true;
     }
     settings.ssao=false;
+    // Measure sky transmission through grass independently of the blade color.
+    cameraEye[1]=.58f;camera(-.06f,0);
+    for(float style:{0.f,1.f}){
+        settings.grassStyle=style;
+        skyColor=0xffffffff;
+        const auto bare=render(false),bright=render(true);
+        skyColor=0xff000000;
+        const auto dark=render(true);
+        CHECK(bare.size()==on.size() && bright.size()==on.size() && dark.size()==on.size());
+        unsigned edges=0,solid=0;
+        for(size_t i=0;i<bare.size();++i)if((bare[i]&0xffffff)==0xffffff){
+            const int transmission=int(bright[i]&255)-int(dark[i]&255);
+            edges+=transmission<240;
+            solid+=transmission<64;
+        }
+        printf("Horizon grass style %.0f: %u dense pixels of %u against sky\n",style,solid,edges);
+        CHECK(Save(bright,style?L"artifacts/grass/simple-sky.png":L"artifacts/grass/detailed-sky.png"));
+        CHECK(edges>100 && solid>0);
+    }
+    skyColor=0xff9aaeb7;
+    cameraEye[1]=2.3f;camera(.16f,0);
     // Equipment alone needs coverage even when SSAO and shadows are off.
     settings.localLighting=settings.sfx=settings.characterLights=true;
     CHECK(render(true).size()==on.size() && grass.coverage());
     settings.characterLights=false;
     CHECK(render(true).size()==on.size() && !grass.coverage());
     settings.localLighting=settings.sfx=false;
+    // Fog composition must recognize grass at sky edges even without SSAO or shadows.
+    settings.sky=settings.fog=true;
+    for(float style:{0.f,1.f}){
+        settings.grassStyle=style;
+        CHECK(render(true).size()==on.size() && grass.coverage());
+    }
+    settings.sky=settings.fog=false;
     // Snow-only rendering uses the same height and contact fields as grass.
     grass.invalidate();
     settings.grass=false;settings.grassStyle=0;

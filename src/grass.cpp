@@ -923,6 +923,13 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
                 device_->SetVertexDeclaration(simple?modelDeclaration_.p:declaration_.p);
                 device_->SetVertexShader(simple?modelVS_.p:frame_.grassGroundTint?adaptedBladeVS_.p:bladeVS_.p);
                 device_->SetPixelShader(simple?modelPS_.p:bladePS_.p);
+                // World up dotted with the view ray at VPOS. Evaluate once per pixel
+                // without adding interpolators to the SM3 terrain-tinted vertex shader.
+                const float x=view_._21/projection_._11, y=view_._22/projection_._22;
+                const float dx=2*x/viewport_.Width, dy=-2*y/viewport_.Height;
+                const float horizon[]={dx,dy,view_._23-x*(1+projection_._31)+y*(1-projection_._32)
+                    +dx*(.5f-viewport_.X)+dy*(.5f-viewport_.Y),0};
+                device_->SetPixelShaderConstantF(31,horizon,1);
             }
             device_->SetTexture(0,ground_);
             device_->SetTexture(D3DVERTEXTEXTURESAMPLER0,ground_);
@@ -981,7 +988,7 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,7);
             const bool equipmentLight=s.localLighting&&s.characterLights&&s.sfx&&s.sfxAura>0&&s.localStrength>0;
-            bool mask=dense&&(equipmentLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
+            bool mask=dense&&(s.fog||equipmentLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
             const GrassView frustum(view_,projection_);
             if(dense)for(auto &b:bands_){if(!b.count)continue;
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);

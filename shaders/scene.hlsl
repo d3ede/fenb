@@ -209,6 +209,8 @@ float SkylineCoverage(float2 uv,float3 source,float3 sky) {
  float4 raw=float4(tex2Dlod(Depth,float4(c-dx,0,0)).r,tex2Dlod(Depth,float4(c+dx,0,0)).r,
                    tex2Dlod(Depth,float4(c-dy,0,0)).r,tex2Dlod(Depth,float4(c+dy,0,0)).r);
  if(all(raw<.999999))return 1;
+ // Grass has measured coverage even when its fogged color matches the sky.
+ float blade=Texel.w*tex2Dlod(GrassCoverage,float4(c,0,0)).r;
  float3 unit=float3(1,1,1);
  float contrast=dot(abs(source-sky),unit);
  float4 neighbors=float4(dot(abs(tex2Dlod(Image,float4(c-dx,0,0)).rgb-sky),unit),
@@ -216,7 +218,7 @@ float SkylineCoverage(float2 uv,float3 source,float3 sky) {
                          dot(abs(tex2Dlod(Image,float4(c-dy,0,0)).rgb-sky),unit),
                          dot(abs(tex2Dlod(Image,float4(c+dy,0,0)).rgb-sky),unit));
  neighbors*=raw<.999999;
- return saturate(contrast/max(.00001,max(contrast,max(max(neighbors.x,neighbors.y),max(neighbors.z,neighbors.w)))));
+ return max(blade,saturate(contrast/max(.00001,max(contrast,max(max(neighbors.x,neighbors.y),max(neighbors.z,neighbors.w))))));
 }
 
 float3 EquipmentLight(float2 uv,float3 p,float3 reflectance) {
