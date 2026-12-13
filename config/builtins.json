@@ -1,66 +1,106 @@
-[
-  {"name": "Default", "overrides": {}},
-  {
-    "name": "Default (High-end PC)",
-    "overrides": {
-      "scene_high_quality": 1,
-      "local_lighting": 1,
-      "terrain_clouds": 1,
-      "terrain_cloud_style": 0,
-      "terrain_cloud_tint": 0,
-      "materials": 1,
-      "material_strength": 0.85,
-      "material_relief": 0.35,
-      "material_glints": 0.15,
-      "material_snow": 0.9,
-      "grass": 1,
-      "grass_snow": 1,
-      "grass_style": 0,
-      "grass_quality": 2,
-      "grass_distance": 55,
-      "grass_density": 1.5,
-      "grass_height": 0.6,
-      "grass_width": 0.042,
-      "grass_variation": 0.3,
-      "grass_slope": 60,
-      "grass_fade": 0.4,
-      "grass_wind": 0.25,
-      "grass_wind_speed": 0.7,
-      "grass_brightness": 1,
-      "grass_saturation": 1.05,
-      "grass_dryness": 0.02,
-      "grass_shading": 0.3,
-      "sfx": 1,
-      "surface_reflections": 1,
-      "water_reflection_method": 2,
-      "water_ray_steps": 48,
-      "water_caustics": 0.22,
-      "sharpening": 1,
-      "sharpening_strength": 0.45,
-      "texture_contrast": 0.65
-    }
+{
+  "shared": {
+    "color": 0,
+    "water": 0,
+    "water_v2": 1,
+    "water_waves": 0.08,
+    "water_length": 7.25,
+    "water_speed": 1.05,
+    "water_ripples": 0.52,
+    "water_ripple_scale": 1.35,
+    "water_opacity": 1,
+    "water_tint": 1,
+    "water_refraction": 1,
+    "water_reflection_method": 2,
+    "ao_strength": 1.9,
+    "ao_distance": 200,
+    "character_lights": 1,
+    "scene_high_quality": 1,
+    "sfx": 1,
+    "skate_trail_style": 4,
+    "skate_trail_r": 1,
+    "skate_trail_g": 0.64433,
+    "skate_trail_b": 0,
+    "skate_particle_r": 0.85563,
+    "skate_particle_g": 0.630887,
+    "skate_particle_b": 0,
+    "surface_reflections": 1,
+    "sharpening": 1,
+    "materials": 1,
+    "material_strength": 0.85,
+    "material_snow": 0.85,
+    "grass": 1,
+    "grass_quality": 2,
+    "understory_grass_frequency": 50,
+    "understory_bush_frequency": 25,
+    "understory_flowers_frequency": 15,
+    "shadow_fx": 1,
+    "shadow_distance": 60,
+    "shadow_light_distance": 130,
+    "terrain_clouds": 1,
+    "terrain_cloud_tint": 1,
+    "skate_particle_style": 0,
+    "skate_particle_custom_color": 0,
+    "skate_trail_custom_color": 0,
+    "sfx_aura_custom_color": 0,
+    "sfx_weapon_custom_color": 0
   },
-  {
-    "name": "Default (Mid-range PC)",
-    "overrides": {
-      "ssao": 1,
-      "grass": 1,
-      "grass_style": 1,
-      "materials": 1,
-      "material_strength": 0.85,
-      "material_snow": 0.9,
-      "sharpening": 1,
-      "sharpening_strength": 0.45,
-      "texture_contrast": 0.65
+  "profiles": [
+    {
+      "name": "Main (High-end PCs) 1",
+      "overrides": {
+        "grass_style": 0
+      }
+    },
+    {
+      "name": "Main (High-end PCs) 2",
+      "overrides": {
+        "grass_style": 1
+      }
+    },
+    {
+      "name": "Main (Mid-range PCs)",
+      "overrides": {
+        "grass_style": 1,
+        "grass_quality": 1,
+        "grass_distance": 28,
+        "grass_density": 0.9,
+        "shadow_distance": 40,
+        "shadow_light_distance": 110,
+        "scene_high_quality": 0,
+        "ao_distance": 100,
+        "water_reflection_resolution": 75,
+        "water_ray_steps": 24,
+        "water_refinement_steps": 6,
+        "surface_distance": 32,
+        "dof": 0
+      }
+    },
+    {
+      "name": "Main (Low-end PCs)",
+      "overrides": {
+        "grass_style": 1,
+        "grass": 0,
+        "shadow_fx": 0,
+        "scene_high_quality": 0,
+        "ssao": 0,
+        "sun_rays": 0,
+        "dof": 0,
+        "local_lighting": 0,
+        "character_lights": 0,
+        "surface_reflections": 0,
+        "materials": 0,
+        "water_v2": 0,
+        "water": 1,
+        "water_ssr": 0,
+        "water_refraction": 0,
+        "water_depth": 0,
+        "water_shore": 0.05,
+        "sfx_wake": 0,
+        "smaa": 0,
+        "fxaa": 1,
+        "bloom_scale": 4
+      }
     }
-  },
-  {"name": "Default (Low-end PC)", "overrides": {
-    "ssao": 0
-  }},
-  {"name": "Default (Potato)", "overrides": {
-    "ssao": 0, "sun_rays": 0, "fog": 0, "dof": 0,
-    "local_lighting": 0,
-    "water": 0, "sfx_wake": 0, "water_caustics": 0,
-    "smaa": 0, "fxaa": 1, "bloom_scale": 4
-  }}
-]
+  ]
+}

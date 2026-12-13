@@ -1,12 +1,11 @@
 #pragma once
 #include "common.hpp"
 #include "localization.hpp"
-inline constexpr UiText BuiltInProfileNames[] = {UiText::DefaultProfile, UiText::HighEndProfile,
-                                                 UiText::MidRangeProfile, UiText::LowEndProfile,
-                                                 UiText::PotatoProfile};
+inline constexpr UiText BuiltInProfileNames[] = {UiText::HighEndProfile, UiText::HighEndSimpleProfile,
+                                                 UiText::MidRangeProfile, UiText::LowEndProfile};
 inline constexpr int BuiltInPresetCount = sizeof(BuiltInProfileNames) / sizeof(BuiltInProfileNames[0]);
 // Display order is independent of persistent preset identities.
-inline constexpr int BuiltInProfileOrder[] = {0, 1, 2, 3, 4};
+inline constexpr int BuiltInProfileOrder[] = {0, 1, 2, 3};
 
 struct Settings {
     bool enabled = true, bloom = true, color = true;

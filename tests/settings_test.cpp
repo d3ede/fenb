@@ -338,7 +338,7 @@ int main() {
     s.shadows = -.25f;
     CHECK(s.unlockFps);
     s.water = false;
-    CHECK(!s.waterV2);
+    CHECK(s.waterV2);
     s.waterV2 = true;
     s.waterWaves = .075f;
     s.waterGlints = 1.4f;
@@ -513,62 +513,33 @@ int main() {
     CHECK(!strcmp(Translate(static_cast<Language>(-1), UiText::Profile), "Profile"));
     Settings shipped;
     CHECK(shipped.load(L"config/FENB.ini"));
-    Settings builtIn;
-    builtIn.preset(0);
-    shipped.preserveControls(builtIn);
-    CHECK(shipped == builtIn && builtIn.matchingPreset() == 0);
-    CHECK(!strcmp(Translate(Language::English, BuiltInProfileNames[0]), "Default"));
-    CHECK(!strcmp(Translate(Language::Russian, BuiltInProfileNames[0]), "Основной"));
-    CHECK(BuiltInPresetCount==5);
-    CHECK(BuiltInProfileOrder[0]==0 && BuiltInProfileNames[BuiltInProfileOrder[1]]==UiText::HighEndProfile &&
-          BuiltInProfileNames[BuiltInProfileOrder[2]]==UiText::MidRangeProfile &&
-          BuiltInProfileNames[BuiltInProfileOrder[3]]==UiText::LowEndProfile &&
-          BuiltInProfileNames[BuiltInProfileOrder[4]]==UiText::PotatoProfile);
-    unsigned ordered=0;for(int index:BuiltInProfileOrder)ordered|=1u<<index;
-    CHECK(ordered==(1u<<BuiltInPresetCount)-1);
-    Settings midRange;midRange.preset(BuiltInProfileOrder[2]);
-    CHECK(midRange.ssao && midRange.grass && midRange.grassStyle==1 &&
-          midRange.grassQuality==builtIn.grassQuality);
-    CHECK(midRange.materials && midRange.materialStrength==.85f && midRange.materialSnow==.9f &&
-          midRange.sharpening && midRange.sharpeningStrength==.45f && midRange.textureContrast==.65f);
-    auto midRangeBase=midRange;
-    midRangeBase.ssao=builtIn.ssao;
-    midRangeBase.grass=builtIn.grass;
-    midRangeBase.grassStyle=builtIn.grassStyle;
-    midRangeBase.materials=builtIn.materials;midRangeBase.materialStrength=builtIn.materialStrength;
-    midRangeBase.materialSnow=builtIn.materialSnow;midRangeBase.sharpening=builtIn.sharpening;
-    midRangeBase.sharpeningStrength=builtIn.sharpeningStrength;midRangeBase.textureContrast=builtIn.textureContrast;
-    CHECK(midRangeBase==builtIn); // The remaining image settings inherit Default.
-    Settings lowEnd;lowEnd.preset(3);
-    CHECK(!lowEnd.ssao);
-    lowEnd.ssao=builtIn.ssao;
-    CHECK(lowEnd==builtIn);
-    Settings potato;potato.preset(4);
-    auto expectedPotato=builtIn;
-    expectedPotato.ssao=expectedPotato.sunRays=expectedPotato.fog=expectedPotato.dof=false;
-    expectedPotato.localLighting=expectedPotato.water=expectedPotato.smaa=false;
-    expectedPotato.sfxWake=expectedPotato.waterCaustics=0;
-    expectedPotato.fxaa=true;expectedPotato.bloomScale=4;
-    CHECK(potato==expectedPotato);
-    CHECK(potato.adaptation==builtIn.adaptation && potato.lightingBalance==builtIn.lightingBalance &&
-          potato.adaptationKey==builtIn.adaptationKey && potato.lightingBalanceStrength==builtIn.lightingBalanceStrength);
-    CHECK(potato.exposure==builtIn.exposure && potato.gamma==builtIn.gamma && potato.contrast==builtIn.contrast &&
-          potato.saturation==builtIn.saturation && potato.temperature==builtIn.temperature && potato.tint==builtIn.tint &&
-          potato.shadows==builtIn.shadows && potato.highlights==builtIn.highlights && potato.bloomStrength==builtIn.bloomStrength);
-    Settings highEnd;highEnd.preset(1);
-    CHECK(!builtIn.terrainClouds && highEnd.terrainClouds &&
-          highEnd.terrainCloudStyle == 0 && highEnd.terrainCloudTint == 0);
-    CHECK(highEnd.grass&&highEnd.grassSnow&&highEnd.grassStyle==0&&highEnd.grassQuality==2&&highEnd.grassDistance==55&&
-          highEnd.grassDensity==1.5f&&highEnd.grassWidth==.042f&&highEnd.grassSlope==60&&highEnd.materials);
-    CHECK(highEnd.ssao && highEnd.sunRays && highEnd.sky && highEnd.fog && highEnd.dof &&
-          highEnd.adaptation && highEnd.localLighting && highEnd.lightingBalance && highEnd.smaa);
-    CHECK(highEnd.sceneQuality && highEnd.sfx && highEnd.surfaceReflections &&
-          highEnd.water && highEnd.waterReflectionMethod==2 && highEnd.waterRaySteps==48 &&
-          highEnd.waterReflectionResolution==100 && highEnd.waterRefinementSteps==12 && highEnd.waterCaustics>0);
-    CHECK(highEnd.materialStrength==.85f && highEnd.materialSnow==.9f &&
-          highEnd.sharpening && highEnd.sharpeningStrength==.45f && highEnd.textureContrast==.65f);
-    CHECK(highEnd.exposure==builtIn.exposure && highEnd.temperature==builtIn.temperature &&
-          highEnd.waterWaves==builtIn.waterWaves && highEnd.waterTint==builtIn.waterTint);
+    CHECK(shipped.matchingPreset()==-1);
+    CHECK(BuiltInPresetCount==4);
+    Settings detailed,simple,mid,low;
+    detailed.preset(0);simple.preset(1);mid.preset(2);low.preset(3);
+    CHECK(detailed.grass && detailed.grassStyle==0 && simple.grassStyle==1);
+    auto comparable=detailed;comparable.grassStyle=1;
+    CHECK(comparable==simple);
+    CHECK(simple.waterV2 && !simple.water && simple.shadowFX && !simple.shadowDetailed &&
+          simple.shadowDistance==60 && simple.shadowLightDistance==130 && simple.ssao &&
+          simple.aoStrength==1.9f && simple.aoGrassStrength==.25f && simple.grassQuality==2 &&
+          simple.grassDistance==40 && simple.grassDensity==1.25f && simple.surfaceReflections &&
+          simple.smaa && !simple.color && simple.terrainClouds && simple.terrainCloudTint==1);
+    CHECK(mid.grass && mid.grassStyle==1 && mid.grassQuality==1 && mid.grassDistance<simple.grassDistance &&
+          mid.shadowFX && mid.shadowDistance<simple.shadowDistance && mid.waterV2 && !mid.dof &&
+          mid.waterReflectionResolution==75 && !mid.sceneQuality && mid.ssao);
+    CHECK(!low.grass && !low.shadowFX && !low.ssao && !low.surfaceReflections && low.fxaa &&
+          !low.smaa && !low.waterV2 && low.water && !low.localLighting && low.sky);
+    for (int i=0;i<BuiltInPresetCount;++i) {
+        Settings look;
+        look.sfxAuraCustomColor=look.sfxWeaponCustomColor=true;
+        look.skateParticleCustomColor=true;
+        look.preset(BuiltInProfileOrder[i]);
+        CHECK(look.matchingPreset()==i && !look.sfxAuraCustomColor && !look.sfxWeaponCustomColor);
+        CHECK(look.sfx && look.skateTrailStyle==4 && !look.skateTrailCustomColor &&
+              look.skateParticleStyle==0 && !look.skateParticleCustomColor &&
+              look.skateParticleR==.855630f && look.skateParticleG==.630887f && look.skateParticleB==0);
+    }
     for (int index = 0; index < BuiltInPresetCount; ++index) {
         Settings controls;
         controls.enabled = false;
