@@ -465,7 +465,7 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float2 sun=lerp(normalize(Eye.xyz+float3(.00001,.001,0)).xz,moon.xz,night);
     float2 high=d.xz*(.12/(.085+h))+float2(t,.39);
     float veil=.76*tex2D(CloudNoise,high).r+.24*tex2D(CloudNoise,high*3).r;
-    float flecks=tex2D(CloudNoise,high*10+float2(0,t)).r-.5;
+    float flecks=tex2Dbias(CloudNoise,float4(high*10+float2(0,t),0,.87)).r-.5;
     float streak=smoothstep(.528,.74,veil+.26*flecks*SkyTexture.z)*(1-smoothstep(.36,.83,h));
     float thin=streak*smoothstep(-.05,.14,d.y)*lerp(.62,.24,warmth);
     float3 mist=lerp(CloudShade.rgb,CloudRim.rgb,.12+.38*(1-UpperLight.w)+1.4*thin*(1-thin));
@@ -484,27 +484,29 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float layer=smoothstep(.015,.14,d.y);
     float threshold=.507+.111*smoothstep(.11,.48,h)+.062*night-.018*warmth+.090*dawn+.055*backlight;
     float2 grainUV=slope*2.7+float2(20*t,-t);
-    float erosion=tex2D(CloudNoise,grainUV).r-.5;
-    float filaments=tex2D(CloudNoise,grainUV*3.0).r-.5;
-    float turbulence=(.107*erosion+.052*filaments)*SkyTexture.z;
+    // Soften the fine breakup before it cuts into the cloud silhouette.
+    // Filter the density and shadow samples at matching scales below.
+    float erosion=tex2Dbias(CloudNoise,float4(grainUV,0,1.08)).r-.5;
+    float filaments=tex2Dbias(CloudNoise,float4(grainUV*3.0,0,1.45)).r-.5;
+    float turbulence=(.067*erosion+.019*filaments)*SkyTexture.z;
     [loop]for(int k=0;k<10;++k){
         if(layer<=0 || trans<.003)break;
         float z=(k+.5)*.1;
         float2 p=slope*(.123+.031*z);
         float2 uv0=p+float2(t,.16);
         float2 uv1=float2(p.x+p.y,p.y-p.x)*1.52+float2(2*t,-t)+float2(.023,-.019)*z;
-        float base=tex2Dlod(CloudNoise,float4(uv0,0,.12)).r;
-        float4 cells=tex2Dlod(CloudNoise,float4(uv1,0,.48));
+        float base=tex2Dlod(CloudNoise,float4(uv0,0,.78)).r;
+        float4 cells=tex2Dlod(CloudNoise,float4(uv1,0,1.08));
         float w=clamp((z-.5)*2.5,-1,1);
         float puff=cells.b+max(0,w)*(cells.a-cells.b)+max(0,-w)*(cells.g-cells.b);
         float billow=.46*cells.r+.54*puff;
-        float detail=tex2Dlod(CloudNoise,float4(p*5+float2(5*t,t+.12*z),0,.64)).r;
-        float shape=.71*base+.29*billow+(detail-.5)*.224*SkyTexture.z+turbulence;
+        float detail=tex2Dlod(CloudNoise,float4(p*5+float2(5*t,t+.12*z),0,1.32)).r;
+        float shape=.71*base+.29*billow+(detail-.5)*.199*SkyTexture.z+turbulence;
         float density=(shape-threshold)*Camera.z-.72*(z-.38)*(z-.38);
-        float opacity=saturate(density*6.8+.048)*layer;
+        float opacity=smoothstep(-.037,.206,density)*layer;
         // Look toward the light for self-shadowing and a silver edge.
-        float cast=tex2Dlod(CloudNoise,float4(uv0+sun*.024,0,.7)).r;
-        float side=tex2Dlod(CloudNoise,float4(uv1+float2(sun.x+sun.y,sun.y-sun.x)*.023,0,.7)).b;
+        float cast=tex2Dlod(CloudNoise,float4(uv0+sun*.024,0,.78)).r;
+        float side=tex2Dlod(CloudNoise,float4(uv1+float2(sun.x+sun.y,sun.y-sun.x)*.023,0,1.08)).b;
         float light=saturate(.27+.91*z+2.35*(base-cast)-.55*density+.66*(puff-side)+.19*(detail-.5));
         scattering+=trans*opacity*light;
         trans*=1-opacity;
