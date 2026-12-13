@@ -3,7 +3,7 @@ struct SummerAsset { const wchar_t *file; unsigned width,height,kind; };
 inline constexpr SummerAsset SummerAssets[]={
 {L"World/Texture/ground_lawn001.dds",512,512,1},
 {L"World/Texture/brick_MaFl01.dds",512,512,6},
-{L"World/Texture/brick_MaFl01_new.dds",512,512,6},
+{L"World/Texture/Obj_FLGR01.dds",512,512,6},
 {L"Model/Texture/obj_macoprtr01-01.dds",256,256,5},
 {L"Model/Texture/obj_macoprtr02-01.dds",256,256,5},
 {L"Model/Texture/obj_macoprtr03-01.dds",256,256,5},

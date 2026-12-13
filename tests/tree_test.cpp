@@ -28,6 +28,8 @@ int main(int argc,char**argv){
         std::filesystem::path fixture=L"build/summer-fixture";
         DWORD header[32]{};header[0]=MAKEFOURCC('D','D','S',' ');header[1]=124;header[3]=firstBark->height;
         header[4]=firstBark->width;header[7]=firstBark->levels;header[19]=32;header[21]=firstBark->format;
+        // Flaris uses concentric rings on the plaza, distinct from the cobbled road.
+        CHECK(std::wstring_view(SummerAssets[2].file)==L"World/Texture/Obj_FLGR01.dds");
         for(const auto &asset:SummerAssets) {
             auto path=fixture/asset.file;std::filesystem::create_directories(path.parent_path());
             FILE *file=_wfopen(path.c_str(),L"wb");CHECK(file);
@@ -68,6 +70,16 @@ int main(int argc,char**argv){
             native->UnlockRect(0);d->SetTexture(0,native);CHECK(season.begin(summer,true));
             Com<IDirect3DBaseTexture9> restored;d->GetTexture(0,restored.out());CHECK(restored.p!=native.p);
             DWORD kind=0,size=4;CHECK(SUCCEEDED(restored->GetPrivateData(GrassTag,&kind,&size))&&kind==SummerAssets[i].kind);
+            if(std::wcsstr(names[i],L"winter_pavers")) {
+                CHECK(std::wstring_view(SummerAssets[i].file)==L"World/Texture/Obj_FLGR01.dds");
+                DWORD material=0;size=sizeof(material);
+                CHECK(SUCCEEDED(restored->GetPrivateData(MaterialTag,&material,&size)));
+                CHECK((material&255)==2 && (material>>8)==unsigned(WinterSurface::Paving));
+                CHECK(restored->GetType()==D3DRTYPE_TEXTURE);
+                D3DSURFACE_DESC info{};
+                CHECK(SUCCEEDED(static_cast<IDirect3DTexture9 *>(restored.p)->GetLevelDesc(0,&info)));
+                CHECK(info.Width==512&&info.Height==512);
+            }
             if(i>=3&&i<6) {unsigned tree=0;size=4;CHECK(SUCCEEDED(restored->GetPrivateData(TreeTag,&tree,&size))&&tree);}
             season.end();d->GetTexture(0,restored.out());CHECK(restored.p==native.p);
         }

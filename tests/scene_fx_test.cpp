@@ -2391,7 +2391,7 @@ int main(int argc, char **argv) {
     syntheticPaving.p=paving.p;syntheticPaving->AddRef();
     for(const wchar_t *name:{L"Model/Texture/Obj_NewFlbrdg01.dds",
                             L"World/Texture/flaris_winter_cobble.dds",L"World/Texture/flaris_winter_pavers.dds",
-                            L"World/Texture/brick_MaFl01.dds",L"World/Texture/brick_MaFl01_new.dds",
+                            L"World/Texture/brick_MaFl01.dds",L"World/Texture/brick_MaFl01_new.dds",L"World/Texture/Obj_FLGR01.dds",
                             L"Model/Texture/Obj_NewFlsenCent01.dds",L"Model/Texture/Obj_NewFlEastCent01.dds",
                             L"Model/Texture/Obj_NewFlNorthCent01.dds",L"World/Texture/5da3e18d.tga",
                             L"World/Texture/Darkon_Iron03.dds",L"Model/Texture/Obj_market_floor01.dds"}) {
@@ -2399,7 +2399,8 @@ int main(int argc, char **argv) {
         if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
         const bool bridge=std::wcsstr(name,L"brdg")!=nullptr;
         const bool snowy=std::wcsstr(name,L"winter")!=nullptr;
-        if(bridge || snowy || std::wcsstr(name,L"brick_MaFl")) {
+        const bool circle=std::wcsstr(name,L"Obj_FLGR01")!=nullptr;
+        if(bridge || snowy || circle || std::wcsstr(name,L"brick_MaFl")) {
             surfaceModel=bridge;
             for(auto format:{D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}) {
                 CHECK(LoadMaterial(d,path.c_str(),paving,format));
@@ -2410,7 +2411,7 @@ int main(int argc, char **argv) {
                 CHECK(SUCCEEDED(paving->GetPrivateData(EmitterTag,&tag,&size)));
                 CHECK((tag&32) && bool(tag&8192)==bridge && bool(tag&16384)==snowy);
                 CHECK(SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d)>0);
-                if (std::wcsstr(name,L"brick_MaFl01_new"))
+                if (circle || std::wcsstr(name,L"brick_MaFl01_new"))
                     CHECK((tag>>16)==(42u | (94u<<8)));
                 if (snowy) {
                     // Compare the seasonal replay with an explicit profile on identical

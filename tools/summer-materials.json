@@ -23,14 +23,14 @@
   },
   {
     "file": "World/Texture/flaris_winter_pavers.dds",
-    "summer": "World/Texture/brick_MaFl01_new.dds",
+    "summer": "World/Texture/Obj_FLGR01.dds",
     "kind": 6,
     "width": 512,
     "height": 512,
     "sourceHash": "87ca92be34919bacee7bb33a4a14c3f7ed1763c04ce1130ebdfb08ccb0b76426",
     "uploadHash": "da4bd37de034de6435976eafe90eec1c5d22471c45eba1e25d850e09e0fb486e",
     "decodedHash": "e5cec76b0db263902640dd6f050ab1070973b254626c8fb06acaf0ce707c6055",
-    "summerHash": "aa3dcdd6d067b16600c140befaa72910528992e7d5a7b0d81c05a1a8b56595c3"
+    "summerHash": "4c25381fd708c651557275f9385ca7949eebe831c2ad06c9998ebf7d8597bb40"
   },
   {
     "file": "Model/Texture/flaris_winter_tree01.dds",
