@@ -4,7 +4,7 @@
 
 namespace sky_cycle {
 // Texture-private tags shared by the visible pass and both reflection paths.
-enum Layer : unsigned { Day = 3, Clouds, Nebula, Twilight, Night, Special };
+enum Layer : unsigned { Day = 3, Clouds, Nebula, Twilight, Night, Special, Moon };
 constexpr bool panorama(unsigned tag) {
     return tag == Day || tag == Twilight || tag == Night || tag == Special;
 }
@@ -16,12 +16,12 @@ struct Key {
 };
 // Display-space colors, like native DX9 sky art. Dawn and dusk have distinct
 // cloud light even when the directional light has exactly the same intensity.
-inline constexpr Key midnight{0, 0x364267, 0x14182b, 0x212740, 0x8297d2, 1, 0};
+inline constexpr Key midnight{0, 0x303957, 0x101427, 0x1b223b, 0x9eb8ef, 1, 0};
 inline constexpr Key keys[] = {
     midnight,
-    { 270, 0x45517a, 0x191f3b, 0x2a3050, 0x94a2d9, 1, 0},
+    { 270, 0x394467, 0x151b33, 0x212b49, 0x9cb6eb, 1, 0},
     { 330, 0xea9b90, 0x383e78, 0x694e77, 0xffbaa2, .78f, .52f},
-    { 385, 0xffdba8, 0x5577b9, 0xd89591, 0xfff1c7, .31f, 1},
+    { 385, 0xffdfb1, 0x6184c4, 0xe9afa4, 0xffefc6, .31f, 1},
     { 465, 0xffedcd, 0x398ae1, 0xc3c5db, 0xfffaf0, 0, .35f},
     { 600, 0x9edeff, 0x167ee3, 0xa2c7ee, 0xffffff, 0, 0},
     { 840, 0x92d6ff, 0x1175dc, 0xaccff4, 0xffffff, 0, 0},
@@ -29,13 +29,21 @@ inline constexpr Key keys[] = {
     {1080, 0xffbc70, 0x696baf, 0xbb5365, 0xffd381, 0, .86f},
     {1135, 0xff9f49, 0x584e91, 0xa93e54, 0xff9947, .08f, 1},
     {1190, 0xce7283, 0x302e63, 0x63375d, 0xf68b80, .55f, .38f},
-    {1270, 0x414d78, 0x191e39, 0x272d4c, 0x879bd8, .97f, 0},
+    {1270, 0x384467, 0x161b30, 0x202841, 0x91abe0, .97f, 0},
     {1440, midnight.horizon, midnight.upper, midnight.shadow, midnight.rim, 1, 0}
 };
 
 struct Palette {
     float rows[4][4]{}; // RGB + strength, stars, warmth, panorama type
 };
+// A tilted arc fixed in world space. Keep wind independent of the celestial clock.
+struct MoonLight { float x, y, z, dawn; };
+inline MoonLight moon(float minute) {
+    const float angle = (minute > 720 ? minute - 1440 : minute) * (6.283185307f / 1440);
+    const float s = std::sin(angle), c = std::cos(angle);
+    const float dawn = (minute - 389) / 58;
+    return {.229f*c + .966f*s, .472f*c, .851f*c - .26f*s, std::exp(-dawn*dawn)};
+}
 inline Palette sample(float minute, float strength) {
     Palette palette;
     if (!(minute >= 0 && minute <= 1440 && strength > 0))

@@ -110,9 +110,10 @@ int main(int argc, char **) {
         WaterFX catalog(d);
         const wchar_t *families[] = {L"skybox01", L"skybox02", L"skybox03", L"skybox04",
                                      L"skybox05", L"skybox06", L"cloud01",  L"cloud02",
-                                     L"cloud03",  L"cloud04",  L"cloud05",  L"rartesia_cloud"};
-        for (int i = 0; i < 12; ++i) {
+                                     L"cloud03",  L"cloud04",  L"cloud05",  L"rartesia_cloud", L"Moon"};
+        for (size_t i = 0; i < std::size(families); ++i) {
             for (bool low : {false, true}) {
+                if (low && i == 12) continue;
                 std::wstring path = L"X:\\Games\\Homesickness\\Weather\\";
                 path += families[i];
                 if (low)
@@ -137,7 +138,7 @@ int main(int argc, char **) {
                 t->UnlockRect(0);
                 using namespace sky_cycle;
                 constexpr Layer expected[] = {Day, Twilight, Night, Special, Special, Special,
-                                              Clouds, Clouds, Nebula, Clouds, Clouds, Clouds};
+                                              Clouds, Clouds, Nebula, Clouds, Clouds, Clouds, Moon};
                 CHECK(catalog.materialTag(t) == expected[i]);
                 CHECK(panorama(catalog.materialTag(t)) == (i < 6));
             }

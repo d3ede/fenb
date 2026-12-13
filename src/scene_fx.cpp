@@ -17,6 +17,7 @@
 #include "pipeline_probe.hpp"
 #endif
 namespace {
+constexpr unsigned CloudTileSize = 512;
 constexpr D3DSAMPLERSTATETYPE CloudSamplers[] = {
     D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER
 };
@@ -227,7 +228,7 @@ size_t SceneFX::bytes() const {
     size_t n =
         depth_.bytes() + output_.bytes() + ao_.bytes() + rays_.bytes() + raySource_.bytes() +
         smaa_.bytes() + skyBackdrop_.bytes() + terrainCloudCoverage_.bytes();
-    if (cirrus_.p) n += 4 * (256 * 256 * 4 - 1) / 3;
+    if (cirrus_.p) n += 4 * (CloudTileSize * CloudTileSize * 4 - 1) / 3;
     for (auto &t : luma_)
         n += t.bytes();
     for (auto &t : skyMean_) n += t.bytes();
@@ -546,6 +547,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     c[5][0] = s.fogR;
     c[5][1] = s.fogG;
     c[5][2] = s.fogB;
+    c[5][3] = dynamicSky_ ? 1.f : 0.f;
     c[6][0] = s.focusDistance;
     c[6][1] = s.focusRange;
     c[6][2] = s.dofRadius;
@@ -836,7 +838,7 @@ void SceneFX::beginFlare(const Settings &s) {
     if (FAILED(texture->GetPrivateData(EmitterTag, &tag, &size)) || !(tag & (8|128)) || !programs())
         return;
     const bool disc=(tag&128)!=0;
-    if ((!disc && z) || (disc && s.sunHalo<=0 && !overcast)) return;
+    if ((!disc && z) || (disc && s.sunHalo<=0 && !overcast && !dynamicSky_)) return;
     D3DMATRIX matrices[3]{};
     if (FAILED(device_->GetTransform(D3DTS_WORLD, &matrices[0])) ||
         FAILED(device_->GetTransform(D3DTS_VIEW, &matrices[1])) ||
@@ -846,7 +848,7 @@ void SceneFX::beginFlare(const Settings &s) {
     if (!guard->valid())
         return;
     skyState_ = std::move(guard);
-    if (overcast) {
+    if (overcast || (disc && dynamicSky_)) {
         device_->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
         device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         return;
@@ -1738,7 +1740,7 @@ bool SceneFX::prepareCirrus() {
     cirrusFailed_ = true;
     // Generate a seamless density tile once. Each octave wraps at its own grid
     // period. Box-filter the mip chain for the grazing angles near the horizon.
-    constexpr unsigned size = 256;
+    constexpr unsigned size = CloudTileSize;
     Com<IDirect3DTexture9> tile;
     if (FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, tile.out(), nullptr)))
         return false;
@@ -1810,6 +1812,17 @@ bool SceneFX::prepareCirrus() {
 }
 
 bool SceneFX::beginSky(const Settings &s, DWORD tag) {
+    // Keep the native draw order, but never stack painted stars, clouds or
+    // a second moon over the procedural panorama, including additive layers.
+    if (dynamicSky_ && !skyState_ && s.sky &&
+        (tag == sky_cycle::Moon || tag == sky_cycle::Clouds || tag == sky_cycle::Nebula)) {
+        DWORD write = TRUE;
+        if (FAILED(device_->GetRenderState(D3DRS_ZWRITEENABLE, &write)) || write) return false;
+        auto state = std::make_unique<StateGuard>(device_);
+        if (!state->valid() || FAILED(device_->SetRenderState(D3DRS_COLORWRITEENABLE, 0))) return false;
+        skyState_ = std::move(state);
+        return true;
+    }
     if ((!s.sky && !s.snowOvercast) || (!sky_cycle::panorama(tag) && tag != sky_cycle::Clouds &&
         tag != sky_cycle::Nebula) || skyState_ || !programs())
         return false;
@@ -1907,6 +1920,9 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag) {
                       SUCCEEDED(device_->SetTexture(1, cirrus_)) && SUCCEEDED(device_->SetPixelShader(skyCyclePS_));
     }
     if (dynamicSky_ && sky_cycle::panorama(tag)) {
+        const auto moon = sky_cycle::moon(skyMinutes_);
+        const float celestial[] = {moon.x, moon.y, moon.z, moon.dawn};
+        device_->SetPixelShaderConstantF(30, celestial, 1);
         for (auto key : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
             device_->SetSamplerState(1, key, D3DTADDRESS_WRAP);
         for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER})

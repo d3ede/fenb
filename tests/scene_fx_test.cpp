@@ -1,4 +1,5 @@
 #include "effects.hpp"
+#include "sky_cycle.hpp"
 #include "generated/terrain_cloud_art.hpp"
 #include "state_guard.hpp"
 #include <cstdio>
@@ -2019,7 +2020,7 @@ int main(int argc, char **argv) {
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
                              DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1,
-                             ULONGLONG windMs = 0) {
+                             ULONGLONG windMs = 0, bool stars = true) {
         fx.sceneFX().beginFrame(false, minutes, windMs);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
@@ -2065,6 +2066,7 @@ int main(int argc, char **argv) {
         d->LightEnable(0, TRUE);
         Settings s;
         s.sky = improve;
+        if (!stars) s.skyStars = 0;
         s.nightFoliage = .8f;
         if (universalFill) {
             s.lightingBalance = improve;
@@ -2160,6 +2162,30 @@ int main(int argc, char **argv) {
     d->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     CHECK(timedSky(0));
     auto midnightSky = Read(d);
+    CHECK(materialFrame(true, true, true, false, false, true, false, sky_cycle::Night, nullptr, 0));
+    CHECK(ColorDifference(midnightSky, Read(d)) == 0);
+    DWORD originalMask = 0, mask = 0;
+    CHECK(SUCCEEDED(d->GetRenderState(D3DRS_COLORWRITEENABLE, &originalMask)) && originalMask);
+    for (auto layer : {sky_cycle::Clouds, sky_cycle::Nebula, sky_cycle::Moon}) {
+        CHECK(fx.sceneFX().beginSky(skyOnly, layer));
+        CHECK(SUCCEEDED(d->GetRenderState(D3DRS_COLORWRITEENABLE, &mask)) && !mask);
+        fx.sceneFX().endSky();
+        CHECK(SUCCEEDED(d->GetRenderState(D3DRS_COLORWRITEENABLE, &mask)) && mask == originalMask);
+    }
+    // Include the whole lunar disc even at the narrower native field of view.
+    const float oldScale = projection._22;
+    projection._22 = 1.2f;
+    CHECK(timedSky(0));
+    auto wideSky = Read(d);
+    auto moon = sky_cycle::moon(0);
+    int mx = int(.5f * W * (1 + projection._11 * moon.x / moon.z));
+    int my = int(.5f * H * (1 - projection._22 * moon.y / moon.z));
+    CHECK((wideSky[my * W + mx] & 255) > 160);
+    CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false));
+    auto withoutStars = Read(d);
+    CHECK(ColorDifference(wideSky, withoutStars) > 50);
+    CHECK((withoutStars[my * W + mx] & 255) > 160);
+    projection._22 = oldScale;
     CHECK(timedSky(1440));
     CHECK(Difference(midnightSky, Read(d)) == 0);
     CHECK(timedSky(1439.9999f));

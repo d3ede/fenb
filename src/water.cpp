@@ -303,6 +303,9 @@ DWORD WaterFX::classify(IDirect3DTexture9 *texture) {
                     for (auto &known : NightCloudHashes)
                         if (!memcmp(digest, known, 32))
                             tag = 5; // Native scrolling star/nebula layer, not a daytime cloud.
+                    for (auto &known : MoonHashes)
+                        if (!memcmp(digest, known, 32))
+                            tag = sky_cycle::Moon;
                 }
                 BCryptDestroyHash(hash);
             }
