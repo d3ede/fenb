@@ -253,11 +253,14 @@ float4 WakePS(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
  float side=abs(p.x)+p.y*.36+.29*p.y*p.y-.51;
  float around=length(q)-.7;
  float ripple=detail*sin(p.x*24-p.y*18+1.15*curl+seed*.8+t);
- float d=lerp(side,around,impact)+.029*swell+.013*slow+.008*ripple;
+ // Untracked footsteps leave broken arcs, never a stack of complete circles.
+ float arc=1-abs(2*impact-1);
+ float d=lerp(side,around,smoothstep(0,.55,impact))+.029*swell+.013*slow+.008*ripple;
  float2 normal=float2(ddx(d),ddy(d));
  float span=max(.0001,length(normal));
  float trail=(1-smoothstep(.16,.84,abs(p.y+.17)))*smoothstep(.06,.3,abs(p.x));
  float cover=lerp(trail,1.,impact)*(1-smoothstep(.80,.98,max(abs(p.x),abs(p.y))));
+ cover*=1-arc*smoothstep(-.75,.65,slow+.64*curl);
  float lace=detail*sin(p.x*19+p.y*14+seed+curl*1.6-t);
  float crest=saturate(.54+.24*curl+.16*slow+.18*lace+.15*ripple);
  float bank=ridge(d,.029,span);
@@ -274,5 +277,7 @@ float4 WakePS(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
  float3 c=base*(1-.12*trough*(.40+.60*crest))+float3(.74,.94,1)*(.269*glint+.20*froth+.19*spray)*(.14+k);
  float envelope=smoothstep(-.012,.07,a)*(1-smoothstep(.07,.91,a));
  float alpha=envelope*(cover*ridge(d+.073,.196,span)+spray);
+ // A failed MSAA resolve still leaves a small foam wake without sampling the HUD.
+ if(Screen.z<.5)return float4(.73,.88,.94,saturate(alpha*(.24*glint+.17*froth+.16*spray)));
  return float4(c,saturate(alpha*1.09));
 }

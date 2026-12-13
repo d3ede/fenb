@@ -959,6 +959,10 @@ int main(int argc, char **argv) {
         CHECK(!motion.sample(landing,.396f).impact);
         motion.frame(player,2,1333);
         CHECK(!motion.sample(world,.396f).moving);
+        motion.frame(nullptr,4,1370);
+        CHECK(!motion.sample(world,1.18f).moving);
+        auto inferred=motion.sample(landing,.396f);
+        CHECK(inferred.moving && inferred.forwardZ>.99f && !inferred.impact);
 
         // Exercise a buffered fan like the client. The internal spray UP draw
         // must leave the game's stream, shaders and constants undisturbed.
@@ -992,6 +996,26 @@ int main(int argc, char **argv) {
         background();
         CHECK(Difference(Read(d),soft)>20);
         Save(soft,L"build/wake-v2.bmp");
+        // Same native buffered fan with a texture-factor fade, separate
+        // destination alpha and a different particle near/far range.
+        setup();
+        d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+        d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+        d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TFACTOR);
+        auto particleProjection=projection;
+        particleProjection._43*=.9f;
+        d->SetTransform(D3DTS_PROJECTION,&particleProjection);
+        ParticleDraw nativeFan{D3DPT_TRIANGLEFAN,2};
+        nativeFan.buffered={D3DPT_TRIANGLEFAN,0,2};
+        CHECK(SUCCEEDED(d->BeginScene()));
+        CHECK(before.read(d));
+        CHECK(!sfx.begin(settings,false,true,nativeFan));
+        CHECK(sfx.begin(settings,true,true,nativeFan));
+        CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2)));
+        sfx.end();
+        CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+        CHECK(SUCCEEDED(d->EndScene()));
+        setup();
         d->SetStreamSource(0,nullptr,0,0);
         CHECK(!render(true,false));
         const auto horizontal=world;

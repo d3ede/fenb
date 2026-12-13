@@ -404,7 +404,13 @@ class SfxFX {
         DWORD blendOp = 0, separate = 0;
         device_->GetRenderState(D3DRS_BLENDOP, &blendOp);
         device_->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &separate);
-        if (blendOp != D3DBLENDOP_ADD || separate)
+        // The native watercircle is a flat, non-indexed, four-vertex XYZ/UV
+        // fan. Its fade stage can vary. The shared archer art is not enough.
+        const bool ringFan = kind == 3 && waterVisible && s.waterV2 && !s.iceWater && canSnapshot &&
+                             fvf == 0x102 && draw.type == D3DPT_TRIANGLEFAN && draw.primitives == 2 &&
+                             !draw.data && !draw.buffered.indexed && draw.buffered.first == 0 &&
+                             src == D3DBLEND_SRCALPHA && dst == D3DBLEND_ONE;
+        if (blendOp != D3DBLENDOP_ADD || (separate && !ringFan))
             return false;
         Com<IDirect3DPixelShader9> original;
         device_->GetPixelShader(original.out());
@@ -421,12 +427,18 @@ class SfxFX {
         device_->GetTransform(D3DTS_PROJECTION, &projection);
         device_->GetTransform(D3DTS_TEXTURE0, &uv);
         device_->GetViewport(&vp);
+        const bool waterFan = ringFan && std::abs(world._12) < .001f && std::abs(world._22) < .001f &&
+                              std::abs(world._32) > .01f && std::abs(world._31) < .001f &&
+                              std::abs(world._33) < .001f;
+        if (separate && !waterFan) return false;
         if (vp.X != viewport_.X || vp.Y != viewport_.Y || vp.Width != viewport_.Width ||
             vp.Height != viewport_.Height)
             return false;
         for (int r = 0; r < 4; ++r)
             for (int c = 0; c < 4; ++c) {
-                if (std::abs(projection.m[r][c] - projection_.m[r][c]) > .00001f)
+                // A different depth range for effects does not change screen alignment.
+                if (!(waterFan && c == 2 && r >= 2) &&
+                    std::abs(projection.m[r][c] - projection_.m[r][c]) > .00001f)
                     return false;
                 if (r < 3 && c < 3 && std::abs(view.m[r][c] - view_.m[r][c]) > .00001f)
                     return false;
@@ -434,34 +446,34 @@ class SfxFX {
         device_->GetTextureStageState(1, D3DTSS_COLOROP, &stage1);
         device_->GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coord);
         device_->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
-        if (stage1 != D3DTOP_DISABLE || coord ||
-            (transform != D3DTTFF_DISABLE && transform != D3DTTFF_COUNT2))
+        if (!waterFan && (stage1 != D3DTOP_DISABLE || coord ||
+            (transform != D3DTTFF_DISABLE && transform != D3DTTFF_COUNT2)))
             return false;
         DWORD operations[6]{}, factor = 0, constant = 0;
         const D3DTEXTURESTAGESTATETYPE keys[] = {D3DTSS_COLOROP, D3DTSS_COLORARG1, D3DTSS_COLORARG2,
                                                  D3DTSS_ALPHAOP, D3DTSS_ALPHAARG1, D3DTSS_ALPHAARG2};
         for (int i = 0; i < 6; ++i)
             device_->GetTextureStageState(0, keys[i], operations + i);
-        if (operations[0] < D3DTOP_SELECTARG1 || operations[0] > D3DTOP_ADD || operations[3] > D3DTOP_ADD)
+        if (!waterFan && (operations[0] < D3DTOP_SELECTARG1 || operations[0] > D3DTOP_ADD || operations[3] > D3DTOP_ADD))
             return false;
         for (int i : {1, 2, 4, 5})
-            if (((operations[i] & 15) > 3 && (operations[i] & 15) != 6) || operations[i] > 63)
+            if (!waterFan && (((operations[i] & 15) > 3 && (operations[i] & 15) != 6) || operations[i] > 63))
                 return false;
         device_->GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
         device_->GetTextureStageState(0, D3DTSS_CONSTANT, &constant);
         float scale = std::sqrt(world._11 * world._11 + world._12 * world._12 + world._13 * world._13);
-        bool wake = kind == 3 && waterVisible && fvf == 0x102 && std::abs(world._22) < .001f &&
+        bool wake = waterFan || (kind == 3 && waterVisible && fvf == 0x102 && std::abs(world._22) < .001f &&
                     std::abs(world._32) > .01f && src == D3DBLEND_SRCALPHA && dst == D3DBLEND_ONE &&
                     operations[0] == D3DTOP_SELECTARG1 && operations[1] == D3DTA_TEXTURE &&
                     operations[3] == D3DTOP_MODULATE && operations[4] == D3DTA_DIFFUSE &&
-                    operations[5] == D3DTA_DIFFUSE;
+                    operations[5] == D3DTA_DIFFUSE);
         if (kind == 3 && !wake)
             kind = 1;
         if (!wake && !s.sfx)
             return false;
-        if (wake && (s.wakeStrength() <= 0 || (!snapshot_ && !canSnapshot) || !snapshotWorld()))
-            return false;
         const bool softWake = wake && s.waterV2 && !s.iceWater;
+        if (wake && (s.wakeStrength() <= 0 || (!snapshot_ && !canSnapshot) || (!snapshotWorld() && !softWake)))
+            return false;
         const bool aura = kind == 6 || kind == 7 || kind == 8;
         const bool refinement = kind == 7 && s.sfxSmoothAura && s.sfxAura > 0 &&
                                 (!transform || std::abs(uv._12) + std::abs(uv._21) < .00001f);
@@ -552,7 +564,7 @@ class SfxFX {
             wakeContact_=wakeMotion_.sample(world,scale);
             clip=multiply(multiply(wakeContact_.transform(),view),projection);
             c[0][0]=wakeContact_.age;
-            c[0][1]=wakeContact_.impact || !wakeContact_.moving ? 1.f : 0.f;
+            c[0][1]=wakeContact_.impact ? 1.f : wakeContact_.moving ? 0.f : .55f;
             c[0][2]=wakeContact_.phase;
             c[0][3]=0;
             spray_=canSnapshot;

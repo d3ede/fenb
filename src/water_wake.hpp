@@ -92,6 +92,25 @@ public:
         c.seen=now_; c.age=age; c.scale=scale;
         c.moving=local && moving_;
         if (c.moving) { c.forwardX=dx_; c.forwardZ=dz_; }
+        // The player position may not be available on the first frame or
+        // for a remote runner. Infer heading only from a nearby older step
+        // on this plane. Scale grows monotonically with the native effect.
+        if (!tracked_ && age<.24f) {
+            float best=1.6f;
+            for (const auto &previous:contacts_) {
+                const float delta=previous.scale-scale;
+                if (delta<.25f || delta>=best || now_-previous.seen>180 ||
+                    std::abs(previous.y-y)>.06f) continue;
+                const float sx=x-previous.x, sz=z-previous.z;
+                const float distance2=sx*sx+sz*sz;
+                if (distance2<.09f || distance2>4.f) continue;
+                const float inverse=1.f/std::sqrt(distance2);
+                c.moving=true;
+                c.forwardX=sx*inverse;
+                c.forwardZ=sz*inverse;
+                best=delta;
+            }
+        }
         if (local && descending_ && age<.24f && player_[1]<y+.20f) {
             c.impact=true;
             descending_=false;
