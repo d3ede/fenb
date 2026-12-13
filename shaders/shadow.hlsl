@@ -152,6 +152,17 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     // Avoid dropping it when a blade falls between half-resolution samples.
     float grass=GrassSettings.w>.5 ? tex2Dlod(GrassCoverage,float4(uv,0,0)).r : 0;
     float rejection=lerp(1,.18,smoothstep(.05,.70,grass));
+    // On a receding plane one row can span several world units. In economy
+    // mode a fixed depth tolerance rejects every other row, including its
+    // nearest mask sample. Measure one screen step on the continuous side
+    // of each axis so a foreground silhouette cannot open the depth gate.
+    [branch]if(Texels.w>1.1*Texels.y) {
+        float2 x=float2(Texels.x,0),y=float2(0,Texels.y);
+        float dx=min(abs(DepthAt(uv+x)-p.z),abs(DepthAt(uv-x)-p.z));
+        float dy=min(abs(DepthAt(uv+y)-p.z),abs(DepthAt(uv-y)-p.z));
+        float stepZ=min(dx+dy,.12*p.z);
+        rejection=min(rejection,1/(1+6*stepZ));
+    }
     float3 sum=0,weight=0;
     // Keep the receiver texture sharp. Filter only visibility and diffuse response,
     // with an explicit depth rejection across silhouettes and thin geometry.

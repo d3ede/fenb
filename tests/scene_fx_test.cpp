@@ -1798,6 +1798,20 @@ int main(int argc, char **argv) {
             settings.shadowLightDistance=110;
             CHECK(render() && ColorDifference(shortRange,Read(d))>100);
             CHECK(SceneFXFixture::shadowCoverage(fx.sceneFX(),d)==coverage);
+            const auto distant=Read(d);
+            settings.shadowDetailed=false;
+            CHECK(render());
+            const auto economy=Read(d);
+            unsigned stripes=0;
+            for(UINT y=H/4;y<H*3/4;++y) for(UINT x=W/2-24;x<W/2+24;++x) {
+                const UINT k=y*W+x;
+                auto step=[&](const auto &pixels) {
+                    return std::abs(int(pixels[k]&255)-int(pixels[k-W]&255));
+                };
+                if(step(economy)>step(distant)+4) ++stripes;
+            }
+            printf("ShadowFX distant lighting: striped pixels=%u\n",stripes);
+            CHECK(stripes<50);
             settings.shadowDistance=44;settings.shadowLighting=0;
             cameraRadius=12;cameraHeight=4;
             CHECK(SUCCEEDED(d->CreateIndexBuffer(12,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,casterIndices.out(),nullptr)));
