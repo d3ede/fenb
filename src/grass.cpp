@@ -1,4 +1,5 @@
 #include "grass.hpp"
+#include "terrain_capture.hpp"
 #ifdef FENB_DIAGNOSTICS
 #include "pipeline_probe.hpp"
 #endif
@@ -540,6 +541,10 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     // Paving can be submitted before the first eligible receiver. Its mask
     // is independent of the grass terrain pass and must survive that order.
     if(!initialized_&&(!(ground||paving)||!initialize(s)))return;
+    D3DMATRIX view{},projection{};
+    if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
+       !terrain_capture::compatible(view,projection,view_,projection_))return;
+    terrain_capture::alignWorld(world,view,view_);
     Com<IDirect3DVertexBuffer9> source;UINT offset=0,stride=0;
     if(geometry.primitives){
         device_->GetStreamSource(0,source.out(),&offset,&stride);
@@ -553,25 +558,16 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     command->blend=blend&&(!prop||(paving&&fvf==0x212));command->prop=prop;
     command->contactMode=water?4.f:prop?(kind==7?3.f:kind==6?2.f:1.f):terrainPaving?-1.f:0.f;
     command->matrices[0]=world;
-    D3DMATRIX view{},projection{};device_->GetTransform(D3DTS_VIEW,&view);device_->GetTransform(D3DTS_PROJECTION,&projection);
-    if(memcmp(&view,&view_,sizeof(view))||memcmp(&projection,&projection_,sizeof(projection)))return;
+    bool blendMap=false;
+    if(command->blend&&!terrain_capture::coverage(device_,blendMap))return;
     for(DWORD stage=0;stage<2;++stage){
-        if(water||(stage==1&&prop&&!command->blend)){command->matrices[stage+1]=Identity();continue;}
+        if(water||(stage==1&&!blendMap)){command->matrices[stage+1]=Identity();continue;}
         DWORD coordinate=0,flags=0;device_->GetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,&coordinate);
         device_->GetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,&flags);
         if((stage==0&&coordinate!=0)||(stage==1&&command->blend&&coordinate!=1)||
             (flags!=D3DTTFF_DISABLE&&flags!=D3DTTFF_COUNT2))return;
         if(flags)device_->GetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&command->matrices[stage+1]);
         else command->matrices[stage+1]=Identity();
-    }
-    bool blendMap=false;
-    if(command->blend){DWORD op=0,arg=0;device_->GetTextureStageState(1,D3DTSS_ALPHAOP,&op);
-        if(op!=D3DTOP_DISABLE){
-            if(op!=D3DTOP_SELECTARG1&&op!=D3DTOP_SELECTARG2)return;
-            device_->GetTextureStageState(1,op==D3DTOP_SELECTARG1?D3DTSS_ALPHAARG1:D3DTSS_ALPHAARG2,&arg);
-            if(arg!=D3DTA_TEXTURE&&arg!=D3DTA_CURRENT)return;
-            blendMap=arg==D3DTA_TEXTURE;
-        }
     }
     command->material[0]=snowSoil?3.f:kind==3?2.f:kind==1?1.f:kind==4&&ground?-1.f:0.f;command->material[1]=blendMap?1.f:0.f;
     command->material[2]=-1;

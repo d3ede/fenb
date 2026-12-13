@@ -397,7 +397,7 @@ void SceneFX::recoverShadowCasters() {
     for (auto it=shadowScenery_.begin(); it!=shadowScenery_.end();) {
         auto &item = it->second;
         if (item.frame == sceneryFrame_) { ++it; continue; }
-        if (!reusable(item,true)) {
+        if (!reusable(item)) {
             it=shadowScenery_.erase(it);
             continue;
         }

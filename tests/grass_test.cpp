@@ -280,7 +280,7 @@ int main(int argc,char **argv){
     camera(.16f,0);
     auto projection=identity;projection._11=1.2f;projection._22=1.2f*Width/Height;projection._33=200/199.9f;projection._34=1;projection._43=-.1f*projection._33;projection._44=0;
     Settings settings;settings.grass=true;settings.grassQuality=2;settings.grassWind=0;
-    bool road=false,roadGradient=false,roadProp=false;DWORD roadAlpha=255,terrainFVF=0x212;unsigned stateErrors=0,extraDraws=0;
+    bool road=false,roadGradient=false,roadProp=false,rebasedRoad=false;DWORD roadAlpha=255,terrainFVF=0x212;unsigned stateErrors=0,extraDraws=0;
     bool groundTest=false,roadTest=false,sourceSRGB=false,roadWrite=true,leafProp=false,propBlend=false,doubleProp=false,nativeLeaf=false;float propHeight=0;int lightingCase=0;
     float directionalAmbient=0;
     bool distantTiles=false;size_t pendingAfterTiles=0;
@@ -401,7 +401,21 @@ int main(int argc,char **argv){
             d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);d->SetTextureStageState(1,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
             if(roadProp){d->SetFVF(0x112);d->SetRenderState(D3DRS_ALPHABLENDENABLE,propBlend);d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE);}
             auto drawRoad=[&](){return d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(strip.size()/3),strip.data(),sizeof(Vertex));};
-            if(on&&!proxy){grass.capture(settings,drawRoad);grass.beforeTranslucency(settings);}
+            if(on&&!proxy){
+                if(rebasedRoad){
+                    auto localView=view,localWorld=identity;
+                    localWorld._41=256;
+                    for(int i=0;i<3;++i)localView.m[3][i]-=256*view.m[0][i];
+                    d->SetTransform(D3DTS_VIEW,&localView);d->SetTransform(D3DTS_WORLD,&localWorld);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAARG2,D3DTA_CURRENT);
+                }
+                grass.capture(settings,drawRoad);
+                if(rebasedRoad){
+                    d->SetTransform(D3DTS_VIEW,&view);d->SetTransform(D3DTS_WORLD,&identity);
+                }
+                grass.beforeTranslucency(settings);
+            }
             if(!maskOnly)drawRoad();
             if(doubleProp){
                 auto shifted=identity;shifted._42=paving?-2.f:5.f;
@@ -818,7 +832,13 @@ int main(int argc,char **argv){
     roadTest=true;CHECK(render(true).size()==on.size());CHECK(GrassFXFixture::surface(grass,0,8)[1]<.01f);roadTest=false;
     // Turning the camera can change native terrain mask mip limits. The local
     // world map must keep its own footprint and the same planted coverage.
-    maskOnly=true;
+    maskOnly=rebasedRoad=true;
+    for(float pitch:{.1f,.45f,.85f}){
+        camera(pitch,.29f);
+        CHECK(render(true).size()==on.size());
+        CHECK(GrassFXFixture::surface(grass,0,8)[1]<.01f);
+    }
+    camera(.16f,0);rebasedRoad=false;
     const auto fullMask=render(true);
     maskMip=3;
     const auto cameraMask=render(true);

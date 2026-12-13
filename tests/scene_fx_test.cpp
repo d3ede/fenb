@@ -417,7 +417,7 @@ int main(int argc, char **argv) {
     DWORD emitterStage1 = D3DTOP_DISABLE, emitterStage1Argument = D3DTA_CURRENT;
     bool surfaceFixture = false, surfaceGrass = false, atlasGrass = false, surfacePattern = false;
     unsigned surfaceTiles=1, surfaceUnknownTiles=0, surfaceLayers=1;
-    bool surfaceBuffered=true, surfaceBlend=false, surfaceBadNormals=false, surfaceGradient=false;
+    bool surfaceBuffered=true, surfaceBlend=false, modulatedLayer=false, surfaceBadNormals=false, surfaceGradient=false;
     bool bridgeUV=false;
     bool surfaceInvisibleLayer=false, surfaceTerrainAlpha=false, surfaceModel=false;
     Com<IDirect3DVertexBuffer9> mirrorWall;
@@ -616,7 +616,9 @@ int main(int argc, char **argv) {
                     d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
                     d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
                     d->SetTexture(1,surfaceCoverage);
-                    d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+                    d->SetRenderState(D3DRS_ZWRITEENABLE,!modulatedLayer);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAOP,modulatedLayer?D3DTOP_MODULATE:D3DTOP_SELECTARG1);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAARG2,D3DTA_CURRENT);
                     d->SetTextureStageState(1,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
                     d->SetTextureStageState(1,D3DTSS_TEXCOORDINDEX,1);
                     d->SetTextureStageState(1,D3DTSS_TEXTURETRANSFORMFLAGS,0);
@@ -695,6 +697,7 @@ int main(int argc, char **argv) {
                     d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
                 }
                 if(surfaceBlend) {
+                    d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
                     d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
                     d->SetTexture(1,nullptr);d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_DISABLE);
                 }
@@ -2150,6 +2153,20 @@ int main(int argc, char **argv) {
                    int(captured),cooler,restored);
             CHECK(cooler>W*H/100 && restored>cooler*95/100);
         }
+        // A steep tilt can remove the native panorama for one frame.
+        // Overhead paving must keep the same clock colour without that cube.
+        const auto savedSky=settings.sky;
+        settings.sky=true;flarisPaving=true;clockMinutes=720;
+        cameraHeight=38;
+        horizonCube=true;CHECK(render());const auto overhead=Read(d);
+        horizonCube=false;CHECK(render());const auto culled=Read(d);
+        unsigned delta=0;
+        for(UINT y=H*3/4;y<H-2;++y)for(UINT x=2;x<W-2;++x)
+            for(unsigned shift:{0u,8u,16u})
+                delta=std::max(delta,unsigned(std::abs(int((overhead[y*W+x]>>shift)&255)-int((culled[y*W+x]>>shift)&255))));
+        printf("Overhead sky culling delta: %u\n",delta);
+        CHECK(delta<=(pp.MultiSampleType?32u:2u));
+        settings.sky=savedSky;flarisPaving=false;clockMinutes=-1;
         cameraHeight=4;
         cameraOrbit=false;
         horizonCube=false;
@@ -2172,6 +2189,8 @@ int main(int argc, char **argv) {
     unsigned previousBlue=0;unsigned long long previousEnergy=0;
     for(BYTE coverage:{BYTE(64),BYTE(128),BYTE(192),BYTE(255)}) {
         CHECK(setSurfaceCoverage(coverage));CHECK(render());const auto partial=Read(d);
+        modulatedLayer=true;CHECK(render());const auto modulated=Read(d);modulatedLayer=false;
+        CHECK(maximumDelta(partial,modulated)<=(pp.MultiSampleType?32u:1u));
         unsigned blue=0;unsigned long long energy=0;
         for(UINT y=145;y<H;++y)for(UINT x=0;x<W;++x) {
             const auto a=pavingOff[y*W+x],b=partial[y*W+x];

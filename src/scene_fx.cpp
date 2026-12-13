@@ -1,4 +1,5 @@
 #include "scene_fx.hpp"
+#include "terrain_capture.hpp"
 #include "sky_cycle.hpp"
 #include "grass_bounds.hpp"
 #include <generated/scene_shaders.hpp>
@@ -690,7 +691,11 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
         device_->SetPixelShaderConstantF(63,weather,1);
         float light[]={viewSun[0],viewSun[1],viewSun[2],sunValid_ && dir[1]>0 ? Daylight(sun_.Diffuse) : 0.f};
-        float environment[]={skyEnvironment_.p?1.f:0.f,flaris_?1.f:0.f,dynamicSky_&&s.sky?s.skyStars:0.f,0};
+        // Native sky draws can be culled at steep camera angles. Keep the
+        // low-frequency paving response independent of those draw calls.
+        const auto palette=sky_cycle::sample(skyMinutes_,ClearDayStrength(s,1.f));
+        device_->SetPixelShaderConstantF(82,palette.rows[0],2);
+        float environment[]={skyEnvironment_.p?1.f:0.f,flaris_?1.f:0.f,s.sky?s.skyStars:0.f,palette.rows[0][3]};
         device_->SetPixelShaderConstantF(57,light,1);
         device_->SetPixelShaderConstantF(58,environment,1);
         device_->SetTexture(7,skyEnvironment_);
@@ -1221,7 +1226,7 @@ template<class T> void SceneFX::rememberScenery(Scenery<T> &cache, const std::sh
     item.frame = sceneryFrame_;
 }
 
-template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool allEdges) const {
+template<class T> bool SceneFX::reusable(const StaticMesh<T> &item) const {
     if (!item.stable) return false;
     const auto &m = *item.mesh;
     // An omitted object in the middle of the view may have been removed.
@@ -1230,7 +1235,7 @@ template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool allEdge
     const float x=(dx*view_._11+dy*view_._21+dz*view_._31)*projection_._11+z*projection_._31;
     const float y=(dx*view_._12+dy*view_._22+dz*view_._32)*projection_._22+z*projection_._32;
     const bool edge = z>0 && (std::abs(x)>.85f*z || y>.72f*z);
-    if (!edge && !(allEdges && (z <= 0 || y < -.85f*z))) return false;
+    if (!edge && z > 0 && y >= -.85f*z) return false;
     return item.stamps[0]==SceneryStamp(m.vertices,false) &&
            item.stamps[1]==SceneryStamp(m.indices,false) && item.stamps[2]==SceneryStamp(m.art,false);
 }
@@ -1328,9 +1333,9 @@ void SceneFX::recoverScenery(bool river, float distance) {
         auto &item = it->second;
         if (item.frame == sceneryFrame_) { ++it; continue; }
         auto &m = *item.mesh;
-        // Water can stay visible while the camera sweeps past a placement
+        // Reflective surfaces can stay visible while the camera sweeps past a placement
         // and back. A pivot behind the eye must not evict the reflected mesh.
-        if (!reusable(item, river)) {
+        if (!reusable(item)) {
             it=cache.erase(it);
             continue;
         }
@@ -1411,12 +1416,7 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         FAILED(device_->GetTransform(D3DTS_PROJECTION, &projection)) ||
         FAILED(static_cast<IDirect3DTexture9 *>(art)->GetLevelDesc(0, &info)) ||
         (info.Usage & D3DUSAGE_RENDERTARGET)) return;
-    // The game can rebase translations between terrain and object draws.
-    // Keep each object's own view, but reject other lenses and orientations.
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j)
-            if (std::abs(projection.m[i][j] - projection_.m[i][j]) > .00001f ||
-                (i < 3 && j < 3 && std::abs(view.m[i][j] - view_.m[i][j]) > .00001f)) return;
+    if (!terrain_capture::compatible(view,projection,view_,projection_)) return;
     auto cmd = std::make_shared<MirrorDraw>();
     if (maskedTerrain) {
         DWORD coord = 0, transform = 0;
@@ -1430,7 +1430,8 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         FAILED(device_->GetStreamSource(0, cmd->vertices.out(), &cmd->offset, &cmd->stride)) ||
         !cmd->vertices.p || cmd->stride < (maskedTerrain ? 40u : 32u) ||
         (draw.indexed && (FAILED(device_->GetIndices(cmd->indices.out())) || !cmd->indices.p))) return;
-    cmd->view = view;
+    cmd->view = river ? view : view_;
+    if (!river) terrain_capture::alignWorld(cmd->world,view,view_);
     cmd->draw = draw;
     cmd->art.p = art;
     art->AddRef();
@@ -1459,7 +1460,7 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
             light[2][2] = -sun.Direction.z;
         }
     } else light[0][0] = light[0][1] = light[0][2] = 1;
-    if (!memcmp(&view, &view_, sizeof(view)) && !(info.Usage & D3DUSAGE_DYNAMIC)) {
+    if (!memcmp(&cmd->view, &view_, sizeof(view)) && !(info.Usage & D3DUSAGE_DYNAMIC)) {
         if (bank) rememberBank(cmd);
         else rememberScenery(river ? riverScenery_ : pavingScenery_, cmd, river ? 3072u : 1536u);
     }
@@ -1625,7 +1626,7 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     // Include recognized reflective paving even with puddles disabled.
     const bool bridgeDeck = (tag & 8192) != 0;
     const bool opaqueTerrain = (fvf == 0x212 && kind) || (fvf == 0x112 && bridgeDeck);
-    if (!z || !write || (test && !opaqueTerrain) || (blend && (fvf!=0x212 || src!=D3DBLEND_SRCALPHA ||
+    if (!z || (!write && !blend) || (test && !opaqueTerrain) || (blend && (fvf!=0x212 || src!=D3DBLEND_SRCALPHA ||
                                                           dst!=D3DBLEND_INVSRCALPHA))) return;
     Com<IDirect3DVertexShader9> vs;
     Com<IDirect3DPixelShader9> ps;
@@ -1635,27 +1636,17 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     device_->GetTransform(D3DTS_WORLD,matrices);
     device_->GetTransform(D3DTS_VIEW,matrices+1);
     device_->GetTransform(D3DTS_PROJECTION,matrices+2);
-    for(int row=0;row<4;++row)for(int col=0;col<4;++col)
-        if(std::abs(matrices[2].m[row][col]-projection_.m[row][col])>.00001f ||
-           (row<3 && col<3 && std::abs(matrices[1].m[row][col]-view_.m[row][col])>.00001f)) return;
-    // Unknown terrain layers erase reflectivity through their native blend coverage. This
-    // prevents a grass layer over the same depth plane from inheriting the underlying tile.
-    if(!kind && (fvf!=0x212 || !surfaceCaptured_)) return;
-    DWORD alphaOp=0,alphaArg=0,coordinate=0,transform=0;
+    if(!terrain_capture::compatible(matrices[1],matrices[2],view_,projection_)) return;
+    // A masked layer may use the depth already written by the terrain base.
+    // Unknown layers erase reflectivity only through their native coverage.
     bool blendMap=false;
-    if(blend) {
-        device_->GetTextureStageState(1,D3DTSS_ALPHAOP,&alphaOp);
-        if(alphaOp!=D3DTOP_DISABLE) {
-            if(alphaOp!=D3DTOP_SELECTARG1 && alphaOp!=D3DTOP_SELECTARG2) return;
-            device_->GetTextureStageState(1,alphaOp==D3DTOP_SELECTARG1?D3DTSS_ALPHAARG1:D3DTSS_ALPHAARG2,&alphaArg);
-            if(alphaArg!=D3DTA_CURRENT && alphaArg!=D3DTA_TEXTURE) return;
-            blendMap=alphaArg==D3DTA_TEXTURE;
-        }
-        if(blendMap) {
-            device_->GetTextureStageState(1,D3DTSS_TEXCOORDINDEX,&coordinate);
-            device_->GetTextureStageState(1,D3DTSS_TEXTURETRANSFORMFLAGS,&transform);
-            if(coordinate!=1 || transform) return;
-        }
+    if(blend && !terrain_capture::coverage(device_,blendMap)) return;
+    if(!write && !blendMap) return;
+    if(blendMap) {
+        DWORD coordinate=0,transform=0;
+        device_->GetTextureStageState(1,D3DTSS_TEXCOORDINDEX,&coordinate);
+        device_->GetTextureStageState(1,D3DTSS_TEXTURETRANSFORMFLAGS,&transform);
+        if(coordinate!=1 || transform) return;
     }
     if((!surfaceVS_.p && FAILED(device_->CreateVertexShader(ShaderSurfaceVS,surfaceVS_.out()))) ||
        (!surfaceMaskPS_.p && FAILED(device_->CreatePixelShader(ShaderSurfaceMaskPS,surfaceMaskPS_.out())))) return;
@@ -1700,7 +1691,8 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     device_->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,&slopeBias);
     memcpy(command->depth+1,&depthBias,4);memcpy(command->depth+2,&slopeBias,4);
     command->art.p=texture.p;texture->AddRef();
-    if(blendMap)device_->GetTexture(1,command->blendMap.out());
+    if(blendMap && (FAILED(device_->GetTexture(1,command->blendMap.out())) || !command->blendMap.p ||
+                    command->blendMap->GetType()!=D3DRTYPE_TEXTURE)) return;
     device_->GetRenderState(D3DRS_CULLMODE,&command->cull);
     const D3DSAMPLERSTATETYPE samplerKeys[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY};
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
@@ -1785,6 +1777,13 @@ void SceneFX::applySurface(const SurfaceCommand &command) {
     const D3DSAMPLERSTATETYPE keys[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY};
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
         device_->SetSamplerState(sampler,keys[i],command.samplers[sampler][i]);
+    if(command.blendMap.p) {
+        device_->SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
+        device_->SetSamplerState(1,D3DSAMP_MIPMAPLODBIAS,0);
+        device_->SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+        device_->SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+        device_->SetSamplerState(1,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+    }
 }
 #include "shadow_fx.inc"
 

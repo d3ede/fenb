@@ -11,7 +11,9 @@ sampler2D BeforeShadows : register(s9);
 samplerCUBE Atmosphere : register(s7);
 float4 SurfaceControls : register(c56); // planar replay, filter radius in pixels, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
-float4 SurfaceEnvironment : register(c58); // captured sky available, Flaris paving
+float4 SurfaceEnvironment : register(c58); // captured sky, Flaris, stars, timed sky strength
+float4 PavingHorizon : register(c82);
+float4 PavingZenith : register(c83);
 float4 SurfaceDepth : register(c59); // projection _43, native depth bias, native slope-scale bias
 float4 DepthPrecision : register(c60); // quantum, mask available, quantum / abs(_43), transform roundoff
 float4 PuddleControls : register(c61); // accumulated rain, world size, coverage, reflection strength
@@ -1114,7 +1116,7 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  if(center.a<.5/255.)return base;
  float4 material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
  float rough=saturate(abs(material.g)/max(.0001,material.a));
- bool planar=SurfaceControls.x>.5 && material.g>=0;
+ bool planar=(SurfaceControls.x>.5 || (SurfaceEnvironment.w>0 && SurfaceControls.w>32)) && material.g>=0;
  float3 n=normalize(View[1].xyz),ray=Point(uv,1);
  float z=material.b/min(-.0001,dot(ray,n));
  float2 sampleUV=uv;
@@ -1147,14 +1149,26 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  float3 direction=reflect(normalize(ray),n);
  float fresnel=pow(1-saturate(dot(n,direction)),5);
  float polish=saturate(material.r);
+ float3 worldRay=mul(direction,transpose((float3x3)View));
  float3 environment=base.rgb;
+ float transmission=PavingZenith.w*PavingZenith.w;
  if(SurfaceEnvironment.x>.5) {
-  float3 worldRay=mul(direction,transpose((float3x3)View));
   float4 skySample=texCUBElod(Atmosphere,float4(worldRay,0));
   environment=skySample.rgb;
   float3 broad=texCUBElod(Atmosphere,float4(normalize(lerp(worldRay,float3(0,1,0),rough*.7)),0)).rgb;
   environment=lerp(environment,broad,rough*.7);
-  float3 stars=CelestialStars(worldRay,1)*SurfaceEnvironment.z*skySample.a;
+  transmission=skySample.a;
+ }
+ if(SurfaceEnvironment.w>0) {
+  // At high angles a partially rendered sky cube can expose clear-colour
+  // faces. Use the same clock gradient even if the native sky is culled.
+  float3 gradient=lerp(PavingHorizon.rgb,PavingZenith.rgb,smoothstep(.04,.68,worldRay.y));
+  gradient=lerp(base.rgb,gradient,SurfaceEnvironment.w);
+  float detail=(1-smoothstep(.22,.62,worldRay.y))*(1-rough)*.35*SurfaceEnvironment.x;
+  environment=gradient+clamp(environment-gradient,-.10,.10)*detail;
+ }
+ if(SurfaceEnvironment.z*PavingZenith.w>0) {
+  float3 stars=CelestialStars(worldRay,1)*SurfaceEnvironment.z*transmission;
   environment+=min(stars,.85)*(.62*(1-rough)*(1-rough));
  }
  // A miss gets only a restrained sky sheen. Object hits carry more colour.
@@ -1166,7 +1180,6 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  // Approximate linear-light mixing for bright facades on darker paving.
  float3 rgb=sqrt(lerp(base.rgb*base.rgb,reflection*reflection,strength));
  if(planar) {
-  float3 worldRay=mul(direction,transpose((float3x3)View));
   float3 pos=Eye.xyz+mul(ray*z,transpose((float3x3)View));
   float patch=PuddleNoise(pos.xz*.58);
   float grain=dot(base.rgb,float3(.2126,.7152,.0722));
@@ -1174,7 +1187,7 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
   // Use the same captured world-space sky as water. With no sky draw, keep
   // the fallback proportional to scene brightness, including at night.
   float daylight=smoothstep(.07,.5,grain);
-  if(SurfaceEnvironment.x<.5)
+  if(SurfaceEnvironment.x<.5 && SurfaceEnvironment.w<=0)
    environment=lerp(float3(.88,.9,.91),float3(.37,.49,.56),smoothstep(.06,.48,worldRay.y))*daylight;
   float3 object=reflected/max(.01,coverage);
   float3 chroma=object-dot(object,float3(.2126,.7152,.0722));

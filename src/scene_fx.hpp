@@ -150,7 +150,7 @@ class SceneFX {
     float sceneryOrigin_[3]{};
     bool sceneryLocated_ = false;
     template<class T> void rememberScenery(Scenery<T> &, const std::shared_ptr<T> &, size_t limit);
-    template<class T> bool reusable(const StaticMesh<T> &, bool allEdges) const;
+    template<class T> bool reusable(const StaticMesh<T> &) const;
     void recoverScenery(bool river, float distance);
     void locateScenery(const Settings &);
     // The client batches many world-space patches into one land VB. A patch
