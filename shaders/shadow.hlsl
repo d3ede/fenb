@@ -40,6 +40,8 @@ float4 ShadowCastPS(Caster i):COLOR0 {
 
 sampler2D ZBuffer : register(s1);
 sampler2D Extra : register(s2);
+sampler2D GrassCoverage : register(s8);
+float4 GrassSettings : register(c2); // same mask flag as the scene composite
 float4 WorldRows[3] : register(c90);
 float4 ActorRows[3] : register(c93);
 float4 Camera : register(c96); // lens, depth coefficients
@@ -127,7 +129,8 @@ float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     float3 dy=ClosestTangent(uv,float2(0,Texels.y),p,iy);
     float3 normal=normalize(cross(dx,dy)+float3(0,1e-10,0));
     if(dot(normal,p)>0)normal=-normal;
-    float unstable=max(ix,iy);
+    float grass=GrassSettings.w>.5 ? tex2Dlod(GrassCoverage,float4(uv,0,0)).r : 0;
+    float unstable=max(max(ix,iy),smoothstep(.05,.70,grass));
     normal=normalize(lerp(normal,Vertical.xyz,unstable)+float3(0,1e-6,0));
     float world=0,actors=0;
     bool inShadowRange=dot(p,p)<Coverage.w*Coverage.w && Control.x>0;
@@ -145,6 +148,10 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     if(distance>=max(Coverage.w,Vertical.w) || p.z<=0)return base;
     float2 rot=float2(1,0);
     float radius=clamp(Coverage.z*Camera.y/(2*Texels.w*p.z),1.6,14);
+    // Neighboring blades at different depths share the same tree shadow.
+    // Avoid dropping it when a blade falls between half-resolution samples.
+    float grass=GrassSettings.w>.5 ? tex2Dlod(GrassCoverage,float4(uv,0,0)).r : 0;
+    float rejection=lerp(1,.18,smoothstep(.05,.70,grass));
     float3 sum=0,weight=0;
     // Keep the receiver texture sharp. Filter only visibility and diffuse response,
     // with an explicit depth rejection across silhouettes and thin geometry.
@@ -152,7 +159,7 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
         float f=i/12.;
         float2 delta=Texels.zw*rot*radius*f;
         float4 tap=tex2Dlod(Extra,float4(uv+delta,0,0));
-        float3 w=exp2(-abs(p.z-tap.w)*float3(8,5,5)-float3(10,1.8,1.8)*f*f);
+        float3 w=exp2(-abs(p.z-tap.w)*rejection*float3(8,5,5)-float3(10,1.8,1.8)*f*f);
         sum+=w*tap.xyz;weight+=w;
         rot=float2(-.73736888*rot.x-.67549029*rot.y,.67549029*rot.x-.73736888*rot.y);
     }

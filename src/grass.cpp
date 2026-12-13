@@ -77,7 +77,9 @@ size_t GrassFX::bytes() const {
     for (const auto &plant:plants_) plants+=plant.bytes;
     if(bushVarietyTextures_.back().p)plants+=sizeof(bush_art::Textures);
     const size_t snow=(snow_.vertices+snow_.count)*sizeof(Cell)+snow_.triangles*3*sizeof(WORD);
-    return (ground_.p?size_t(resolution_)*resolution_*20:0)+(snowPressure_.p?size_t(SnowPressureResolution)*SnowPressureResolution*4:0)+bufferBytes_+plants+snow+
+    const auto maskBytes=coverage_.p ? size_t(coverageDesc_.Width)*coverageDesc_.Height*4*
+        (1+unsigned(coverageDesc_.MultiSampleType)) : 0;
+    return maskBytes+(ground_.p?size_t(resolution_)*resolution_*20:0)+(snowPressure_.p?size_t(SnowPressureResolution)*SnowPressureResolution*4:0)+bufferBytes_+plants+snow+
         ((leafArt_.p?1:0)+(winterArt_.p?1:0))*grass_card::TextureBytes;
 }
 bool GrassFX::supported(){
@@ -97,6 +99,7 @@ bool GrassFX::supported(){
 }
 void GrassFX::invalidate(){
     for(auto *c:pending_)c->clear();pending_.clear();groundSurface_.out();ground_.out();worldTarget_.out();worldDepth_.out();
+    coverageReady_=false;coverageMS_.out();coverageSurface_.out();coverage_.out();
     contactSurface_.out();contacts_.out();leafArt_.out();winterArt_.out();
     captureVS_.out();capturePS_.out();bladeVS_.out();adaptedBladeVS_.out();bladePS_.out();declaration_.out();
     modelVS_.out();modelPS_.out();modelDeclaration_.out();
@@ -117,6 +120,7 @@ void GrassFX::invalidate(){
     resolution_=0;bufferBytes_=0;builtQuality_=-1;initialized_=started_=rendered_=false;clear_=true;failed_=false;checked_=false;
 }
 void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris){
+    coverageReady_=false;
     flaris_=flaris;
     if(!flaris){snowPressureSurface_.out();snowPressure_.out();}
     understoryFrame_=snowFrame_=snowRendered_=false;
@@ -870,6 +874,34 @@ bool GrassFX::drawSnow(const float (&p)[17][4]) {
     return SUCCEEDED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,snow_.vertices,0,snow_.triangles));
 }
 
+// Record visible grass fragments in the same depth-tested draw as the scene
+// color. DX9 multisampled targets need a separate depth-equal pass.
+bool GrassFX::bindCoverage(){
+    D3DSURFACE_DESC desc{};
+    if(FAILED(worldTarget_->GetDesc(&desc)))return false;
+    if(!coverageSurface_.p||coverageDesc_.Width!=desc.Width||coverageDesc_.Height!=desc.Height||
+       coverageDesc_.MultiSampleType!=desc.MultiSampleType||coverageDesc_.MultiSampleQuality!=desc.MultiSampleQuality){
+        D3DCAPS9 caps{};
+        if(FAILED(device_->GetDeviceCaps(&caps))||caps.NumSimultaneousRTs<2||
+           !(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))return false;
+        coverageMS_.out();coverageSurface_.out();coverage_.out();
+        if(FAILED(device_->CreateTexture(desc.Width,desc.Height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
+                                         D3DPOOL_DEFAULT,coverage_.out(),nullptr))||
+           FAILED(coverage_->GetSurfaceLevel(0,coverageSurface_.out())))return false;
+        if(desc.MultiSampleType!=D3DMULTISAMPLE_NONE&&
+           FAILED(device_->CreateRenderTarget(desc.Width,desc.Height,D3DFMT_A8R8G8B8,desc.MultiSampleType,
+                                               desc.MultiSampleQuality,FALSE,coverageMS_.out(),nullptr))){
+            coverageSurface_.out();coverage_.out();return false;
+        }
+        coverageDesc_=desc;
+    }
+    auto *surface=coverageMS_.p ? coverageMS_.p : coverageSurface_.p;
+    if(FAILED(device_->ColorFill(surface,nullptr,0)))return false;
+    if(coverageMS_.p)return true;
+    if(FAILED(device_->SetRenderTarget(1,surface)))return false;
+    device_->SetRenderState(D3DRS_COLORWRITEENABLE1,7);
+    return true;
+}
 void GrassFX::draw(const Settings &s,bool ownScene,bool final){
     if(!s.snowDrifts){snowImprintCount_=0;snowPressureSurface_.out();snowPressure_.out();}
     const bool dense=!rendered_&&frame_.grass&&(!winter_||frame_.grassSnow);
@@ -948,6 +980,7 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
             device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,7);
+            bool mask=dense&&(s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
             const GrassView frustum(view_,projection_);
             if(dense)for(auto &b:bands_){if(!b.count)continue;
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);
@@ -976,6 +1009,28 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
                 device_->SetStreamSource(0,b.mesh,0,simple?sizeof(grass_model::Vertex):sizeof(BladeVertex));device_->SetStreamSource(1,b.instances,0,sizeof(Root));device_->SetIndices(b.indices);
                 device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|b.visible);device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
                 if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,b.vertices,0,b.triangles)))failed_=true;
+                if(mask&&coverageMS_.p){
+                    // MRT with MSAA can silently discard the color draw on DX9.
+                    // Reuse this band's exact instance stream before DISCARD.
+                    mask=SUCCEEDED(device_->SetRenderTarget(0,coverageMS_));
+                    if(!mask)continue;
+                    const float maskOnly[]={-1,0,0,frame_.grassStyle};
+                    device_->SetViewport(&viewport_);
+                    device_->SetPixelShaderConstantF(19,maskOnly,1);
+                    device_->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+                    device_->SetRenderState(D3DRS_ZFUNC,D3DCMP_EQUAL);
+                    mask=SUCCEEDED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,b.vertices,0,b.triangles));
+                    device_->SetRenderTarget(0,worldTarget_);
+                    device_->SetViewport(&viewport_);
+                    device_->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
+                    device_->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+                    device_->SetPixelShaderConstantF(19,card,1);
+                }
+            }
+            if(mask){
+                if(!coverageMS_.p)device_->SetRenderTarget(1,nullptr);
+                coverageReady_=!failed_&&(!coverageMS_.p||SUCCEEDED(device_->StretchRect(
+                    coverageMS_,nullptr,coverageSurface_,nullptr,D3DTEXF_NONE)));
             }
             device_->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,15);

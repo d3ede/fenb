@@ -115,6 +115,7 @@ int main(int argc, char **) {
         constants[2][0] = 1.f / W;
         constants[2][1] = 1.f / H;
         constants[16][0] = constants[16][1] = constants[16][2] = .12f;
+        constants[16][3] = 1.f/.12f; // Inverse ambient luminance supplied by SceneFX.
         constants[17][2] = 4.f / W;
         constants[17][3] = 4.f / H;
     };

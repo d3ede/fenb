@@ -187,7 +187,8 @@ Output GrassBlade(Input i,bool adapt) {
 }
 Output GrassBladeVS(Input i) { return GrassBlade(i,false); }
 Output GrassBladeAdaptedVS(Input i) { return GrassBlade(i,true); }
-float4 GrassBladePS(Output i):COLOR0 {
+float4 GrassBladePS(Output i,out float4 mask:COLOR1):COLOR0 {
+    mask=1;
     clip(tex2D(Ground,i.groundUV).g);
     if(CardControl.w>.5){
         float4 art=tex2D(LeafArt,i.leaf.xy);
@@ -211,5 +212,7 @@ float4 GrassBladePS(Output i):COLOR0 {
     float3 color=i.color.rgb*rib;
     float luma=dot(color,float3(.2126,.7152,.0722));
     color=lerp(luma,color,lerp(CardControl.y,min(CardControl.y,1),i.leaf.z))*CardControl.x;
-    return float4(lerp(FogColor.rgb,color,i.color.a),coverage);
+    mask.a=coverage;
+    // Negative brightness is reserved for the MSAA coverage pass.
+    return CardControl.x<0 ? mask : float4(lerp(FogColor.rgb,color,i.color.a),coverage);
 }

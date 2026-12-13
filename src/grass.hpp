@@ -21,6 +21,11 @@ class GrassFX {
     BCRYPT_ALG_HANDLE hash_=nullptr;
     Com<IDirect3DTexture9> ground_,contacts_,leafArt_,winterArt_;
     Com<IDirect3DSurface9> groundSurface_,contactSurface_,worldTarget_,worldDepth_;
+    Com<IDirect3DTexture9> coverage_;
+    Com<IDirect3DSurface9> coverageSurface_,coverageMS_;
+    D3DSURFACE_DESC coverageDesc_{};
+    bool coverageReady_=false;
+    bool bindCoverage();
     Com<IDirect3DVertexShader9> captureVS_,bladeVS_,adaptedBladeVS_;
     Com<IDirect3DPixelShader9> capturePS_,bladePS_;
     Com<IDirect3DVertexDeclaration9> declaration_;
@@ -128,6 +133,7 @@ public:
     bool understoryUnavailable(const Settings &) const;
     void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false);
     void invalidate();
+    IDirect3DTexture9 *coverage() const { return coverageReady_ ? coverage_.p : nullptr; }
     void capture(const Settings &,DrawCall,SurfaceDraw={},bool water=false);
     void flush();
     bool pending() const {return !pending_.empty();}

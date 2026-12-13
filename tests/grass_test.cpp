@@ -1002,6 +1002,35 @@ int main(int argc,char **argv){
     const auto windy=render(true);Sleep(80);CHECK(windy!=render(true));settings.grassWind=0;
     settings.grassStyle=1;grass.invalidate();CHECK(!grass.bytes());
     CHECK(render(true).size()==on.size()&&!GrassFXFixture::failed(grass)&&GrassFXFixture::hasLeafArt(grass));
+    // The mask must use the same draw and MSAA coverage as both grass styles.
+    settings.ssao=true;
+    for(float style : {0.f,1.f}){
+        settings.grassStyle=style;
+        const auto masked=render(true);
+        CHECK(grass.coverage()!=nullptr);
+        Com<IDirect3DSurface9> coverage,copy;
+        CHECK(SUCCEEDED(grass.coverage()->GetSurfaceLevel(0,coverage.out())));
+        CHECK(SUCCEEDED(d->CreateOffscreenPlainSurface(Width,Height,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,copy.out(),nullptr)));
+        CHECK(SUCCEEDED(d->GetRenderTargetData(coverage,copy)));
+        D3DLOCKED_RECT pixels{};
+        CHECK(SUCCEEDED(copy->LockRect(&pixels,nullptr,D3DLOCK_READONLY)));
+        unsigned marked=0;
+        for(UINT y=0;y<Height;++y)for(UINT x=0;x<Width;++x)
+            marked+=static_cast<BYTE *>(pixels.pBits)[y*pixels.Pitch+x*4+2]>32;
+        copy->UnlockRect();
+        CHECK(marked>1000 && marked<Width*Height*9/10);
+        settings.ssao=false;
+        const auto unmasked=render(true);
+        // As with repeated grass renders above, MSAA can move isolated edge samples.
+        CHECK(grass.coverage()==nullptr && Delta(masked,unmasked)<=(msaa?32u:0u));
+        unsigned changes=0;
+        for(size_t i=0;i<masked.size();++i)
+            for(unsigned shift:{0u,8u,16u})
+                changes+=std::abs(int((masked[i]>>shift)&255)-int((unmasked[i]>>shift)&255))>2;
+        CHECK(changes<Width*Height/500);
+        settings.ssao=true;
+    }
+    settings.ssao=false;
     // Snow-only rendering uses the same height and contact fields as grass.
     grass.invalidate();
     settings.grass=false;settings.grassStyle=0;

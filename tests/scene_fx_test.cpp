@@ -451,6 +451,7 @@ int main(int argc, char **argv) {
         float x, y, z;
         DWORD color;
     };
+    Com<IDirect3DTexture9> grassMask;
     auto render = [&](bool solid = false) {
         fx.sceneFX().beginFrame(flarisPaving);
         d->SetVertexShader(nullptr);
@@ -926,7 +927,7 @@ int main(int argc, char **argv) {
             StateGuard state(d);
             if (fx.prepare(bb, settings)) {
                 state.isolateTargets();
-                fx.draw(bb, settings);
+                fx.draw(bb, settings, grassMask);
             } else if (settings.postEnabled())
                 ok = false;
         }
@@ -1153,6 +1154,35 @@ int main(int argc, char **argv) {
     auto ao = Read(d);
     CHECK(Difference(original, ao) > 100);
     CHECK(Save(ao, L"build/scene-ssao.bmp"));
+    CHECK(SUCCEEDED(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,grassMask.out(),nullptr)));
+    CHECK(SUCCEEDED(grassMask->LockRect(0,&lock,nullptr,0)));
+    *static_cast<DWORD *>(lock.pBits)=0xffffffff;
+    grassMask->UnlockRect(0);
+    // Reuse the same color and depth snapshots. Re-rasterizing the scene
+    // can vary checkerboard edge coverage under MSAA independently of AO.
+    auto redrawAO=[&] {
+        Com<IDirect3DSurface9> bb;
+        if (FAILED(d->GetRenderTarget(0,bb.out()))) return false;
+        StateGuard state(d);
+        if (!state.valid() || FAILED(d->BeginScene())) return false;
+        state.isolateTargets();
+        fx.draw(bb,settings,grassMask);
+        D3DRECT rect{8,8,40,28};
+        d->Clear(1,&rect,D3DCLEAR_TARGET,0xff40a0e0,1,0);
+        return SUCCEEDED(d->EndScene());
+    };
+    settings.aoGrassStrength=0;
+    CHECK(redrawAO());
+    auto noGrassAO=Read(d);
+    CHECK(ColorDifference(noGrassAO,ao)>100);
+    settings.aoStrength=4;
+    CHECK(redrawAO() && ColorDifference(noGrassAO,Read(d))==0);
+    settings.aoGrassStrength=2;
+    CHECK(redrawAO() && ColorDifference(ao,Read(d))==0);
+    grassMask.out();
+    CHECK(redrawAO() && ColorDifference(ao,Read(d))>100);
+    settings.aoStrength=2;
+    settings.aoGrassStrength=Settings{}.aoGrassStrength;
     planeOnly=true;
     for(float yaw : {-.4f,0.f,.4f}) {
         cameraYaw=yaw;settings.ssao=false;CHECK(render());auto plain=Read(d);

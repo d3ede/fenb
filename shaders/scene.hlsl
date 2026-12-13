@@ -6,6 +6,7 @@ sampler2D LocalField : register(s4);
 sampler2D SkyBackdrop : register(s5);
 sampler2D MeanSky : register(s6);
 sampler2D TerrainCloudCoverage : register(s7);
+sampler2D GrassCoverage : register(s8);
 samplerCUBE Atmosphere : register(s7);
 float4 SurfaceControls : register(c56); // planar replay, filter radius in pixels, trace distance, steps
 float4 SurfaceLight : register(c57); // view-space directional light, daylight
@@ -109,7 +110,9 @@ float4 SceneAO(float2 uv:TEXCOORD0):COLOR0 {
         occlusion+=horizon*saturate(1-distance/Occlusion.y)*valid;
     }
     float fade=saturate(1-z/Occlusion.w)*(raw<.999999);
-    return float4((1-saturate(occlusion*(4*Occlusion.x/Quality.x)*fade)).xxx,1);
+    // Share depth samples, then choose the receiver at full resolution.
+    float2 visibility=1-saturate(occlusion*(4/Quality.x)*fade*float2(Occlusion.x,Texel.z));
+    return float4(visibility,1,1);
 }
 float4 SceneRaySource(float2 uv:TEXCOORD0):COLOR0 {
     // Area-filter the sky classification before radial integration. A single binary depth
@@ -141,16 +144,18 @@ float4 SceneRays(float2 uv:TEXCOORD0):COLOR0 {
     return float4(SunColor.rgb*sum*(SunPosition.w*.12*24/samples),1);
 }
 float BilateralAO(float2 uv,float z) {
-    float sum=0,weights=0;
+    float2 sum=0;
+    float weights=0;
     float2 cell=uv/Resolution.xy-.5,base=floor(cell),f=frac(cell);
     [unroll]for(int i=0;i<4;++i){
         float2 corner=float2(fmod(i,2),floor(i*.5));
         float2 q=(base+corner+.5)*Resolution.xy;
         float2 bilinear=lerp(1-f,f,corner);
         float w=bilinear.x*bilinear.y*exp(-abs(Z(q)-z)/max(.1,z*.01));
-        sum+=tex2Dlod(AO,float4(q,0,0)).r*w;weights+=w;
+        sum+=tex2Dlod(AO,float4(q,0,0)).rg*w;weights+=w;
     }
-    return (sum+.03)/(weights+.03);
+    float grass=Texel.w*tex2Dlod(GrassCoverage,float4(uv,0,0)).r;
+    return (lerp(sum.x,sum.y,grass)+.03)/(weights+.03);
 }
 float3 BilateralLight(float2 uv,float z){
     float3 sum=0;float weights=0;
@@ -217,8 +222,7 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
     float emissiveCore=smoothstep(.6,.95,max(source.r,max(source.g,source.b)));
     // Input already includes the game's night lighting. Bounded reflectance recovery lets an
     // additional lamp illuminate a dark receiver without adding an unmasked screen-space glow.
-    float ambientLevel=max(.12,dot(Illumination.rgb,float3(.2126,.7152,.0722)));
-    float3 reflectance=min(.8,rgb/ambientLevel);
+    float3 reflectance=min(.8,rgb*Illumination.w);
     if(Enabled.x>.5 && raw<.999999)rgb*=BilateralAO(uv,z);
     if(Local.w>.5 && raw<.999999){
         float3 extra=reflectance*BilateralLight(uv,z)*(1-emissiveCore);

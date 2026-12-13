@@ -577,7 +577,7 @@ void Runtime::finishWorld() {
     const bool ownScene = !inScene_;
     if (ownScene && FAILED(device_->BeginScene()))
         return;
-    effects_->draw(sceneBackbuffer_, settings);
+    effects_->draw(sceneBackbuffer_, settings, grass_->coverage());
     if (ownScene)
         device_->EndScene();
     if(settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld(true);

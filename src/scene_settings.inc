@@ -1,6 +1,7 @@
 // group, member, config key, default [, minimum, maximum]
 SCENE_BOOL(0, ssao, "ssao", false)
-SCENE_FLOAT(0, aoStrength, "ao_strength", .65f, 0, 2)
+SCENE_FLOAT(0, aoStrength, "ao_strength", .65f, 0, 4)
+SCENE_FLOAT(0, aoGrassStrength, "ao_grass_strength", .25f, 0, 2)
 SCENE_FLOAT(0, aoRadius, "ao_radius", 1.f, .1f, 5)
 SCENE_FLOAT(0, aoBias, "ao_bias", .04f, .005f, .3f)
 SCENE_FLOAT(0, aoDistance, "ao_distance", 150.f, 10, 500)

@@ -49,6 +49,7 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.waterCausticScale = 2;
     s.ssao = true;
     s.aoStrength = 0.650000f;
+    s.aoGrassStrength = 0.250000f;
     s.aoRadius = 1.300000f;
     s.aoBias = 0.045000f;
     s.aoDistance = 140.000000f;

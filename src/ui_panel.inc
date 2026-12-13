@@ -123,7 +123,8 @@ void SceneParameters(Runtime &r) {
     Row(UiText::label, Tr(UiText::help), s.field, lo, hi, defaults.field, fmt, step)
     switch (r.sceneSelection) {
     case 0:
-        RR(Strength, AOStrengthHelp, aoStrength, 0, 2, "%.2f", .05f);
+        RR(AOSceneStrength, AOStrengthHelp, aoStrength, 0, 4, "%.2f", .05f);
+        RR(AOGrassStrength, AOGrassHelp, aoGrassStrength, 0, 2, "%.2f", .05f);
         RR(Radius, AORadiusHelp, aoRadius, .1f, 5, "%.2f", .1f);
         break;
     case 1:

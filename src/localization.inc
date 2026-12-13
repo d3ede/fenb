@@ -137,6 +137,12 @@ UI_TEXT(FileWriteFailed, "Could not write file", "Не удалось запис
 UI_TEXT(Cancel, "Cancel", "Отмена", "Cancelar", "Cancelar")
 UI_TEXT(ProfileSavedHelp, "The profile will appear in the list after saving.", "Профиль появится в списке после сохранения.", "El perfil aparecerá en la lista al guardarlo.", "O perfil aparecerá na lista após ser salvo.")
 UI_TEXT(Strength, "Strength", "Интенсивность", "Intensidad", "Intensidade")
+UI_TEXT(AOSceneStrength, "Objects and terrain", "Объекты и рельеф", "Objetos y terreno", "Objetos e terreno")
+UI_TEXT(AOGrassStrength, "Grass", "Трава", "Hierba", "Grama")
+UI_TEXT(AOGrassHelp, "Contact shading on FENB grass. Set to zero to leave grass unaffected by SSAO.",
+    "Контактное затенение на траве FENB. При нуле SSAO не затемняет траву.",
+    "Sombreado de contacto en la hierba de FENB. Con cero, el SSAO no oscurece la hierba.",
+    "Sombreamento de contato na grama do FENB. Com zero, o SSAO não escurece a grama.")
 UI_TEXT(AOStrengthHelp, "Depth-based contact shading. Does not replace dynamic shadows.", "Контактное затенение по глубине. Не заменяет динамические тени.", "Sombreado de contacto basado en la profundidad. No sustituye las sombras dinámicas.", "Sombreamento de contato baseado na profundidade. Não substitui as sombras dinâmicas.")
 UI_TEXT(Radius, "Radius", "Радиус", "Radio", "Raio")
 UI_TEXT(AORadiusHelp, "Shading radius in world units.", "Размер области затенения в единицах мира.", "Radio del sombreado en unidades del mundo.", "Raio do sombreamento em unidades do mundo.")

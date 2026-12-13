@@ -375,7 +375,7 @@ int main() {
     s.surfaceDistance = 65;
     s.shadowFX=true; s.shadowDetailed=true; s.shadowWorld=false; s.shadowActorLength=1.3f;
     s.shadowSoftness=.33f; s.shadowDistance=36; s.shadowLightDistance=164; s.shadowLighting=.4f;
-    s.aoStrength = .8f;
+    s.aoStrength = 3.5f; s.aoGrassStrength=.1f;
     s.fogDensity = .008f;
     s.focusDistance = 48;
     s.maxEV = .7f;
@@ -413,9 +413,12 @@ int main() {
     loaded.resetSceneSection(13);
     CHECK(loaded.surfaceReflections && loaded.surfaceStrength==Settings{}.surfaceStrength &&
           loaded.surfaceRoughness==Settings{}.surfaceRoughness && loaded.surfaceDistance==Settings{}.surfaceDistance);
-    CHECK(loaded.aoStrength == .8f && loaded.fogDensity == .008f && loaded.focusDistance == 48 &&
+    CHECK(loaded.aoStrength == 3.5f && loaded.aoGrassStrength==.1f && loaded.fogDensity == .008f && loaded.focusDistance == 48 &&
           loaded.maxEV == .7f);
+    loaded.aoGrassStrength=10;loaded.aoStrength=10;loaded.sanitize();
+    CHECK(loaded.aoGrassStrength==2 && loaded.aoStrength==4);
     loaded.resetSceneSection(0);
+    CHECK(loaded.aoGrassStrength==Settings{}.aoGrassStrength);
     CHECK(loaded.ssao && loaded.aoStrength == Settings{}.aoStrength && loaded.fog);
     CHECK(loaded.waterCaustics == .65f && loaded.waterDispersion == .3f && loaded.waterCausticScale == 2);
     CHECK(!loaded.enabled && loaded.temperature == s.temperature && loaded.shadows == s.shadows);

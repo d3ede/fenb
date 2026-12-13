@@ -271,7 +271,7 @@ class SceneFX {
     void invalidate();
     void releasePost();
     bool prepare(UINT, UINT, const Settings &);
-    IDirect3DTexture9 *process(IDirect3DTexture9 *, const Settings &);
+    IDirect3DTexture9 *process(IDirect3DTexture9 *, const Settings &, bool grassMask=false);
     IDirect3DTexture9 *postTexture() const {
         return output_.texture;
     }

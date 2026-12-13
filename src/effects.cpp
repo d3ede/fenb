@@ -132,7 +132,7 @@ void Effects::pass(IDirect3DSurface9 *target, UINT w, UINT h, IDirect3DPixelShad
                   {float(w) - .5f, float(h) - .5f, 0, 1, 1, 1}};
     device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(Vertex));
 }
-void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s) {
+void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTexture9 *grassMask) {
     device_->SetVertexShader(nullptr);
     device_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
     device_->SetRenderState(D3DRS_ZENABLE, FALSE);
@@ -152,7 +152,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s) {
     device_->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
     device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
     device_->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
-    for (DWORD i = 0; i < 8; ++i) {
+    for (DWORD i = 0; i < 9; ++i) {
         device_->SetSamplerState(i, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
         device_->SetSamplerState(i, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
         device_->SetSamplerState(i, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
@@ -165,7 +165,11 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s) {
     device_->SetSamplerState(4,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
     device_->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
     device_->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-    auto *processed = scene_.process(frame_, s);
+    device_->SetSamplerState(8,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+    device_->SetSamplerState(8,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+    device_->SetTexture(8,grassMask);
+    auto *processed = scene_.process(frame_, s, grassMask!=nullptr);
+    device_->SetTexture(8,nullptr);
     auto *exposure = scene_.exposure(processed, s);
     device_->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
     device_->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);

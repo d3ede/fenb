@@ -531,7 +531,7 @@ bool SceneFX::antialias(IDirect3DTexture9 *input, IDirect3DSurface9 *target, con
     device_->SetPixelShaderConstantF(1, control, 1);
     return pass(borrowed, fxaaPS_, input);
 }
-IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s) {
+IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s, bool grassMask) {
     if (surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
         recoverScenery(false, s.surfaceDistance);
     if (shadowFrame_ && !shadowFailed_ && s.shadowWorld) recoverShadowCasters();
@@ -570,6 +570,8 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     c[1][3] = viewport_.Height / h;
     c[2][0] = 1 / w;
     c[2][1] = 1 / h;
+    c[2][2] = s.aoGrassStrength;
+    c[2][3] = grassMask;
     c[3][0] = s.aoStrength;
     c[3][1] = s.aoRadius;
     c[3][2] = s.aoBias;
@@ -621,6 +623,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
     }
     memcpy(c[12], &view_, 64);
     memcpy(c[16], illumination_, 16);
+    c[16][3]=1.f/std::max(.12f,.2126f*c[16][0]+.7152f*c[16][1]+.0722f*c[16][2]);
     float fogBackdrop[] = {skyBackdropReady_ ? 1.f : 0.f, terrainCloudSeen_ ? 1.f - skyCycleBlend_ : 0.f,
                            terrainCloudCoverageReady ? 1.f : 0.f,
                            ClearDayStrength(s, sunValid_ ? Daylight(sun_.Diffuse) : 1.f)};
