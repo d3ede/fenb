@@ -896,16 +896,48 @@ float4 MirrorPS(MirrorOutput i):COLOR0 {
  return float4(art.rgb*saturate(light),1-smoothstep(.78,1,range/Viewport.w));
 }
 
-// Store absolute water height, never the moving camera or screen coordinates.
-// One point from a recognized water tile covers the single FP32 texel.
-struct RiverSample { float4 position:POSITION; float level:TEXCOORD0; };
+// Sample the visible water mesh, including indexed WRITEONLY buffers. DX9
+// raster centers are integers, so move the 16x12 grid half a sample inward.
+static const float2 RiverGrid = float2(16,12);
+struct RiverSample { float4 position:POSITION; float2 levelZ:TEXCOORD0; };
 RiverSample RiverLevelVS(float3 position:POSITION) {
  RiverSample o;
- o.position=float4(-1,1,.5,1);
- o.level=mul(float4(position,1),SkyWorld).y;
+ float4 w=mul(float4(position,1),SkyWorld);
+ o.position=mul(mul(w,SkyView),SkyProjection);
+ o.levelZ=float2(w.y,o.position.w);
+ o.position.xy+=float2(-1,1)*o.position.w/RiverGrid;
  return o;
 }
-float4 RiverLevelPS(RiverSample s):COLOR0 { return float4(s.level,0,0,1); }
+float4 RiverLevelPS(RiverSample s,float2 pixel:VPOS):COLOR0 {
+ float2 uv=Viewport.xy+(pixel+.5)*Viewport.zw/RiverGrid;
+ if(Texel.x>0)clip(Z(uv)+.02-s.levelZ.y);
+ clip(.04-fwidth(s.levelZ.x)); // exclude vertical skirts
+ return float4(s.levelZ.x,0,0,1);
+}
+// As for paving, prefer a majority level. In a split view break ties by
+// proximity to the lower center of the image. Zero is a valid water height.
+float4 RiverPlanePS():COLOR0 {
+ float candidate=0,central=0,best=-1;
+ int votes=0,total=0;
+ [loop]for(int i=0;i<192;++i) {
+  float2 uv=(float2(i%16,i/16)+.5)/RiverGrid;
+  float4 m=tex2Dlod(Image,float4(uv,0,0));
+  if(m.a<.5)continue;
+  float2 offset=uv-float2(.5,.65);
+  float score=1-dot(offset,offset);
+  if(score>best){best=score;central=m.r;}
+  if(votes==0)candidate=m.r;
+  votes+=abs(m.r-candidate)<.04?1:-1;
+  ++total;
+ }
+ int count=0;
+ [loop]for(int j=0;j<192;++j) {
+  float2 uv=(float2(j%16,j/16)+.5)/RiverGrid;
+  float4 m=tex2Dlod(Image,float4(uv,0,0));
+  if(m.a>.5 && abs(m.r-candidate)<.04)++count;
+ }
+ return float4(total==0 ? -1e6 : count*2>total ? candidate : central,0,0,1);
+}
 MirrorOutput RiverMirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
  MirrorOutput o;
  float level=tex2Dlod(Image,float4(.5,.5,0,0)).r;

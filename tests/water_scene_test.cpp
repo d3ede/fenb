@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
     bool steppedMesh = false;
     bool foregroundBank = false;
     bool translatedScene = false;
-    bool blendedBank = false;
+    bool blendedBank = false, denseTerrain = false, remoteTile = false;
     bool bakedScene = false, distantWall = false;
     bool cutoutFoliage = false;
     uint32_t waterWorld = 0;
@@ -251,6 +251,17 @@ int main(int argc, char **argv) {
             d->SetFVF(blendedBank ? 0x212 : 0x112);
             d->SetTexture(0, texture);
             d->SetStreamSource(0, bank, 0, 40);
+            if (denseTerrain) {
+                // Neuz submits the terrain layers before the bridge. Off-camera
+                // patches consume draw calls but cannot cover the visible bank.
+                D3DMATRIX farWorld = sceneWorld;
+                farWorld._41 += 500;
+                d->SetTransform(D3DTS_WORLD, &farWorld);
+                d->SetFVF(0x212);
+                for (int i=0; i<3100; ++i) scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
+                d->SetTransform(D3DTS_WORLD, &sceneWorld);
+                d->SetFVF(0x112);
+            }
             if (blendedBank) {
                 d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
                 d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
@@ -324,6 +335,13 @@ int main(int argc, char **argv) {
             d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
             d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
             Vertex localVertices[4];memcpy(localVertices,vertices,sizeof(vertices));bake(localVertices);
+            if (remoteTile) {
+                Vertex remote[4];
+                memcpy(remote, localVertices, sizeof(remote));
+                for (auto &vertex : remote) { vertex.y -= 10; vertex.x += 500; }
+                scene.finishRiver({D3DPT_TRIANGLESTRIP, 2, remote, sizeof(Vertex)},
+                                  {sceneWorld, sceneView, projection}, nullptr);
+            }
             ok = water.begin(settings, sizeof(Vertex), &scene,
                              {D3DPT_TRIANGLESTRIP, 2, localVertices, sizeof(Vertex)});
             if (settings.waterV2) {
@@ -393,6 +411,21 @@ int main(int argc, char **argv) {
         unsigned reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
         CHECK(reflected>100);
+        // The bank is submitted only to planar replay, so SSR cannot fake a hit.
+        // Exercise both the rigid draw budget and selection of the visible level.
+        denseTerrain=true;
+        remoteTile=true;
+        for (int frame=0; frame<2; ++frame) {
+            CHECK(render(-2,false,true));
+            const auto crowded=ReadFrame(d);
+            CHECK(crowded.size()==first.size());
+            unsigned hits=0;
+            for (size_t i=0;i<first.size();++i) hits+=Difference(first[i],crowded[i])>50;
+            printf("WaterFX dense terrain, frame %d: reflected pixels=%u\n",frame,hits);
+            CHECK(hits>100);
+            denseTerrain=false;
+        }
+        remoteTile=false;
         // The captured mainland terrain uses two UV sets, blend on, alpha test off.
         blendedBank=true;
         CHECK(render(-2,false,true));

@@ -583,7 +583,6 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
     if (profile.iceWater) return beginIce(matrices);
     const bool river = profile.waterV2;
     const auto &s = river ? RiverPreset() : profile;
-    if (river && scene) scene->finishRiver(call, matrices[0]);
     const bool ocean = river && (worldId_ == 2 || worldId_ == 3);
     // Unknown maps may contain Kronna water. Its level lives in GPU vertices,
     // including WRITEONLY buffers, so partition those draws on the GPU.
@@ -626,6 +625,7 @@ bool WaterFX::begin(const Settings &profile, UINT upStride, SceneFX *scene, Part
                        projection._22 > 0;
     bool depth = refract && perspective && (s.waterDepth > 0 || worldSSR > 0 || s.waterCaustics > 0) &&
                  depth_.capture(sceneWidth_, sceneHeight_);
+    if (river && scene) scene->finishRiver(call, matrices, depth ? depth_.texture() : nullptr);
     // Shore softness describes the thin contact edge, not a multi-unit band without a surface.
     float optics[] = {depth ? 1.f : 0.f, s.waterDepth, s.waterShore * .1f, worldSSR};
     traceReady_ = depth && worldSSR > 0;

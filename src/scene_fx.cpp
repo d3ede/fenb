@@ -115,10 +115,9 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs) {
     mirrorDraws_.clear();
     riverDraws_.clear();
     if (levelWritten_) {
-        riverLevel_.swap(nextLevel_);
         riverCapture_ = true;
     } else releaseRiver();
-    riverCount_ = riverTriangles_ = 0;
+    riverCount_ = riverTriangles_ = bankCount_ = bankTriangles_ = 0;
     riverReady_ = riverFailed_ = levelWritten_ = riverSeen_ = false;
     mirrorCount_ = mirrorTriangles_ = 0;
     mirrorReady_ = mirrorFailed_ = false;
@@ -131,7 +130,7 @@ void SceneFX::invalidate() {
     characterFilter_.clear();
     releaseMirror();
     releaseRiver();
-    riverVS_.out(); riverPS_.out(); levelVS_.out(); levelPS_.out();
+    riverVS_.out(); riverPS_.out(); levelVS_.out(); levelPS_.out(); riverPlanePS_.out();
     riverLayerVS_.out();
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
@@ -242,7 +241,8 @@ size_t SceneFX::bytes() const {
         n += t.bytes();
     n += terrainCloudArtBytes_;
     if (surfaceMaskDepth_.p) n += size_t(surfaceMask_.width) * surfaceMask_.height * 4;
-    n += nextLevel_.bytes() + riverLevel_.bytes() + riverColor_.bytes() * (riverDepth_.p ? 2 : 1);
+    n += riverSamples_.bytes() + (sampleDepth_.p ? riverSamples_.width * riverSamples_.height * 2 : 0);
+    n += riverLevel_.bytes() + riverColor_.bytes() * (riverDepth_.p ? 2 : 1);
     return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes() +
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
@@ -975,42 +975,69 @@ void SceneFX::releaseMirror() {
 void SceneFX::releaseRiver() {
     riverDraws_.clear();
     riverLevel_.clear();
-    nextLevel_.clear();
+    riverSamples_.clear();
+    sampleDepth_.out();
     riverColor_.clear();
     riverDepth_.out();
     riverReady_ = riverSeen_ = levelWritten_ = riverCapture_ = false;
 }
 
-bool SceneFX::writeRiverLevel(const ParticleDraw &call, const D3DMATRIX &world) {
-    if (!call.primitives || !nextLevel_.make(device_, 1, 1, D3DFMT_A32B32G32R32F) ||
+bool SceneFX::writeRiverLevel(const ParticleDraw &call, const D3DMATRIX (&matrices)[3], IDirect3DTexture9 *depth) {
+    constexpr UINT w = 16, h = 12;
+    if (!call.primitives || !riverSamples_.make(device_, w, h, D3DFMT_A32B32G32R32F) ||
+        (!sampleDepth_.p && FAILED(device_->CreateDepthStencilSurface(
+            w, h, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, sampleDepth_.out(), nullptr))) ||
         (!levelVS_.p && FAILED(device_->CreateVertexShader(ShaderRiverLevelVS, levelVS_.out()))) ||
         (!levelPS_.p && FAILED(device_->CreatePixelShader(ShaderRiverLevelPS, levelPS_.out())))) return false;
     StateGuard guard(device_);
-    if (!guard.valid()) return false;
+    D3DVIEWPORT9 vp{};
+    if (!guard.valid() || FAILED(device_->GetViewport(&vp))) return false;
     guard.isolateTargets();
-    if (FAILED(device_->SetRenderTarget(0, nextLevel_.surface)) ||
+    const auto &p = matrices[2];
+    float params[3][4] = {{p._11,p._22,p._33,p._43}};
+    if (depth) {
+        D3DSURFACE_DESC info{};
+        if (FAILED(depth->GetLevelDesc(0, &info))) return false;
+        params[1][0] = float(vp.X) / info.Width;
+        params[1][1] = float(vp.Y) / info.Height;
+        params[1][2] = float(vp.Width) / info.Width;
+        params[1][3] = float(vp.Height) / info.Height;
+        params[2][0] = 1;
+    }
+    PointSampler point(device_, 1);
+    if (FAILED(device_->SetRenderTarget(0, riverSamples_.surface)) ||
+        FAILED(device_->SetDepthStencilSurface(sampleDepth_)) ||
         FAILED(device_->SetVertexShader(levelVS_)) || FAILED(device_->SetPixelShader(levelPS_)) ||
-        FAILED(device_->SetVertexShaderConstantF(0, &world.m[0][0], 4))) return false;
-    for (auto key : {D3DRS_ZENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE,
-                     D3DRS_STENCILENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_SCISSORTESTENABLE,
-                     D3DRS_POINTSCALEENABLE, D3DRS_POINTSPRITEENABLE}) device_->SetRenderState(key, 0);
-    device_->SetRenderState(D3DRS_POINTSIZE, 0x3f800000);
+        FAILED(device_->SetTexture(1, depth)) || FAILED(device_->SetPixelShaderConstantF(0, params[0], 3)) ||
+        FAILED(device_->SetVertexShaderConstantF(0, &matrices[0].m[0][0], 12))) return false;
+    for (auto key : {D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE, D3DRS_STENCILENABLE,
+                     D3DRS_CLIPPLANEENABLE, D3DRS_SCISSORTESTENABLE, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS})
+        device_->SetRenderState(key, 0);
+    device_->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device_->SetRenderState(D3DRS_ZENABLE, TRUE);
+    device_->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    device_->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
     device_->SetRenderState(D3DRS_MULTISAMPLEMASK, 0xffffffff);
-    if (call.data) {
-        const auto *v = static_cast<const BYTE *>(call.data) + size_t(call.minVertex) * call.stride;
-        return SUCCEEDED(device_->DrawPrimitiveUP(D3DPT_POINTLIST, 1, v, call.stride));
-    }
+    if (!levelWritten_ && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0, 1, 0)))
+        return false;
+    if (call.indices)
+        return SUCCEEDED(device_->DrawIndexedPrimitiveUP(call.type, call.minVertex, call.vertices, call.primitives,
+                                                        call.indices, call.indexFormat, call.data, call.stride));
+    if (call.data)
+        return SUCCEEDED(device_->DrawPrimitiveUP(call.type, call.primitives, call.data, call.stride));
     const auto &b = call.buffered;
-    const auto first = b.indexed ? int64_t(b.baseVertex) + b.minVertex : int64_t(b.first);
-    return first >= 0 && first <= UINT_MAX && SUCCEEDED(device_->DrawPrimitive(D3DPT_POINTLIST, UINT(first), 1));
+    if (b.indexed)
+        return SUCCEEDED(device_->DrawIndexedPrimitive(b.type, b.baseVertex, b.minVertex, b.vertices, b.first, b.primitives));
+    return SUCCEEDED(device_->DrawPrimitive(b.type, b.first, b.primitives));
 }
 
-void SceneFX::finishRiver(const ParticleDraw &call, const D3DMATRIX &world) {
-    if (riverSeen_) return;
-    riverSeen_ = true;
-    flushSurfaces();
-    levelWritten_ = writeRiverLevel(call, world);
+void SceneFX::finishRiver(const ParticleDraw &call, const D3DMATRIX (&matrices)[3], IDirect3DTexture9 *depth) {
+    if (!riverSeen_) {
+        riverSeen_ = true;
+        flushSurfaces();
+    }
+    if (writeRiverLevel(call, matrices, depth)) levelWritten_ = true;
 }
 
 void SceneFX::captureRiver(SurfaceDraw geometry) {
@@ -1021,13 +1048,21 @@ void SceneFX::captureRiver(SurfaceDraw geometry) {
 }
 
 void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float distance, bool river) {
-    auto &count = river ? riverCount_ : mirrorCount_;
-    auto &triangles = river ? riverTriangles_ : mirrorTriangles_;
+    // A dense town can submit thousands of terrain layers before the first
+    // bridge or tree. Bound terrain independently so it cannot starve rigid meshes.
+    DWORD fvf = 0;
+    if (river && FAILED(device_->GetFVF(&fvf))) return;
+    const bool bank = river && fvf == 0x212;
+    auto &count = bank ? bankCount_ : river ? riverCount_ : mirrorCount_;
+    auto &triangles = bank ? bankTriangles_ : river ? riverTriangles_ : mirrorTriangles_;
     auto &queue = river ? riverDraws_ : mirrorDraws_;
     // Limit both CPU submission and GPU work even in crowded towns. UP draws
     // and skinned/instanced geometry cannot safely be replayed as rigid meshes.
-    if ((river ? riverFailed_ : mirrorFailed_) || count >= (river ? 3072u : 1536u) || !draw.primitives ||
-        draw.primitives > (river ? 900000u : 500000u) - triangles || (draw.type != D3DPT_TRIANGLELIST && !(river && draw.type == D3DPT_TRIANGLESTRIP))) return;
+    const UINT drawLimit = bank ? 4096u : river ? 3072u : 1536u;
+    const UINT triangleLimit = bank ? 400000u : river ? 900000u : 500000u;
+    if ((river ? riverFailed_ : mirrorFailed_) || count >= drawLimit || !draw.primitives ||
+        draw.primitives > triangleLimit - triangles ||
+        (draw.type != D3DPT_TRIANGLELIST && !(river && draw.type == D3DPT_TRIANGLESTRIP))) return;
     DWORD z = 0, write = 0, blend = 0, test = 0;
     device_->GetRenderState(D3DRS_ZENABLE, &z);
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
@@ -1038,8 +1073,8 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
     if (blend && !test) {
         // Neuz draws solid banks with blending enabled even on the base
         // layer. Replay its first UV set, never a translucent mask as a wall.
-        DWORD fvf = 0, src = 0, dst = 0, op = 0, arg = 0;
-        if (!river || FAILED(device_->GetFVF(&fvf)) || fvf != 0x212 ||
+        DWORD src = 0, dst = 0, op = 0, arg = 0;
+        if (!bank ||
             FAILED(device_->GetRenderState(D3DRS_SRCBLEND, &src)) || src != D3DBLEND_SRCALPHA ||
             FAILED(device_->GetRenderState(D3DRS_DESTBLEND, &dst)) || dst != D3DBLEND_INVSRCALPHA ||
             FAILED(device_->GetTextureStageState(1, D3DTSS_ALPHAOP, &op))) return;
@@ -1131,14 +1166,16 @@ bool SceneFX::replayMirror(bool river) {
     auto &vs = river ? riverVS_ : mirrorVS_;
     auto &ps = river ? riverPS_ : mirrorPS_;
     D3DSURFACE_DESC info{};
-    if (river && (!level.texture.p || !worldDepth_.p || FAILED(worldDepth_->GetDesc(&info)))) return false;
+    if (river && (!riverSamples_.texture.p || !worldDepth_.p || FAILED(worldDepth_->GetDesc(&info)))) return false;
     const UINT w = river ? info.Width : surfaceMask_.width, h = river ? info.Height : surfaceMask_.height;
+    auto &planeShader = river ? riverPlanePS_ : mirrorPlanePS_;
     if (!ready) {
         if (color.width != w || color.height != h) depth.out();
-        if ((!river && !mirrorPlanePS_.p && FAILED(device_->CreatePixelShader(ShaderMirrorPlanePS, mirrorPlanePS_.out()))) ||
+        if ((!planeShader.p && FAILED(device_->CreatePixelShader(
+                river ? ShaderRiverPlanePS : ShaderMirrorPlanePS, planeShader.out()))) ||
             (!vs.p && FAILED(device_->CreateVertexShader(river ? ShaderRiverMirrorVS : ShaderMirrorVS, vs.out()))) ||
             (!ps.p && FAILED(device_->CreatePixelShader(river ? ShaderRiverMirrorPS : ShaderMirrorPS, ps.out()))) ||
-            (!river && !level.make(device_, 1, 1, D3DFMT_A32B32G32R32F)) || !color.make(device_, w, h) ||
+            !level.make(device_, 1, 1, D3DFMT_A32B32G32R32F) || !color.make(device_, w, h) ||
             (!depth.p && FAILED(device_->CreateDepthStencilSurface(
                 w, h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, depth.out(), nullptr)))) return false;
     }
@@ -1149,7 +1186,7 @@ bool SceneFX::replayMirror(bool river) {
     device_->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
     device_->SetRenderState(D3DRS_MULTISAMPLEMASK, 0xffffffff);
     device_->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
-    if (!ready && !river) {
+    if (!ready) {
         const float region[] = {float(viewport_.X)/w, float(viewport_.Y)/h,
                                 float(viewport_.Width)/w, float(viewport_.Height)/h};
         device_->SetPixelShaderConstantF(1, region, 1);
@@ -1158,7 +1195,7 @@ bool SceneFX::replayMirror(bool river) {
         device_->SetVertexShader(nullptr);
         device_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
         PointSampler point(device_, 0);
-        if (!pass(level, mirrorPlanePS_, surfaceMask_.texture)) return false;
+        if (!pass(level, planeShader, river ? riverSamples_.texture : surfaceMask_.texture)) return false;
     }
     device_->SetDepthStencilSurface(nullptr);
     if (FAILED(device_->SetRenderTarget(0, color.surface)) ||

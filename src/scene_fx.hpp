@@ -85,15 +85,15 @@ class SceneFX {
     std::vector<std::unique_ptr<MirrorDraw>> mirrorDraws_;
     // Only the water level persists for one frame. Replay current geometry with its current view.
     std::vector<std::unique_ptr<MirrorDraw>> riverDraws_;
-    Target riverLevel_, nextLevel_, riverColor_;
-    Com<IDirect3DSurface9> riverDepth_;
-    Com<IDirect3DPixelShader9> levelPS_, riverPS_;
+    Target riverLevel_, riverSamples_, riverColor_;
+    Com<IDirect3DSurface9> riverDepth_, sampleDepth_;
+    Com<IDirect3DPixelShader9> levelPS_, riverPlanePS_, riverPS_;
     Com<IDirect3DVertexShader9> levelVS_, riverVS_, riverLayerVS_;
     bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
     bool riverReady_ = false, riverFailed_ = false;
-    UINT riverCount_ = 0, riverTriangles_ = 0;
+    UINT riverCount_ = 0, riverTriangles_ = 0, bankCount_ = 0, bankTriangles_ = 0;
     void releaseRiver();
-    bool writeRiverLevel(const ParticleDraw &, const D3DMATRIX &);
+    bool writeRiverLevel(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     Target mirrorPlane_, mirrorColor_;
     Com<IDirect3DSurface9> mirrorDepth_;
     Com<IDirect3DPixelShader9> mirrorPlanePS_, mirrorPS_;
@@ -245,7 +245,7 @@ class SceneFX {
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureRiver(SurfaceDraw);
-    void finishRiver(const ParticleDraw &, const D3DMATRIX &);
+    void finishRiver(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }
     IDirect3DTexture9 *riverPlane() const { return riverReady_ ? riverLevel_.texture.p : nullptr; }
     void flushSurfaces();
