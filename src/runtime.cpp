@@ -317,12 +317,14 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundCover()&&!compare&&
        sceneBackbuffer_&&drawTarget_==sceneBackbuffer_)
         grass_->beforeTranslucency(settings,!inScene_);
-    const bool skateDraw=(native_skate::current||native_skate_particles::active)&&
-        !lost_&&!hudStarted_&&settings.enabled&&settings.sfx&&!compare&&
+    const bool skateDraw=!lost_&&!hudStarted_&&settings.enabled&&settings.sfx&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&sceneBackbuffer_&&drawTarget_==sceneBackbuffer_;
     auto colorChannel=[](float v){return DWORD(std::clamp(v,0.f,1.f)*255+.5f);};
-    if(skateDraw&&native_skate_particles::active&&drawFVF_==0x42&&!particle.data&&
-       !particle.buffered.indexed&&particle.type==D3DPT_POINTLIST) {
+    // Flight sprites can also be submitted outside the numbered batch
+    // loop. In that case require the actual flight artwork, never just FVF.
+    if(skateDraw&&particle.type==D3DPT_POINTLIST&&!particle.buffered.indexed&&!particle.indices&&
+       (drawFVF_&D3DFVF_POSITION_MASK)==D3DFVF_XYZ&&
+       ((native_skate_particles::active&&drawFVF_==0x42)||skateParticles_->flightTexture())) {
         if(sawWorld_&&settings.hasGroundVegetation())grass_->drawBeforeEffect(settings,!inScene_);
         const DWORD tint=(colorChannel(settings.skateParticleR)<<16)|(colorChannel(settings.skateParticleG)<<8)|
             colorChannel(settings.skateParticleB);

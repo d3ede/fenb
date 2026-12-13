@@ -1,6 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include <array>
+#include <cstdint>
 
 namespace skate_particles {
 enum class Style { Game, Stars, Bolts, Triangles, Rings, Crystals };
@@ -16,7 +17,7 @@ class Renderer {
     IDirect3DDevice9 *device_;
     std::array<Com<IDirect3DTexture9>,5> masks_;
     Com<IDirect3DBaseTexture9> original_;
-    DWORD factor_=0;
+    DWORD factor_=0, nextOp_=D3DTOP_DISABLE;
     static constexpr D3DTEXTURESTAGESTATETYPE keys_[]={D3DTSS_COLOROP,D3DTSS_COLORARG1,D3DTSS_COLORARG2};
     DWORD stage_[std::size(keys_)]{};
 
@@ -115,16 +116,59 @@ class Renderer {
     }
 public:
     explicit Renderer(IDirect3DDevice9 *device):device_(device) {}
+
+    // etc_particle11..14.bmp, in texture row order. Match all RGB pixels
+    // irrespective of alpha/color key and the client's 16/32-bit upload.
+    bool flightTexture() const {
+        static constexpr GUID tag={0x8c4f965c,0x7816,0x48a8,{0xb7,0xa0,0x73,0x4a,0x89,0xb4,0x57,0xcb}};
+        Com<IDirect3DBaseTexture9> art;
+        if (FAILED(device_->GetTexture(0,art.out())) || !art.p || art->GetType()!=D3DRTYPE_TEXTURE) return false;
+        auto *texture=static_cast<IDirect3DTexture9 *>(art.p);
+        DWORD match=0,bytes=sizeof(match);
+        if (SUCCEEDED(texture->GetPrivateData(tag,&match,&bytes))) return match!=0;
+        D3DSURFACE_DESC info{};
+        if (FAILED(texture->GetLevelDesc(0,&info)) || info.Width!=64 || info.Height!=64 ||
+            info.Pool!=D3DPOOL_MANAGED || info.Usage) return false;
+        const auto format=info.Format;
+        const bool full=format==D3DFMT_X8R8G8B8 || format==D3DFMT_A8R8G8B8;
+        const bool four=format==D3DFMT_A4R4G4B4 || format==D3DFMT_X4R4G4B4;
+        const bool green6=format==D3DFMT_R5G6B5;
+        if (!full && !four && !green6 && format!=D3DFMT_A1R5G5B5 && format!=D3DFMT_X1R5G5B5) return false;
+        D3DLOCKED_RECT lock{};
+        if (FAILED(texture->LockRect(0,&lock,nullptr,D3DLOCK_READONLY))) return false;
+        uint64_t hash=14695981039346656037ull;
+        for (unsigned y=0;y<info.Height;++y) {
+            const auto *row=static_cast<const BYTE *>(lock.pBits)+y*lock.Pitch;
+            for (unsigned x=0;x<info.Width;++x) {
+                DWORD rgb;
+                if (full) rgb=reinterpret_cast<const DWORD *>(row)[x]&0xf8f8f8;
+                else {
+                    const unsigned v=reinterpret_cast<const WORD *>(row)[x];
+                    if (four) rgb=((v&0xf00)<<12)|((v&0xf0)<<8)|((v&15)<<4);
+                    else rgb=(((v>>(green6?11:10))&31)<<19)|(((v>>(green6?6:5))&31)<<11)|((v&31)<<3);
+                }
+                hash=(hash^rgb)*1099511628211ull;
+            }
+        }
+        if (FAILED(texture->UnlockRect(0))) return false;
+        constexpr uint64_t colors[]={0x25bc5105eca4cb75ull,0x36eec1acd12eae8dull,0x7699bd504db02225ull,0xf99993bffa1019f5ull};
+        constexpr uint64_t reduced[]={0x4e2722e9b69d1915ull,0x5b1865c42fe03d85ull,0x558938d393805765ull,0x7c0a9f12c0db5ac5ull};
+        for (size_t i=0;i<std::size(colors);++i) match|=hash==(four ? reduced[i] : colors[i]);
+        texture->SetPrivateData(tag,&match,sizeof(match),0);
+        return match!=0;
+    }
     bool begin(Style style,DWORD rgb,bool custom) {
         if(original_.p||(!custom&&style==Style::Game))return false;
         if(style==Style::Game)style=Style::Stars;
         auto *maskTexture=prepare(style);
-        if(!maskTexture||FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor_)))return false;
+        if(!maskTexture||FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor_))||
+           FAILED(device_->GetTextureStageState(1,D3DTSS_COLOROP,&nextOp_)))return false;
         for(size_t i=0;i<std::size(keys_);++i)
             if(FAILED(device_->GetTextureStageState(0,keys_[i],stage_+i)))return false;
         if(FAILED(device_->GetTexture(0,original_.out()))||!original_.p)return false;
         const DWORD color=0xff000000u|(custom?rgb:palette(style));
         if(SUCCEEDED(device_->SetTexture(0,maskTexture))&&
+           SUCCEEDED(device_->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE))&&
            SUCCEEDED(device_->SetRenderState(D3DRS_TEXTUREFACTOR,color))) {
             const DWORD replacement[]={D3DTOP_MODULATE,D3DTA_TEXTURE,D3DTA_TFACTOR};
             size_t i=0;
@@ -140,6 +184,7 @@ public:
         device_->SetTexture(0,original_);
         original_.out();
         device_->SetRenderState(D3DRS_TEXTUREFACTOR,factor_);
+        device_->SetTextureStageState(1,D3DTSS_COLOROP,nextOp_);
         for(size_t i=0;i<std::size(keys_);++i)device_->SetTextureStageState(0,keys_[i],stage_[i]);
     }
     void invalidate() {

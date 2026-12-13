@@ -189,7 +189,11 @@ int main() {
         device->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE);
         const ParticleDraw spark{D3DPT_POINTLIST,1,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_POINTLIST,0,1}};
         std::array<uint64_t,6> silhouettes{};
+        // A previous material can leave another stage enabled. It must not
+        // recolor the replacement or lose its state after the point draw.
         for(int style=0;style<=6;++style) {
+            device->SetTextureStageState(1,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+            device->SetTextureStageState(1,D3DTSS_COLOROP,style ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE);
             runtime.settings.skateParticleStyle=float(style==6?0:style);
             runtime.settings.skateParticleCustomColor=style==6;
             runtime.settings.skateParticleR=runtime.settings.skateParticleB=0;
@@ -198,9 +202,17 @@ int main() {
             CHECK(SUCCEEDED(device->BeginScene()));
             runtime.scene(true);runtime.beforeDraw(1);
             native_skate_particles::active=true;
-            CHECK(!runtime.beforeWaterDraw(0,originalDraw,spark));
-            CHECK(SUCCEEDED(device->DrawPrimitive(D3DPT_POINTLIST,0,1)));
-            runtime.afterWaterDraw();native_skate_particles::active=false;
+            if(style==6) {
+                const ParticleDraw immediate{D3DPT_POINTLIST,1,&sprite,sizeof(sprite)};
+                CHECK(!runtime.beforeWaterDraw(sizeof(sprite),originalDraw,immediate));
+                CHECK(SUCCEEDED(device->DrawPrimitiveUP(D3DPT_POINTLIST,1,&sprite,sizeof(sprite))));
+                runtime.afterWaterDraw(true,false);
+            } else {
+                CHECK(!runtime.beforeWaterDraw(0,originalDraw,spark));
+                CHECK(SUCCEEDED(device->DrawPrimitive(D3DPT_POINTLIST,0,1)));
+                runtime.afterWaterDraw();
+            }
+            native_skate_particles::active=false;
             runtime.scene(false);
             CHECK(SUCCEEDED(device->EndScene()));
             DWORD stage=0,factor=0;
@@ -208,6 +220,8 @@ int main() {
             CHECK(SUCCEEDED(device->GetTexture(0,restoredArt.out()))&&restoredArt.p==originalArt.p);
             CHECK(SUCCEEDED(device->GetRenderState(D3DRS_TEXTUREFACTOR,&factor))&&factor==0xffaabbcc);
             CHECK(SUCCEEDED(device->GetTextureStageState(0,D3DTSS_COLOROP,&stage))&&stage==D3DTOP_SELECTARG1);
+            CHECK(SUCCEEDED(device->GetTextureStageState(1,D3DTSS_COLOROP,&stage))&&
+                  stage==DWORD(style ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE));
             CHECK(SUCCEEDED(device->GetRenderTargetData(target,pixels)));
             CHECK(SUCCEEDED(pixels->LockRect(&lock,nullptr,D3DLOCK_READONLY)));
             uint64_t shape=14695981039346656037ull;
@@ -246,6 +260,16 @@ int main() {
             }
             if(style==6)CHECK(peak[0]==16&&peak[1]>100&&peak[2]==16);
         }
+        // Unrelated point sprites with the same vertex format stay untouched.
+        device->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE);
+        CHECK(SUCCEEDED(device->SetStreamSource(0,sparkStream,0,sizeof(Spark))));
+        CHECK(SUCCEEDED(device->BeginScene()));
+        runtime.scene(true);runtime.beforeDraw(1);
+        CHECK(!runtime.beforeWaterDraw(0,originalDraw,spark));
+        Com<IDirect3DBaseTexture9> untouched;
+        CHECK(SUCCEEDED(device->GetTexture(0,untouched.out()))&&untouched.p==originalArt.p);
+        runtime.afterWaterDraw();runtime.scene(false);
+        CHECK(SUCCEEDED(device->EndScene()));
         device->SetTexture(0,nullptr);
         device->SetStreamSource(0,nullptr,0,0);
         device->SetRenderState(D3DRS_POINTSPRITEENABLE,FALSE);
