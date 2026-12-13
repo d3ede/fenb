@@ -365,6 +365,42 @@ UI_TEXT(V2Window, "FENB / UI v2 concept", "FENB / Макет интерфейс�
 UI_TEXT(V2English, "EN", "EN", "EN", "EN")
 UI_TEXT(V2Russian, "RU", "RU", "RU", "RU")
 UI_TEXT(V2CompactStudy, "FENB / COMPACT UI PREVIEW", "FENB / КОМПАКТНЫЙ МАКЕТ ИНТЕРФЕЙСА", "FENB / VISTA PREVIA COMPACTA", "FENB / PRÉVIA COMPACTA")
+UI_TEXT(ShadowFX, "ShadowFX", "ShadowFX", "ShadowFX", "ShadowFX")
+UI_TEXT(ShadowLook, "Light and shadows", "Свет и тени", "Luz y sombras", "Luz e sombras")
+UI_TEXT(ShadowWorld, "Scenery", "Окружение", "Entorno", "Cenário")
+UI_TEXT(ShadowActors, "Characters and mobs", "Персонажи и мобы", "Personajes y mobs", "Personagens e mobs")
+UI_TEXT(ShadowCasters, "Cast shadows", "Отбрасывают тени", "Proyectan sombras", "Projetam sombras")
+UI_TEXT(ShadowLength, "Shadow length", "Длина тени", "Longitud de la sombra", "Comprimento da sombra")
+UI_TEXT(ShadowSoftness, "Edge softness", "Мягкость краёв", "Suavidad del borde", "Suavidade das bordas")
+UI_TEXT(ShadowTint, "Light tint", "Оттенок света", "Tinte de la luz", "Tonalidade da luz")
+UI_TEXT(ShadowHelp, "Sun and moon shadows follow the world clock. High quality adds detail at a higher GPU cost.",
+    "Тени от солнца и луны меняются со временем суток. Высокое качество увеличивает нагрузку на видеокарту.",
+    "Las sombras del sol y la luna siguen la hora del mundo. La calidad alta exige más a la GPU.",
+    "As sombras do sol e da lua acompanham a hora do mundo. A qualidade alta exige mais da GPU.")
+UI_TEXT(ShadowStrengthHelp, "Darkens cast shadows without changing color grading.",
+    "Затемняет падающие тени, сохраняя цветокоррекцию.",
+    "Oscurece las sombras proyectadas sin cambiar la corrección de color.",
+    "Escurece as sombras projetadas sem alterar a correção de cor.")
+UI_TEXT(ShadowSoftnessHelp, "Softens shadow edges while keeping textures sharp.",
+    "Смягчает края теней, сохраняя чёткость текстур.",
+    "Suaviza los bordes de las sombras sin desenfocar las texturas.",
+    "Suaviza as bordas das sombras sem desfocar as texturas.")
+UI_TEXT(ShadowDistanceHelp, "A shorter range brings out nearby details. Shadows fade near the limit.",
+    "На меньшей дистанции лучше видны детали вблизи. К границе тени плавно исчезают.",
+    "Una distancia menor mejora el detalle de cerca. Las sombras se desvanecen al acercarse al límite.",
+    "Uma distância menor melhora os detalhes de perto. As sombras somem aos poucos perto do limite.")
+UI_TEXT(ShadowTintHelp, "Blends in warm sunset light and cool moonlight. Set to zero for the original lighting.",
+    "Добавляет тёплый свет заката и холодный свет луны. При нуле сохраняется исходное освещение.",
+    "Añade la luz cálida del atardecer y la luz fría de la luna. Con cero se conserva la iluminación original.",
+    "Adiciona a luz quente do pôr do sol e a luz fria da lua. Em zero, mantém a iluminação original.")
+UI_TEXT(ShadowWorldHelp, "Adjusts shadow length for buildings, trees and terrain.",
+    "Меняет длину теней от зданий, деревьев и рельефа.",
+    "Ajusta la longitud de las sombras de edificios, árboles y terreno.",
+    "Ajusta o comprimento das sombras de construções, árvores e terreno.")
+UI_TEXT(ShadowActorsHelp, "Adjusts shadow length for animated characters and monsters. Some equipment uses the scenery setting.",
+    "Меняет длину теней от персонажей и мобов. Часть экипировки использует настройки окружения.",
+    "Ajusta la longitud de las sombras de personajes y monstruos. Algunas piezas de equipo usan el ajuste del entorno.",
+    "Ajusta o comprimento das sombras de personagens e monstros. Alguns equipamentos usam o ajuste do cenário.")
 UI_TEXT(WaterV2, "WaterFX 2.0", "WaterFX 2.0", "WaterFX 2.0", "WaterFX 2.0")
 UI_TEXT(WaterV2Help, "Automatic reflections, ripples and light on the riverbed. Turn off to restore your manual settings.",
     "Отражения, рябь и свет на дне настраиваются автоматически. Выключи режим, чтобы вернуться к своим настройкам.",

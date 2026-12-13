@@ -96,11 +96,12 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp"
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_v2.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp" water
   DEPENDS shaderc shaders/water_v2.hlsl shaders/water_ps.hlsl)
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp"
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow_shaders.hpp" shadow
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" scene
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/smaa.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp" smaa
-  DEPENDS shaderc shaders/scene.hlsl shaders/smaa.hlsl vendor/smaa/SMAA.hlsl)
+  DEPENDS shaderc shaders/shadow.hlsl shaders/scene.hlsl shaders/smaa.hlsl vendor/smaa/SMAA.hlsl)
 add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp src/generated/proxies.cpp
   src/settings.cpp src/runtime.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"

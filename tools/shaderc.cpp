@@ -1,3 +1,4 @@
+#include <iterator>
 #include <windows.h>
 #include <d3dcompiler.h>
 #include <cstdio>
@@ -20,12 +21,14 @@ int main(int argc, char** argv) {
     const char* smaaEntries[]={"SMAAEdges","SMAAWeights","SMAABlend"};
     const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS","WakeVS","WakePS"};
     const char* waterEntries[]={"WaterV2PS","OceanPS"};
+    const char* shadowEntries[]={"ShadowRigidVS","ShadowSkinVS","ShadowCastPS","ShadowVisibilityPS","ShadowResolvePS"};
+    const bool shadow=argc==4 && !strcmp(argv[3],"shadow");
     const bool water=argc==4 && !strcmp(argv[3],"water");
     const bool sfx=argc==4 && !strcmp(argv[3],"sfx");
     const bool smaa=argc==4 && !strcmp(argv[3],"smaa");
-    const int count=argc==5?1:water?2:sfx?sizeof(sfxEntries)/sizeof(*sfxEntries):smaa?3:argc==4?sizeof(sceneEntries)/sizeof(*sceneEntries):3;
+    const int count=argc==5?1:shadow?int(std::size(shadowEntries)):water?2:sfx?sizeof(sfxEntries)/sizeof(*sfxEntries):smaa?3:argc==4?sizeof(sceneEntries)/sizeof(*sceneEntries):3;
     for (int index=0;index<count;++index) {
-        const char* entry=argc==5?argv[3]:water?waterEntries[index]:sfx?sfxEntries[index]:smaa?smaaEntries[index]:argc==4?sceneEntries[index]:entries[index];
+        const char* entry=argc==5?argv[3]:shadow?shadowEntries[index]:water?waterEntries[index]:sfx?sfxEntries[index]:smaa?smaaEntries[index]:argc==4?sceneEntries[index]:entries[index];
         ID3DBlob* code = nullptr; ID3DBlob* error = nullptr;
         HRESULT hr = D3DCompile(source.data(), source.size(), argv[1], nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
             entry, argc==5?argv[4]:argc==4&&std::strlen(entry)>2&&!std::strcmp(entry+std::strlen(entry)-2,"VS")?"vs_3_0":"ps_3_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error);

@@ -1,6 +1,7 @@
 #include "scene_fx.hpp"
 #include "sky_cycle.hpp"
 #include <generated/scene_shaders.hpp>
+#include <generated/shadow_shaders.hpp>
 #include "generated/terrain_cloud_art.hpp"
 #include "generated/emitter_catalog.hpp"
 #include "generated/foliage_catalog.hpp"
@@ -90,6 +91,7 @@ bool SceneFX::programs() {
     return skyVS_.p || SUCCEEDED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()));
 }
 void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool backbufferClear) {
+    resetShadows(false);
     // Keep both representations of midnight bit-identical before computing
     // texture gradients. Adding 1 to wrapped UVs can change subtexel rounding.
     skyMinutes_ = skyMinutes == 1440.f ? 0.f : skyMinutes;
@@ -130,6 +132,7 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     depth_.beginFrame(true);
 }
 void SceneFX::invalidate() {
+    resetShadows(true);
     characterFilter_.clear();
     releaseMirror();
     releaseRiver();
@@ -195,6 +198,7 @@ void SceneFX::invalidate() {
     beginFrame();
 }
 void SceneFX::releasePost() {
+    resetShadows(true);
     characterFilter_.clear();
     releaseMirror();
     terrainCloudCoverage_.clear();
@@ -242,6 +246,8 @@ size_t SceneFX::bytes() const {
         n += t.bytes();
     for (auto &t : emitterPosition_)
         n += t.bytes();
+    n += shadowMask_.bytes() + shadowOutput_.bytes();
+    for (const auto &map : shadows_) n += map.target.bytes() + (map.depth.p ? size_t(map.size)*map.size*4 : 0);
     n += terrainCloudArtBytes_;
     if (surfaceMaskDepth_.p) n += size_t(surfaceMask_.width) * surfaceMask_.height * 4;
     n += riverSamples_.bytes() + (sampleDepth_.p ? riverSamples_.width * riverSamples_.height * 2 : 0);
@@ -251,7 +257,7 @@ size_t SceneFX::bytes() const {
 }
 void SceneFX::observe(const Settings &s) {
     if (camera_ || (!s.ssao && !s.sunRays && !s.fog && !s.dof && !s.localLighting && !s.lightingBalance &&
-                    s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2))
+                    s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2 && !s.shadowsActive()))
         return;
     DWORD z = 0;
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &z);
@@ -361,7 +367,8 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         terrainCloudCoverage_.clear();
     if (!s.smaa)
         smaa_.invalidate();
-    const bool geometry = s.ssao || s.sunRays || s.fog || s.dof || s.localLighting || s.surfaceReflections || s.puddles;
+    if (!s.shadowsActive()) resetShadows(true);
+    const bool geometry = s.shadowsActive() || s.ssao || s.sunRays || s.fog || s.dof || s.localLighting || s.surfaceReflections || s.puddles;
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) releaseMirror();
     if ((!s.surfaceReflections || s.surfaceStrength<=0) && !s.puddles) {
         surfaceCommands_.clear();
@@ -647,6 +654,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s)
         }
         device_->SetTexture(7,nullptr);
     }
+    input = shadeWorld(input, s);
     device_->SetPixelShaderConstantF(20, positions_[0], 8);
     device_->SetPixelShaderConstantF(28, colors_[0], 8);
     device_->SetPixelShaderConstantF(36, attenuation_[0], 8);
@@ -1481,10 +1489,13 @@ void SceneFX::applySurface(const SurfaceCommand &command) {
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
         device_->SetSamplerState(sampler,keys[i],command.samplers[sampler][i]);
 }
+#include "shadow_fx.inc"
+
 void SceneFX::flushSurfaces(bool deferMirror) {
     // Internal batch limits and UP draws do not mutate buffered meshes. Wait
     // for the remaining receiver layers unless a real write barrier intervenes.
-    if(surfaceCommands_.empty() && riverDraws_.empty() && (deferMirror || mirrorDraws_.empty()))return;
+    const bool cast = !shadows_[0].commands.empty() || !shadows_[1].commands.empty();
+    if(!cast && surfaceCommands_.empty() && riverDraws_.empty() && (deferMirror || mirrorDraws_.empty()))return;
     StateGuard state(device_);
     if(state.valid()) {
         state.isolateTargets();
@@ -1507,9 +1518,15 @@ void SceneFX::flushSurfaces(bool deferMirror) {
         }
         if (!deferMirror && !mirrorDraws_.empty() && !replayMirror()) mirrorFailed_ = true;
         if (!riverDraws_.empty() && !replayMirror(true)) riverFailed_ = true;
+        if (cast && !shadowFailed_ && (!replayShadows(shadows_[0],false) || !replayShadows(shadows_[1],true)))
+            shadowFailed_ = true;
     } else {
         if (!deferMirror && !mirrorDraws_.empty()) mirrorFailed_ = true;
         if (!riverDraws_.empty()) riverFailed_ = true;
+    }
+    if (cast) {
+        if (!state.valid()) shadowFailed_ = true;
+        for (auto &map : shadows_) map.commands.clear();
     }
     if (riverFailed_) riverReady_ = false;
     riverDraws_.clear();

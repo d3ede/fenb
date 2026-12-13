@@ -207,7 +207,7 @@ int main() {
     auto selectItem=[&](const char *id){ImGui::ActivateItemByID(scoped(navigation(),id,"select"));frame();frame();};
     auto control=[&](const char *scope,const char *id){ImGui::ActivateItemByID(scoped(inspector(),scope,id));frame();frame();};
     auto numeric=[&](const char *scope,float &value){const void *pointer=&value;auto row=ImHashData(&pointer,sizeof(pointer),inspector()->GetID(scope));return ImHashStr("##value",0,row);};
-    CHECK(r.editorSelection[0]==4 && inspector());
+    CHECK(r.editorSelection[0]==5 && inspector());
     const auto body=inspector()->Pos;
     const float width=inspector()->Size.x, rowY=body.y+34;
     r.settings.exposure=.8f;frame();
@@ -221,6 +221,14 @@ int main() {
     control("tone","reset-section");CHECK(r.settings.exposure==0&&r.settings.waterOpacity==.7f&&r.settings.language==Language::Russian);
     r.settings.language=Language::English;frame();
     const auto beforeNavigation=r.settings;
+    selectItem("shadowfx");CHECK(r.editorPage==10 && !r.settings.shadowFX);
+    activate(activeWindow("/panel-navigation_"),"shadow-master");
+    CHECK(r.settings.shadowFX);
+    selectItem("shadow-actors");control("shadow-actors","enabled");CHECK(!r.settings.shadowActors);
+    control("shadow-actors","enabled");r.settings.shadowActorLength=1.6f;
+    control("shadow-actors","reset-section");CHECK(r.settings.shadowActorLength==1 && r.settings.shadowActors);
+    activate(activeWindow("/panel-navigation_"),"shadow-master");
+    activate(child(),"back");
     selectItem("water");CHECK(r.editorPage==1);selectItem("method");CHECK(r.editorSelection[1]==6);
     CHECK(r.settings==beforeNavigation);
     control("method","##reflection-method");CHECK(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
@@ -301,7 +309,7 @@ int main() {
         activate(popup,id.c_str());CHECK(r.settings.matchingPreset()==i);
         CHECK(r.settings.language==Language::Russian && !r.settings.customCursor && !r.settings.interfaceMotion);
     }
-    r.editorPage=0;r.resetEditorSelection=true;frame();frame();CHECK(r.editorSelection[0]==4&&r.sceneSelection==0);
+    r.editorPage=0;r.resetEditorSelection=true;frame();frame();CHECK(r.editorSelection[0]==5&&r.sceneSelection==0);
     CreateDirectoryW(L"build/ui-integrated",nullptr);
     r.settings.water=true;io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);frame();
     for(int language=0;language<static_cast<int>(LanguageCount);++language){
@@ -571,8 +579,9 @@ int main() {
         control("microcontrast","reset-section");CHECK(r.settings.sharpening&&r.settings.sharpeningStrength==Settings{}.sharpeningStrength&&r.settings.textureContrast==Settings{}.textureContrast&&r.settings.language==static_cast<Language>(language));
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-microcontrast.png").c_str()));control("microcontrast","enabled");CHECK(!r.settings.sharpening);
         r.settings.weatherOverride=true;r.settings.weatherType=2;
+        r.settings.shadowFX=true;
         struct View{int page,item;const wchar_t *name;};
-        const View views[]={{0,4,L"tone"},{0,7,L"bloom"},{1,0,L"water"},{1,6,L"reflections"},{1,7,L"trace"},{2,0,L"scene"},{3,0,L"antialiasing"},{4,0,L"time"},{4,1,L"weather"},{5,2,L"interface"},{7,0,L"optimization-shops"},{7,1,L"optimization-decorative"},{7,2,L"optimization-skills"},{7,3,L"optimization-pets"},{7,4,L"visible-players"},{7,5,L"visible-monsters"},{7,6,L"visible-pets"}};
+        const View views[]={{0,5,L"tone"},{0,8,L"bloom"},{10,0,L"shadow"},{10,1,L"shadow-world"},{10,2,L"shadow-actors"},{1,0,L"water"},{1,6,L"reflections"},{1,7,L"trace"},{2,0,L"scene"},{3,0,L"antialiasing"},{4,0,L"time"},{4,1,L"weather"},{5,2,L"interface"},{7,0,L"optimization-shops"},{7,1,L"optimization-decorative"},{7,2,L"optimization-skills"},{7,3,L"optimization-pets"},{7,4,L"visible-players"},{7,5,L"visible-monsters"},{7,6,L"visible-pets"}};
         for(const auto &view:views){r.editorPage=view.page;r.editorSelection[view.page]=view.item;r.sceneSelection=0;frame();frame();CHECK(inspector());CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-"+view.name+L".png").c_str()));}
         r.editorPage=1;
         frame();frame();
@@ -598,9 +607,10 @@ int main() {
         for(int page:{0,1,2,3,4,5,7,8,9}){r.editorPage=page;frame();frame();CHECK(inspector());CHECK(inspector()->Size.x>240);CHECK(inspector()->Pos.x>=0&&inspector()->Pos.x+inspector()->Size.x<=334);}
         r.editorPage=7;
         for(int item=0;item<7;++item){r.editorSelection[7]=item;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-optimization-"+std::to_wstring(item)+L"-narrow.png").c_str()));}
+        r.editorPage=10;r.editorSelection[10]=0;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-shadow-narrow.png").c_str()));
         r.editorPage=8;r.editorSelection[8]=0;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-materials-narrow.png").c_str()));
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-narrow.png").c_str()));
-        r.editorPage=0;r.editorSelection[0]=4;frame();frame();activate(child(),"##panel-navigation");CHECK(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
+        r.editorPage=0;r.editorSelection[0]=5;frame();frame();activate(child(),"##panel-navigation");CHECK(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
         auto *navPopup=ImGui::GetCurrentContext()->OpenPopupStack.back().Window;CHECK(navPopup->Pos.x>=0&&navPopup->Pos.x+navPopup->Size.x<=334);
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-navigation-narrow.png").c_str()));
         ImGui::ActivateItemByID(ImHashStr("###select",0,navPopup->GetID("water")));frame();frame();CHECK(r.editorPage==1);

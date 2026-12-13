@@ -279,7 +279,7 @@ void Runtime::resetFrame(bool backbufferClear) {
                                     settings.skateParticleCustomColor||grassEnabled));
     const auto now = GetTickCount64();
     static const auto windStart = now;
-    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && settings.sky ? environment_.skyMinutes(settings) : -1.f,
+    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive()) ? environment_.skyMinutes(settings) : -1.f,
                                    now - windStart, backbufferClear && coastalWater);
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), now, !compare && !lost_);
     lastWaterDraws = waterDraws;
@@ -368,6 +368,10 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
             grass_->beforeTranslucency(settings,!inScene_);
         }
     }
+    if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
+        !particle.data && sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ &&
+        (vertexShaderActive_ || (fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212))))
+        effects_->sceneFX().captureShadow(settings, particle.buffered, vertexShaderActive_, drawFVF_);
     if (settings.waterV2 && !settings.iceWater && !lost_ && !hudStarted_ && settings.enabled && !compare &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)

@@ -76,6 +76,8 @@ if ($LASTEXITCODE) { throw 'Water reflection compilation failed' }
 if ($LASTEXITCODE) { throw 'Caustics compilation failed' }
 & '.\build\shaderc.exe' 'shaders/scene.hlsl' 'src/generated/scene_shaders.hpp' 'scene'
 if ($LASTEXITCODE) { throw 'Scene FX shader compilation failed' }
+& './build/shaderc.exe' 'shaders/shadow.hlsl' 'src/generated/shadow_shaders.hpp' 'shadow'
+if ($LASTEXITCODE) { throw 'ShadowFX shader compilation failed' }
 & '.\build\shaderc.exe' 'shaders/sfx.hlsl' 'src/generated/sfx_shaders.hpp' 'sfx'
 if ($LASTEXITCODE) { throw 'SFX shader compilation failed' }
 & './build/shaderc.exe' 'shaders/material.hlsl' 'src/generated/material_ps.hpp' 'MaterialPS' 'ps_2_a'

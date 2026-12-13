@@ -373,6 +373,8 @@ int main() {
     s.surfaceStrength = .7f;
     s.surfaceRoughness = .8f;
     s.surfaceDistance = 65;
+    s.shadowFX=true; s.shadowDetailed=true; s.shadowWorld=false; s.shadowActorLength=1.3f;
+    s.shadowSoftness=.33f; s.shadowDistance=36; s.shadowLighting=.4f;
     s.aoStrength = .8f;
     s.fogDensity = .008f;
     s.focusDistance = 48;
@@ -394,6 +396,15 @@ int main() {
           loaded.localLighting && loaded.characterLights);
     CHECK(loaded.surfaceReflections && loaded.surfaceStrength==.7f && loaded.surfaceRoughness==.8f &&
           loaded.surfaceDistance==65);
+    CHECK(loaded.shadowsActive() && loaded.shadowDetailed && !loaded.shadowWorld &&
+          loaded.shadowActorLength==1.3f && loaded.shadowSoftness==.33f &&
+          loaded.shadowDistance==36 && loaded.shadowLighting==.4f);
+    loaded.shadowActors=false;
+    CHECK(!loaded.shadowsActive());
+    loaded.shadowDistance=1000; loaded.shadowSoftness=0; loaded.sanitize();
+    CHECK(loaded.shadowDistance==80 && loaded.shadowSoftness==.1f);
+    loaded.resetSceneSection(21);
+    CHECK(loaded.shadowDistance==Settings{}.shadowDistance && loaded.shadowFX);
     loaded.surfaceStrength=2; loaded.surfaceRoughness=-1; loaded.surfaceDistance=1000;
     loaded.sanitize();
     CHECK(loaded.surfaceStrength==1 && loaded.surfaceRoughness==0 && loaded.surfaceDistance==100);

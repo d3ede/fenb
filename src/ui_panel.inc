@@ -270,11 +270,16 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
         return {{"scene", g(UiText::PanelSections), Tr(UiText::LightAtmosphere), nullptr, 2},
                 {"aa", g(UiText::PanelSections), Tr(UiText::Antialiasing), nullptr, 3},
                 {"water", g(UiText::PanelSections), "WaterFX", nullptr, 1},
+                {"shadowfx", g(UiText::PanelSections), g(UiText::ShadowFX), nullptr, 10},
                 {"optimization", g(UiText::PanelSections), Tr(UiText::Optimization), nullptr, 7},
                 {"tone", g(UiText::PanelColor), g(UiText::PanelTone), &s.color},
                 {"lights", g(UiText::PanelColor), g(UiText::PanelLights), &s.color},
                 {"color", g(UiText::PanelColor), g(UiText::PanelColorBalance), &s.color},
                 {"bloom", g(UiText::PanelEffects), "Bloom", &s.bloom}};
+    case 10:
+        return {{"shadow-look",g(UiText::PanelSections),g(UiText::ShadowLook)},
+                {"shadow-world",g(UiText::ShadowCasters),g(UiText::ShadowWorld),&s.shadowWorld},
+                {"shadow-actors",g(UiText::ShadowCasters),g(UiText::ShadowActors),&s.shadowActors}};
     case 1:
         return {{"waves", g(UiText::PanelSurface), g(UiText::PanelWaves)},
                 {"material", g(UiText::PanelMaterial), g(UiText::PanelWaterColor)},
@@ -334,6 +339,7 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
 }
 const char *PanelTitle(int page) {
     switch (page) {
+    case 10:return Tr(UiText::ShadowFX);
     case 9:return Tr(UiText::Grass);
     case 8:
         return Tr(UiText::MaterialsTab);
@@ -409,6 +415,11 @@ void PanelToggle(const char *id, const char *label, bool &value, const char *hel
     ImGui::Dummy({w, 32});
 }
 void ResetPanelParameters(int page, int item, Settings &s, bool puddleItem=false) {
+    if(page==10){
+        s.resetSceneSection(21+item);
+        if(item==0)s.shadowDetailed=Settings{}.shadowDetailed;
+        return;
+    }
     if(puddleItem){s.resetSceneSection(17);return;}
     if(page==4&&item==WorldUnderstoryItem){s.resetSceneSection(19);return;}
     if(page==4&&item==WorldCloudItem){s.resetSceneSection(20);return;}
@@ -423,21 +434,21 @@ void ResetPanelParameters(int page, int item, Settings &s, bool puddleItem=false
 #define DF(x) s.x = d.x
     if (page == 0)
         switch (item) {
-        case 4:
+        case 5:
             DF(exposure);
             DF(contrast);
             DF(gamma);
             break;
-        case 5:
+        case 6:
             DF(highlights);
             DF(shadows);
             break;
-        case 6:
+        case 7:
             DF(temperature);
             DF(tint);
             DF(saturation);
             break;
-        case 7:
+        case 8:
             s.resetBloom();
             break;
         }
@@ -517,6 +528,24 @@ void PanelParameters(Runtime &r, int item) {
     }
 #define SR(label, help, field, lo, hi, fmt, step)                                                            \
     Row(UiText::label, Tr(UiText::help), s.field, lo, hi, d.field, fmt, step)
+    if(page==10){
+        if(item==0){
+            const char *quality[]={Tr(UiText::Economical),Tr(UiText::High)};
+            int mode=s.shadowDetailed?1:0;
+            PanelCombo(UiText::Quality,"shadow-quality",mode,quality,2);
+            s.shadowDetailed=mode!=0;
+            SR(Strength,ShadowStrengthHelp,shadowStrength,0,1.4f,"%.2f",.05f);
+            SR(ShadowSoftness,ShadowSoftnessHelp,shadowSoftness,.1f,2,"%.2f",.05f);
+            SR(Distance,ShadowDistanceHelp,shadowDistance,16,80,"%.0f",2);
+            SR(ShadowTint,ShadowTintHelp,shadowLighting,0,1,"%.2f",.05f);
+        } else if(item==1){
+            SR(ShadowLength,ShadowWorldHelp,shadowWorldLength,.4f,1.6f,"%.2f",.05f);
+        } else {
+            SR(ShadowLength,ShadowActorsHelp,shadowActorLength,.4f,2,"%.2f",.05f);
+        }
+        PanelNote(Tr(item==0?UiText::ShadowHelp:item==1?UiText::ShadowWorldHelp:UiText::ShadowActorsHelp));
+        return;
+    }
     if(page==9){
         switch(item){
         case 0:{
@@ -566,21 +595,21 @@ void PanelParameters(Runtime &r, int item) {
     }
     if (page == 0)
         switch (item) {
-        case 4:
+        case 5:
             SR(Exposure, ExposureHelp, exposure, -2, 2, "%+.2f", .01f);
             SR(Contrast, ContrastHelp, contrast, .5f, 1.5f, "%.2f", .01f);
             SR(Gamma, GammaHelp, gamma, .5f, 2, "%.2f", .01f);
             break;
-        case 5:
+        case 6:
             SR(Highlights, HighlightsHelp, highlights, -.5f, .5f, "%+.2f", .01f);
             SR(Shadows, ShadowsHelp, shadows, -.5f, .5f, "%+.2f", .01f);
             break;
-        case 6:
+        case 7:
             SR(Temperature, TemperatureHelp, temperature, -1, 1, "%+.2f", .01f);
             SR(Tint, TintHelp, tint, -1, 1, "%+.2f", .01f);
             SR(Saturation, SaturationHelp, saturation, 0, 2, "%.2f", .01f);
             break;
-        case 7: {
+        case 8: {
             SR(Strength, BloomStrengthHelp, bloomStrength, 0, 2, "%.2f", .01f);
             SR(BrightnessThreshold, BrightnessThresholdHelp, threshold, 0, 1, "%.2f", .01f);
             SR(ThresholdSoftness, ThresholdSoftnessHelp, knee, .001f, .5f, "%.2f", .01f);
@@ -902,6 +931,8 @@ PanelMaster EditorMaster(Runtime &r) {
         return {Tr(UiText::ColorCorrection), &r.settings.color, "color-master", false};
     case 1:
         return {"WaterFX", &r.settings.water, "water-master", false};
+    case 10:
+        return {Tr(UiText::ShadowFX), &r.settings.shadowFX, "shadow-master", true, Tr(UiText::ShadowHelp)};
     case 2:
         return {Tr(UiText::PanelSceneQuality), &r.settings.sceneQuality, "scene-quality", true,
                 Tr(UiText::SceneQuality)};
@@ -949,7 +980,7 @@ void PanelMasterControl(PanelMaster master, float width) {
     ImGui::Dummy({width, 28});
 }
 void PanelEditor(Runtime &r) {
-    if (r.editorPage < 0 || r.editorPage >= 10)
+    if (r.editorPage < 0 || r.editorPage >= int(r.editorSelection.size()))
         r.editorPage = 0;
     if (r.editorPage == 6) {
         r.editorPage = 1;
@@ -962,7 +993,7 @@ void PanelEditor(Runtime &r) {
         return;
     int &selected = r.editorPage == 2 ? r.sceneSelection : r.editorSelection[r.editorPage];
     if (selected < 0 || selected >= int(items.size()) || items[selected].link >= 0)
-        selected = r.editorPage == 0 ? 4 : 0;
+        selected = r.editorPage == 0 ? 5 : 0;
     const auto origin = ImGui::GetCursorScreenPos();
     const auto available = ImGui::GetContentRegionAvail();
     const float width = available.x, height = std::max(65.f, available.y - 1), rail = 174, gap = 15;
@@ -1105,8 +1136,9 @@ void PanelEditor(Runtime &r) {
     const auto p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
     auto *draw = ImGui::GetWindowDrawList();
-    const bool showEnable = item.enabled && !(r.editorPage == 0 && selected >= 4 && selected <= 6);
+    const bool showEnable = item.enabled && !(r.editorPage == 0 && selected >= 5 && selected <= 7);
     const char *help = r.editorPage == 2 ? Tr(sceneItems[selected].description) : PanelDescription(r.editorPage);
+    if(r.editorPage==10)help=Tr(selected==0?UiText::ShadowHelp:selected==1?UiText::ShadowWorldHelp:UiText::ShadowActorsHelp);
     if(r.editorPage==8)help=Tr(selected==0?UiText::MaterialsCoverage:selected==2?UiText::MaterialSnowNote:
                              selected==3?UiText::MaterialMicroNote:UiText::MaterialReliefHelp);
     if(r.editorPage==3)help=Tr(selected==0?UiText::PanelFXAAHelp:selected==1?UiText::PanelSMAAHelp:UiText::MSAAHelp);
@@ -1159,6 +1191,7 @@ void PanelEditor(Runtime &r) {
     uiParameterDisabled = r.editorPage == 1 ? (!s.water || !s.enabled)
                           : item.enabled    ? !*item.enabled
                                             : false;
+    if(r.editorPage==10)uiParameterDisabled|=!s.enabled||!s.shadowFX;
     if(puddleItem)uiParameterDisabled|=!s.enabled;
     if(r.editorPage==8)uiParameterDisabled|=!s.enabled || (selected<3&&!s.materials);
     if(r.editorPage==9)uiParameterDisabled|=!s.enabled||!s.grass||!supported;
@@ -1190,7 +1223,7 @@ void PanelEditor(Runtime &r) {
 void DrawPanelEditor(Runtime &r) {
     if (r.resetEditorSelection) {
         r.editorSelection.fill(0);
-        r.editorSelection[0] = 4;
+        r.editorSelection[0] = 5;
         r.sceneSelection = 0;
         r.resetEditorSelection = false;
     }

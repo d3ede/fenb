@@ -44,9 +44,12 @@ struct Settings {
     }
     bool hasGroundVegetation() const { return grass || hasUnderstory(); }
     bool hasGroundCover() const { return hasGroundVegetation() || snowDrifts; }
+    bool shadowsActive() const {
+        return shadowFX && (shadowWorld || shadowActors) && (shadowStrength > 0 || shadowLighting > 0);
+    }
     bool postEnabled() const {
         return frostVignette || bloom || color || ssao || sunRays || fog || dof || adaptation || localLighting || fxaa ||
-               smaa || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);
+               smaa || shadowsActive() || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);
     }
     void resetSceneSection(int group);
     bool openOnStart = false;

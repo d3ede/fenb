@@ -55,7 +55,7 @@ class Runtime {
     bool compare = false;
     bool centerPanel = true;
     bool resetEditorSelection = true;
-    std::array<int, 10> editorSelection{};
+    std::array<int, 11> editorSelection{};
     int sceneSelection = 0;
     unsigned waterDraws = 0, lastWaterDraws = 0;
     int editorPage = 0;

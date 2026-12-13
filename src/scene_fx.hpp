@@ -50,6 +50,37 @@ class SceneFX {
     float nativeFog_[4]{}; // enabled, start, end, range-based
     float nativeFogColor_[4]{};
     Target emitterColor_[4], emitterPosition_[4], localField_;
+    struct ShadowCommand {
+        Com<IDirect3DVertexBuffer9> vertices;
+        Com<IDirect3DIndexBuffer9> indices;
+        Com<IDirect3DBaseTexture9> art;
+        Com<IDirect3DVertexDeclaration9> declaration;
+        std::unique_ptr<float[]> pose;
+        float placement[4][4]{};
+        SurfaceDraw draw;
+        UINT offset = 0, stride = 0;
+        float cut = 0;
+        bool terrain = false;
+    };
+    struct ShadowMap {
+        Target target;
+        Com<IDirect3DSurface9> depth;
+        float rows[3][4]{};
+        float pitch = 0;
+        UINT size = 0, draws = 0, triangles = 0;
+        bool ready = false;
+        std::vector<std::unique_ptr<ShadowCommand>> commands;
+    };
+    ShadowMap shadows_[2]; // scenery and animated meshes
+    Target shadowMask_, shadowOutput_;
+    Com<IDirect3DVertexShader9> shadowRigidVS_, shadowSkinVS_;
+    Com<IDirect3DPixelShader9> shadowCastPS_, shadowVisibilityPS_, shadowResolvePS_;
+    bool shadowFrame_ = false, shadowFailed_ = false;
+    float shadowNight_ = 0, shadowWarmth_ = 0;
+    void resetShadows(bool release);
+    void setupShadows(const Settings &);
+    bool replayShadows(ShadowMap &, bool actor);
+    IDirect3DTexture9 *shadeWorld(IDirect3DTexture9 *, const Settings &);
     Target surfaceMask_, surfaceOutput_;
     Com<IDirect3DSurface9> surfaceMaskDepth_;
     Com<IDirect3DVertexShader9> surfaceVS_;
@@ -247,11 +278,12 @@ class SceneFX {
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureRiver(SurfaceDraw);
+    void captureShadow(const Settings &, SurfaceDraw, bool skinned, DWORD fvf);
     void finishRiver(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }
     IDirect3DTexture9 *riverPlane() const { return riverReady_ ? riverLevel_.texture.p : nullptr; }
     void flushSurfaces(bool deferMirror = false);
-    bool pendingSurfaces() const { return !surfaceCommands_.empty() || !mirrorDraws_.empty() || !riverDraws_.empty(); }
+    bool pendingSurfaces() const { return !shadows_[0].commands.empty() || !shadows_[1].commands.empty() || !surfaceCommands_.empty() || !mirrorDraws_.empty() || !riverDraws_.empty(); }
     size_t bytes() const;
     bool depthReady() const {
         return depthReady_;

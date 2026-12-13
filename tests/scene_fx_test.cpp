@@ -397,7 +397,7 @@ int main(int argc, char **argv) {
     Com<IDirect3DVertexBuffer9> mirrorWall;
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false, splitPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
-    bool pavingChecker=false;
+    bool pavingChecker=false, selfShadow=false;
     bool absoluteWorldVertices=false;
     float absoluteWorldStep=1;
     float surfaceDepthBias=0, surfaceSlopeBias=0;
@@ -672,6 +672,12 @@ int main(int argc, char **argv) {
                     d->SetTexture(0,mirrorRed);
                     d->SetFVF(0x112);
                     d->SetStreamSource(0,mirrorWall,0,32);
+                    if (selfShadow) {
+                        d->SetStreamSource(0,surfaceVertices,0,sizeof(PavingVertex));
+                        fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,UINT(maskFloor.size()/3)},false,0x112);
+                    } else {
+                        fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x112);
+                    }
                     fx.sceneFX().captureSurface(settings,[] { return E_FAIL; },
                                                 {D3DPT_TRIANGLELIST,0,2});
                     fx.sceneFX().flushSurfaces();
@@ -1599,6 +1605,45 @@ int main(int argc, char **argv) {
         CHECK(SUCCEEDED(mirrorWall->Lock(0,0,&vertices,0)));
         memcpy(vertices,wall,sizeof(wall));
         mirrorWall->Unlock();
+        {
+            const auto saved=settings;
+            // Retain the same MSAA resolve path for the shadow-free reference.
+            settings.surfaceStrength=0;
+            settings.timeOverride=true;
+            settings.timeMinutes=495;
+            planeOnly=true;
+            settings.shadowLighting=0;
+            CHECK(render());
+            const auto unlit=Read(d);
+            settings.shadowFX=true;
+            CHECK(render() && fx.sceneFX().depthReady());
+            const auto shaded=Read(d);
+            CHECK(ColorDifference(unlit,shaded)>100);
+            CHECK(shaded[12*W+12]==unlit[12*W+12]);
+            settings.shadowWorld=false;
+            CHECK(render() && ColorDifference(unlit,Read(d))<100);
+            settings.shadowWorld=true;
+            settings.shadowDetailed=true;
+            settings.timeMinutes=1060;
+            CHECK(render() && ColorDifference(shaded,Read(d))>100);
+            // The rigid plaza is also a receiver. At grazing angles a sign error
+            // in the tap-depth adjustment draws parallel stripes on the plaza.
+            selfShadow=true;
+            for (bool detailed : {false,true}) {
+                settings.shadowDetailed=detailed;
+                CHECK(render());
+                const auto flat=Read(d);
+                unsigned bands=0;
+                for (UINT y=H*3/4; y<H-8; ++y)
+                    for (UINT x=W/4; x<W*3/4; ++x)
+                        bands+=Luma(unlit[y*W+x])-Luma(flat[y*W+x])>12;
+                printf("ShadowFX self-shadow pixels: detailed=%d bands=%u\n",int(detailed),bands);
+                CHECK(bands<10);
+            }
+            selfShadow=false;
+            planeOnly=false;
+            settings=saved;
+        }
         unsigned baseline=0;
         for (int pass=0;pass<4;++pass) {
             settings.sceneQuality=pass!=3;
