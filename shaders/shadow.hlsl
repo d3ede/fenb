@@ -129,7 +129,16 @@ float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     float3 dy=ClosestTangent(uv,float2(0,Texels.y),p,iy);
     float3 normal=normalize(cross(dx,dy)+float3(0,1e-10,0));
     if(dot(normal,p)>0)normal=-normal;
-    float grass=GrassSettings.w>.5 ? tex2Dlod(GrassCoverage,float4(uv,0,0)).r : 0;
+    float grass=0;
+    // Depth tangents straddle blades even in the holes between them.
+    [branch]if(GrassSettings.w>.5) {
+        float2 d=Texels.xy*.5;
+        float cover=tex2Dlod(GrassCoverage,float4(uv+d,0,0)).r+
+                    tex2Dlod(GrassCoverage,float4(uv-d,0,0)).r+
+                    tex2Dlod(GrassCoverage,float4(uv+float2(d.x,-d.y),0,0)).r+
+                    tex2Dlod(GrassCoverage,float4(uv+float2(-d.x,d.y),0,0)).r;
+        grass=.5*cover;
+    }
     float unstable=max(max(ix,iy),smoothstep(.05,.70,grass));
     normal=normalize(lerp(normal,Vertical.xyz,unstable)+float3(0,1e-6,0));
     float world=0,actors=0;

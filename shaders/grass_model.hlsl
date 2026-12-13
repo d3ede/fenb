@@ -105,11 +105,13 @@ Output GrassModelVS(Input i){
     o.uv=float3(i.uv.x,1-i.uv.y,snow);o.terrain=float4(groundColor.rgb,localWinter?snowCover:-1);return o;
 }
 float4 GrassModelPS(Output i,out float4 mask:COLOR1):COLOR0 {
-    float4 art=lerp(tex2D(Summer,i.uv.xy),tex2D(Winter,i.uv.xy),i.uv.z);
+    // Integrate a slightly wider footprint before testing thin blades.
+    float4 sampleUV=float4(i.uv.xy,0,.55);
+    float4 art=lerp(tex2Dbias(Summer,sampleUV),tex2Dbias(Winter,sampleUV),i.uv.z);
     // Mip alpha represents fractional coverage. Keep the opaque core, but
     // let filtered edges cross the old half-alpha threshold continuously.
-    float coverage=smoothstep(.22,.78,art.a);
-    clip(coverage-.14);
+    float coverage=smoothstep(.10,.90,art.a);
+    clip(coverage-.09);
     clip(tex2D(Ground,i.groundUV).g);
     float shade=dot(art.rgb,float3(.2126,.7152,.0722));
     float3 color=lerp(art.rgb,float3(.58,.49,.20)*lerp(.62,1.2,shade),CardControl.z*(1-i.uv.z))*i.color.rgb;

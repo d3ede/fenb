@@ -112,6 +112,16 @@ float4 SceneAO(float2 uv:TEXCOORD0):COLOR0 {
     float fade=saturate(1-z/Occlusion.w)*(raw<.999999);
     // Share depth samples, then choose the receiver at full resolution.
     float2 visibility=1-saturate(occlusion*(4/Quality.x)*fade*float2(Occlusion.x,Texel.z));
+    // The AO footprint includes ground visible through subpixel holes in
+    // the same tuft. Keep strong object AO from flashing through those gaps.
+    [branch]if(Texel.w>.5) {
+        float2 d=Texel.xy;
+        float cover=tex2Dlod(GrassCoverage,float4(uv+d,0,0)).r+
+                    tex2Dlod(GrassCoverage,float4(uv-d,0,0)).r+
+                    tex2Dlod(GrassCoverage,float4(uv+float2(d.x,-d.y),0,0)).r+
+                    tex2Dlod(GrassCoverage,float4(uv+float2(-d.x,d.y),0,0)).r;
+        visibility.x=lerp(visibility.x,visibility.y,smoothstep(0,1.25,cover));
+    }
     return float4(visibility,1,1);
 }
 float4 SceneRaySource(float2 uv:TEXCOORD0):COLOR0 {

@@ -165,8 +165,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
     device_->SetSamplerState(4,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
     device_->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
     device_->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-    device_->SetSamplerState(8,D3DSAMP_MINFILTER,D3DTEXF_POINT);
-    device_->SetSamplerState(8,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+    // Keep linear filtering on the coverage mask for subpixel grass edges.
     device_->SetTexture(8,grassMask);
     auto *processed = scene_.process(frame_, s, grassMask!=nullptr);
     device_->SetTexture(8,nullptr);
