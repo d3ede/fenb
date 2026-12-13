@@ -1906,6 +1906,32 @@ int main(int argc, char **argv) {
                 CHECK(SUCCEEDED(paving->GetPrivateData(EmitterTag,&tag,&size)));
                 CHECK((tag&32) && bool(tag&8192)==bridge && bool(tag&16384)==snowy);
                 CHECK(SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d)>0);
+                if (std::wcsstr(name,L"brick_MaFl01_new"))
+                    CHECK((tag>>16)==(42u | (94u<<8)));
+                if (snowy) {
+                    // Compare the seasonal replay with an explicit profile on identical
+                    // source texels. Toggling summer must not invalidate the texture tag.
+                    const bool pavers=std::wcsstr(name,L"pavers")!=nullptr;
+                    const bool savedSummer=settings.flarisSummer;
+                    flarisPaving=true;
+                    for (bool summer : {true,false}) {
+                        settings.flarisSummer=summer;
+                        CHECK(render());
+                        const float polish=SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d);
+                        const float rough=SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d,1);
+                        CHECK(polish>0 && rough>0);
+                        const DWORD summerProfile=pavers ? (42u | (94u<<8)) : (55u | (80u<<8));
+                        const DWORD winterProfile=pavers ? (38u | (76u<<8)) : (24u | (90u<<8));
+                        DWORD expected=32u | ((summer ? summerProfile : winterProfile)<<16);
+                        paving->SetPrivateData(EmitterTag,&expected,4,0);
+                        CHECK(render());
+                        CHECK(polish==SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d));
+                        CHECK(rough==SceneFXFixture::surfaceMaskMaximum(fx.sceneFX(),d,1));
+                        paving->SetPrivateData(EmitterTag,&tag,4,0);
+                    }
+                    settings.flarisSummer=savedSummer;
+                    flarisPaving=false;
+                }
                 if(bridge) {
                     bridgeUV=false;
                     surfaceVerticesReady=false;

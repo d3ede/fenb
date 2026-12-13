@@ -3,7 +3,9 @@
     "file": "World/Texture/brick_MaFl01_new.dds",
     "sourceHash": "aa3dcdd6d067b16600c140befaa72910528992e7d5a7b0d81c05a1a8b56595c3",
     "sha256": "c4f5aaf9ff9965336ceb98bf8bc6ece2b2ac109b8474a227332070af39b831a1",
-    "kind": 1
+    "kind": 1,
+    "reflectance": 42,
+    "roughness": 94
   },
   {
     "file": "World/Texture/brick_MaFl01.dds",

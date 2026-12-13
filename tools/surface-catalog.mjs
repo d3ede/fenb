@@ -5,13 +5,21 @@ import crypto from 'node:crypto';
 const root=process.argv[2];
 if(!root)throw Error('Usage: node tools/surface-catalog.mjs <client directory>');
 const identities=new Map();
-for(const item of JSON.parse(fs.readFileSync(new URL('./surface-materials.json',import.meta.url),'utf8'))){
+const materials=JSON.parse(fs.readFileSync(new URL('./surface-materials.json',import.meta.url),'utf8'));
+const seasonal=JSON.parse(fs.readFileSync(new URL('./summer-materials.json',import.meta.url),'utf8'));
+for(const item of materials){
  const {kind,reflectance,roughness}=item;
  const custom=reflectance!==undefined || roughness!==undefined;
  // 4 limits the bridge to deck UVs. 5 tracks the seasonal Flaris road swaps.
  if(![1,2,3,4,5].includes(kind) || (custom && ![reflectance,roughness].every(v=>Number.isInteger(v)&&v>=1&&v<=100)))
   throw Error('Invalid surface response: '+item.file);
- const response=custom?[kind,reflectance,roughness].join(', '):String(kind);
+ let response=custom?[kind,reflectance,roughness].join(', '):String(kind);
+ if(kind===5){
+  const swap=seasonal.find(a=>a.file===item.file && a.sourceHash===item.sourceHash && a.kind===6);
+  const summer=swap && materials.find(a=>a.file===swap.summer && a.sourceHash===swap.summerHash && a.kind===1);
+  if(!summer || !custom)throw Error('Missing seasonal paving response: '+item.file);
+  response+=', '+(summer.reflectance??55)+', '+(summer.roughness??80);
+ }
  function register(hash) {
   if(!/^[a-f0-9]{64}$/.test(hash) || (identities.has(hash) && identities.get(hash)!==response))
    throw Error('Invalid or conflicting surface identity: '+item.file);
@@ -30,7 +38,7 @@ for(const item of JSON.parse(fs.readFileSync(new URL('./surface-materials.json',
  // interpreting image-file bytes as a DDS header or hashing a misleading prefix.
  register(item.sha256);
 }
-let out='#pragma once\nstruct SurfaceIdentity { unsigned char hash[32]; unsigned kind; unsigned char reflectance=0, roughness=0; };\ninline constexpr SurfaceIdentity SurfaceIdentities[] = {\n';
+let out='#pragma once\nstruct SurfaceIdentity { unsigned char hash[32]; unsigned kind; unsigned char reflectance=0, roughness=0, summerReflectance=0, summerRoughness=0; };\ninline constexpr SurfaceIdentity SurfaceIdentities[] = {\n';
 for(const [hash,response] of identities)
  out+='{ {'+hash.match(/../g).map(v=>'0x'+v).join(',')+'}, '+response+' },\n';
 fs.writeFileSync('src/generated/surface_catalog.hpp',out+'};\n');

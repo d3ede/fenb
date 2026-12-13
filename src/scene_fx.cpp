@@ -806,8 +806,12 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
         if (!memcmp(digest, known.hash, 32)) {
             tag |= known.kind == 4 ? (8192 | 32) : known.kind == 5 ? (16384 | 32) :
                    known.kind == 1 ? 32 : known.kind == 3 ? 512 : 64;
-            // Cache both material percentages above the existing identity flags.
-            tag |= (DWORD(known.reflectance)<<16) | (DWORD(known.roughness)<<24);
+            // SeasonFX can switch the visible paving without changing the source texture.
+            // Keep its catalog index so the cached tag works for either season.
+            if (known.kind == 5)
+                tag |= DWORD(&known - SurfaceIdentities) << 16;
+            else
+                tag |= (DWORD(known.reflectance)<<16) | (DWORD(known.roughness)<<24);
             break;
         }
     if (!tag)
@@ -1365,14 +1369,14 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     command->draw=geometry; command->fvf=fvf; command->blend=blend!=0;
     memcpy(command->matrices,matrices,sizeof(matrices));
     float material[]={kind>=4?0.f:kind>=2?.8f:kind==1?.55f:0.f,kind>=2?.4f:.8f,blendMap?1.f:0.f,bridgeDeck?-1.f:kind==3?1.f:0.f};
-    if (kind && kind<=3 && (tag>>16)) {
+    if ((tag & 16384) && (tag>>16) < std::size(SurfaceIdentities)) {
+        const auto &road = SurfaceIdentities[tag>>16];
+        const bool summer = s.flarisSummer && flaris_;
+        material[0] = float(summer ? road.summerReflectance : road.reflectance)/100.f;
+        material[1] = float(summer ? road.summerRoughness : road.roughness)/100.f;
+    } else if (kind && kind<=3 && (tag>>16)) {
         material[0]=float((tag>>16)&255)/100.f;
         material[1]=float(tag>>24)/100.f;
-    }
-    // The mask is captured before SeasonFX replaces the winter texture.
-    if ((tag & 16384) && s.flarisSummer && flaris_) {
-        material[0] = .55f;
-        material[1] = .8f;
     }
     material[0]*=s.surfaceReflections?s.surfaceStrength:0.f;
     if (material[0] > 0) {
