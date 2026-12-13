@@ -245,6 +245,11 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
     d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
     d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
     d->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
+    // Foliage cutouts use the light's footprint, independent of the last
+    // main-camera material or the draw that triggered a resource barrier.
+    d->SetSamplerState(0,D3DSAMP_MAXMIPLEVEL,0);
+    d->SetSamplerState(0,D3DSAMP_MIPMAPLODBIAS,0);
+    d->SetSamplerState(0,D3DSAMP_SRGBTEXTURE,FALSE);
     d->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
     d->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
     if (!map.ready && FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff,1,0)))

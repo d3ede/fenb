@@ -54,12 +54,19 @@ float DepthAt(float2 uv) {
     return z>=1 ? 2048 : Camera.w/min(-.000001,z-Camera.z);
 }
 float3 PointAt(float2 uv) { return float3(uv*Screen.xy+Screen.zw,1)*DepthAt(uv); }
-float3 ClosestTangent(float2 uv,float2 stepUV,float3 p) {
+float3 ClosestTangent(float2 uv,float2 stepUV,float3 p,out float instability) {
     // Depth increments can exceed one screen pixel on D16. Fit both sides
     // of a continuous receiver, but never average across a silhouette.
     float3 a=PointAt(uv+stepUV*2)-p,b=p-PointAt(uv-stepUV*2);
     float tolerance=3*Lights.y*p.z*p.z+.15*(abs(a.z)+abs(b.z))+.0005;
-    return abs(a.z-b.z)<tolerance ? a+b : (dot(a,a)<dot(b,b)?a:b);
+    // On thin grass and foliage, both neighbours can be unrelated surfaces.
+    // Avoid turning subpixel changes in depth into a different sun direction.
+    float pixel=p.z*length(Screen.xy*stepUV)*2;
+    float noise=3*Lights.y*p.z*p.z;
+    instability=smoothstep(pixel,4*pixel+.0001,min(abs(a.z),abs(b.z))-noise)*
+                smoothstep(pixel,3*pixel+.0001,abs(a.z-b.z)-noise);
+    float continuous=1-smoothstep(tolerance,2*tolerance,abs(a.z-b.z));
+    return lerp(dot(a,a)<dot(b,b)?a:b,(a+b)*.5,continuous);
 }
 float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
                 float pitch,float softness,bool actor) {
@@ -79,36 +86,24 @@ float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
     float2 grid=center/(pitch*scale);
     // At a displaced tap the receiver moves away from the light by slope*delta.
     // Compensate on the receiver side or the plane casts periodic stripes on itself.
-    float footprint=max(pitch,actor?.041:.10);
-    // Estimate blocker separation to soften distant silhouettes more than contacts.
-    float blockers=0,count=0;
-    [loop]for(int k=0;k<4;k++) {
-        float2 offset=float2((k%2)*2-1,(k/2)*2-1)*footprint;
-        float d=tex2Dlod(map,float4(center+offset*scale,0,0)).r;
-        float2 delta=(floor(offset/pitch+grid)+.5-grid)*pitch;
-        float gap=(q.z-abs(d))*512+dot(slope,delta);
-        float hit=smoothstep(0,2*pitch,gap-bias-(d<0?.65:0));
-        blockers+=hit*min(12,gap);
-        count+=hit;
-    }
-    // An isolated leaf entering the search must not switch all twelve taps
-    // from a contact kernel to a full penumbra in a single frame.
-    float separation=blockers/(1+.75*count);
-    float radius=max(1.12*pitch,softness*(actor ? .025+.036*separation : .036+.052*separation));
-    float2 rot=float2(1,0);
+    // Evaluate the same texel centres as the receiver moves. A sliding
+    // point-sampled spiral changes taps abruptly, especially on thin leaves.
+    // The two separable tents have unit area at every fractional position.
+    float2 origin=floor(grid-.5)-.5;
     float shadow=0;
-    [loop]for(int j=0;j<12;j++) {
-        float2 offset=rot*(sqrt((j+.5)/12.)*radius);
-        float2 delta=(floor(offset/pitch+grid)+.5-grid)*pitch;
-        float d=tex2Dlod(map,float4(center+offset*scale,0,0)).r;
-        float gap=(q.z-abs(d))*512+dot(slope,delta)-bias;
-        // A grazing hillside must not paint its own tessellation onto the road.
+    [loop]for(int j=0;j<16;j++) {
+        float2 tap=origin+float2(j%4,j/4);
+        float2 delta=tap-grid;
+        float d=tex2Dlod(map,float4(tap*pitch*scale,0,0)).r;
+        float gap=(q.z-abs(d))*512+dot(slope,delta*pitch)-bias;
         float hit=d<0 ? .8*smoothstep(.72,4.4,gap) : smoothstep(0,pitch*.68,gap);
         if(actor)hit*=1-smoothstep(5,9,gap);
-        shadow+=hit;
-        rot=float2(-.73736888*rot.x-.67549029*rot.y,.67549029*rot.x-.73736888*rot.y);
+        float2 narrow=saturate(1-abs(delta));
+        float2 wide=.25*(2-abs(delta));
+        float penumbra=saturate(.22+softness*(.53+.48*smoothstep(0,actor?2:4,gap)));
+        shadow+=hit*lerp(narrow.x*narrow.y,wide.x*wide.y,penumbra);
     }
-    return shadow*(1./12)*(1-smoothstep(.80,.99,edge))*smoothstep(.01,.055,abs(incidence));
+    return shadow*(1-smoothstep(.80,.99,edge))*smoothstep(.01,.055,abs(incidence));
 }
 float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     // A half-resolution mask straddles four depth texels. Reconstruct the ray
@@ -116,10 +111,13 @@ float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     uv=(floor(uv/Texels.xy+.001)+.5)*Texels.xy;
     float3 p=PointAt(uv);
     if(p.z>Coverage.w || p.z<=0)return float4(0,0,0,2048);
-    float3 dx=ClosestTangent(uv,float2(Texels.x,0),p);
-    float3 dy=ClosestTangent(uv,float2(0,Texels.y),p);
+    float ix,iy;
+    float3 dx=ClosestTangent(uv,float2(Texels.x,0),p,ix);
+    float3 dy=ClosestTangent(uv,float2(0,Texels.y),p,iy);
     float3 normal=normalize(cross(dx,dy)+float3(0,1e-10,0));
     if(dot(normal,p)>0)normal=-normal;
+    float unstable=max(ix,iy);
+    normal=normalize(lerp(normal,Vertical.xyz,unstable)+float3(0,1e-6,0));
     float world=0,actors=0;
     [branch]if(Lights.z>.5)
         world=FilterMap(Source,p,normal,WorldRows[0],WorldRows[1],WorldRows[2],Coverage.x,Control.y,false);

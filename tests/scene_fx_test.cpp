@@ -1697,6 +1697,32 @@ int main(int argc, char **argv) {
             }
             printf("ShadowFX rotating camera: coverage=%d..%d\n",lo,hi);
             CHECK(hi-lo<5);
+            // Stable caster area alone cannot detect a flashing receiver.
+            // A tiny orbit should move a soft shadow by less than a pixel.
+            for(bool detailed:{false,true}){
+                settings.shadowDetailed=detailed;
+                settings.shadowLighting=.72f;
+                cameraYaw=.08f;
+                settings.shadowFX=false;
+                CHECK(render());
+                const auto baseline=Read(d);
+                settings.shadowFX=true;
+                CHECK(render());
+                const auto before=Read(d);
+                cameraYaw+=.0002f;
+                CHECK(render());
+                const auto after=Read(d);
+                CHECK(before.size()==W*H && after.size()==before.size() && baseline.size()==before.size());
+                unsigned jumps=0,covered=0;
+                for(UINT y=H/2;y<H-16;++y)for(UINT x=W/4;x<3*W/4;++x){
+                    const auto i=y*W+x;
+                    jumps+=std::abs(Luma(before[i])-Luma(after[i]))>16;
+                    covered+=std::abs(Luma(before[i])-Luma(baseline[i]))>12;
+                }
+                printf("ShadowFX subpixel orbit: detailed=%d jumps=%u covered=%u\n",int(detailed),jumps,covered);
+                CHECK(covered>100 && jumps<W*H/1000);
+            }
+            settings.shadowLighting=0;
             cameraOrbit=false;
             cameraYaw=0;
             sceneOffset={};
