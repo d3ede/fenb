@@ -37,7 +37,7 @@ float4 Illumination : register(c16);
 float4 Resolution : register(c17);
 float4 Quality : register(c18);
 float4 Local : register(c19); // count, strength, radius scale
-float4 SourceLife[8] : register(c44);
+float4 ActiveSources[32] : register(c116); // atlas UV, fade and radius scale
 float4 SourceToEye : register(c52);
 float4 FogBackdrop : register(c53);
 float4 NativeFog : register(c54);
@@ -756,6 +756,7 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
         float planeZ=ReceiverDepth(raw,receiver.b,Point(uv,1),planeNormal);
         if(receiver.a>.0001 && planeZ>0) {p=Point(uv,planeZ);n=planeNormal;}
     }
+    if(raw>=.999999)return float4(0,0,0,saturate(n.z*.5+.5));
     float3 light=0;
     [loop]for(int j=0;j<8;++j){
         if(j>=Local.x)break;
@@ -766,21 +767,23 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
         light+=LightColors[j].rgb*(saturate((dot(n,delta)+.6)/(d+.6))*falloff/attenuation);
     }
     [loop]for(int i=0;i<32;++i){
-        if(Quality.y<.5)break;
-        float2 q=float2(frac(i/8.0)+(1/16.0),floor(i/8.0)/4+(1/8.0));
+        if(i>=Quality.y)break;
+        float4 entry=ActiveSources[i];
+        float2 q=entry.xy;
         float4 position=tex2Dlod(AO,float4(q,0,0));
         if(position.w>.00001){
             float3 source=mul(float4(position.xyz/position.w+SourceToEye.xyz,0),View).xyz;
-            float3 delta=source-p;float distance=length(delta),range=Local.z*8;
-            if(distance<range){
+            float3 delta=source-p;float d2=dot(delta,delta),range=Local.z*8*entry.w;
+            if(d2<range*range){
+                float distance=sqrt(d2);
                 float3 color=tex2Dlod(Rays,float4(q,0,0)).rgb/position.w;
                 float falloff=pow(saturate(1-distance/range),2);
-                light+=min(3,color)*falloff*saturate((dot(n,delta)+.6)/(distance+.6))*SourceLife[i/4][i%4];
+                light+=min(3,color)*falloff*saturate((dot(n,delta)+.6)/(distance+.6))*entry.z;
             }
         }
     }
     // Keep receiver derivatives outside the sparse-source branch; alpha also records the receiver.
-    return float4(min(3,light*Local.y)*(raw<.999999),saturate(n.z*.5+.5));
+    return float4(min(3,light*Local.y),saturate(n.z*.5+.5));
 }
 float Luma(float3 rgb){return dot(rgb,float3(.299,.587,.114));}
 float4 FXAA(float2 uv:TEXCOORD0):COLOR0 {

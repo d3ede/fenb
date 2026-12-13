@@ -234,10 +234,11 @@ int main(int argc, char **argv) {
             loaded.language==Language::Russian);
         DeleteFileW(L"build/puddle-settings.ini");
     }
+    const bool lightBenchmark=argc>1&&!strcmp(argv[1],"--light-benchmark");
     const bool surfaceBenchmark=argc>1 && !strcmp(argv[1],"--surface-benchmark");
     bool nativeResolution=false;
     for(int i=1;i<argc;++i)if(!strcmp(argv[i],"--absolute-world"))nativeResolution=true;
-    if(surfaceBenchmark || nativeResolution){W=1920;H=1080;}
+    if(surfaceBenchmark || lightBenchmark || nativeResolution){W=1920;H=1080;}
     WNDCLASSW wc{};
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -295,9 +296,10 @@ int main(int argc, char **argv) {
         for (int x = 0; x < 2; ++x)
             *reinterpret_cast<DWORD *>((BYTE *)lock.pBits + y * lock.Pitch + x * 4) = 0xffffa040;
     emitter->UnlockRect(0);
-    DWORD tag = 1;
+    DWORD tag = lightBenchmark?257:1;
     emitter->SetPrivateData(EmitterTag, &tag, 4, 0); // Synthetic recognized source.
     bool character = false, fullNativeLights = false, glowDetail = false;
+    bool alphaWindow = false;
     bool emit = false, nativePoint = true, occluded = false, foreground = false;
     float cameraYaw = 0, cameraHeight = 4, cameraRadius=12;
     bool cameraOrbit = false;
@@ -864,11 +866,16 @@ int main(int argc, char **argv) {
             mat.Diffuse = {1, 1, 1, 1};
             d->SetMaterial(&mat);
             for (unsigned i=0;i<farEmitters;++i) {
-                auto distant=sceneWorld;distant._41+=200+i*10.f;
+                auto distant=sceneWorld;distant._41+=lightBenchmark?(i%2?1.f:-1.f)*(1+i/2)*2:200+i*10.f;
                 d->SetTransform(D3DTS_WORLD,&distant);
                 fx.sceneFX().captureEmitter(settings,[&]() {
                     return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(E));
                 });
+            }
+            if(alphaWindow) {
+                d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+                d->SetRenderState(D3DRS_LIGHTING,TRUE);
+                d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
             }
             auto lamp=sceneWorld;lamp._41+=emitterJitter;
             d->SetTransform(D3DTS_WORLD,&lamp);
@@ -1001,6 +1008,31 @@ int main(int argc, char **argv) {
         d->EndScene();
         return ok;
     };
+    if(lightBenchmark) {
+        emit=true;nativePoint=false;
+        Com<IDirect3DQuery9> fence;CHECK(SUCCEEDED(d->CreateQuery(D3DQUERYTYPE_EVENT,fence.out())));
+        auto flush=[&] {
+            if(FAILED(fence->Issue(D3DISSUE_END)))return false;
+            const auto start=GetTickCount64();
+            HRESULT status;
+            while((status=fence->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE)
+                if(GetTickCount64()-start>5000)return false;
+            return status==S_OK;
+        };
+        LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);
+        for(bool detailed:{false,true})for(unsigned sources:{1u,12u,32u})for(bool enabled:{false,true}) {
+            settings.localLighting=enabled;settings.sceneQuality=detailed;farEmitters=sources-1;
+            for(int i=0;i<12;i++)CHECK(render());
+            CHECK(flush());
+            if(enabled)CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==sources);
+            LARGE_INTEGER start{},end{};QueryPerformanceCounter(&start);
+            for(int i=0;i<120;i++){cameraYaw=.28f*std::sin(.051f*i);CHECK(render());}
+            CHECK(flush());QueryPerformanceCounter(&end);
+            printf("LIGHT BENCH quality=%d sources=%u enabled=%d %.4f ms/frame\n",detailed,sources,enabled,
+                double(end.QuadPart-start.QuadPart)*1000/frequency.QuadPart/120);
+        }
+        return 0;
+    }
     if(surfaceBenchmark) {
         surfaceFixture=true;surfaceTiles=28;surfaceUnknownTiles=1800;
         settings.surfaceStrength=1;settings.surfaceDistance=100;settings.surfaceRoughness=.65f;
@@ -1519,11 +1551,33 @@ int main(int argc, char **argv) {
     }
     cameraYaw = 0;
     CHECK(render());
+    // A lit alpha-blended model pass needs a dedicated emission mask. Ordinary
+    // particles under the same render states must not leave a permanent light.
+    settings.localLighting=false;CHECK(render());
+    alphaWindow=true;settings.localLighting=true;CHECK(render());
+    CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==0);
+    DWORD windowTag=1|256|32768;
+    emitter->SetPrivateData(EmitterTag,&windowTag,4,0);
+    CHECK(render());
+    CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==1);
+    // Compare identical receivers without the depth-writing window in either frame.
+    emit=alphaWindow=false;CHECK(render());
+    const float windowLight=SceneFXFixture::lightMaximum(fx.sceneFX(),d);
+    CHECK(windowLight>.001f);
+    SceneFXFixture::ageSources(fx.sceneFX(),60000);
+    cameraYaw=.68f;CHECK(render());cameraYaw=0;CHECK(render());
+    CHECK(std::abs(SceneFXFixture::lightMaximum(fx.sceneFX(),d)-windowLight)<.015f);
+    fx.sceneFX().beginFrame(false,-1,0,false,42);
+    CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==0);
+    emitter->SetPrivateData(EmitterTag,&tag,4,0);
+    emit=true;
     // Real captured ARGB8 lamp and window identities, without seeding private tags.
     Com<IDirect3DTexture9> syntheticEmitter;
     syntheticEmitter.p=emitter.p;syntheticEmitter->AddRef();
     for(const wchar_t *name:{L"SFX/Texture/obj_GenLight01.dds",L"SFX/Texture/sfx_light02.dds",
-                            L"Model/Texture/Obj_MaFlReq-light.dds"}) {
+                            L"Model/Texture/Obj_MaFlReq-light.dds",L"Model/Texture/Obj_MaFlHo01-light.dds",
+                            L"Model/Texture/Obj_MaFlAr01-light.dds",L"Model/Texture/Obj_MaSaHo01-light.dds",
+                            L"Model/Texture/Obj_MaDaPrLightSmall-light.dds",L"Model/Texture/Obj_MaDaPrLightBig-light.dds"}) {
         auto path=std::wstring(L"X:/Games/Homesickness/")+name;
         if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
         settings.localLighting=false;CHECK(render());
@@ -1541,15 +1595,10 @@ int main(int argc, char **argv) {
             for(float yaw:{-.65f,.8f}) {cameraYaw=yaw;CHECK(render());
                 CHECK(SceneFXFixture::lightMaximum(fx.sceneFX(),d)>.001f);}
             cameraYaw=0;
-            SceneFXFixture::ageSources(fx.sceneFX(),5000);CHECK(render());
-            const auto expired=Read(d);
-            settings.localLighting=false;CHECK(render());
-            const auto disabled=Read(d);unsigned expiredDelta=0;
-            for(size_t i=0;i<expired.size();++i)for(int shift:{0,8,16})
-                expiredDelta=std::max(expiredDelta,unsigned(abs(int((expired[i]>>shift)&255)-int((disabled[i]>>shift)&255))));
-            printf("Expired static light: mismatch=%u, maximum delta=%u\n",Difference(expired,disabled),expiredDelta);
-            CHECK(expiredDelta<=(pp.MultiSampleType?32u:1u));
-            settings.localLighting=true;
+            SceneFXFixture::ageSources(fx.sceneFX(),60000);CHECK(render());
+            CHECK(std::abs(SceneFXFixture::lightMaximum(fx.sceneFX(),d)-active)<.015f);
+            fx.sceneFX().beginFrame(false,-1,0,false,42);
+            CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==0);
             emit=true;
         }
         printf("Actual lamp/window upload recognized; persistent=%d, light=%.3f\n",bool(actualTag&256),active);

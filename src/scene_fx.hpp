@@ -206,9 +206,14 @@ class SceneFX {
         unsigned frame = 0;
         float anchor[3]{};
         bool persistent = false;
-        ULONGLONG lifetime() const { return persistent ? 5000 : 500; }
+        bool mask = false;
+        DWORD factor = 0;
+        bool active(ULONGLONG now) const { return key && (persistent || now - seen < 500); }
     };
     SourceSlot sources_[32]{};
+    bool emitterDirty_ = false;
+    float activeSources_[32][4]{};
+    unsigned activeCount_ = 0;
     unsigned sourceFrame_ = 0;
     float sourceOrigin_[4]{};
     bool sourceOriginValid_ = false;

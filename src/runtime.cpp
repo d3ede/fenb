@@ -264,7 +264,8 @@ void Runtime::resetFrame(bool backbufferClear) {
     const bool planarPaving = effectsEnabled && settings.sceneQuality && settings.surfaceReflections &&
                               settings.surfaceStrength > 0;
     const bool coastalWater = effectsEnabled && settings.waterV2 && !settings.iceWater;
-    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving || coastalWater) &&
+    const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving || coastalWater ||
+                            (effectsEnabled && settings.localLighting)) &&
                            environment_.playerPosition(player, &worldKey);
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));

@@ -105,6 +105,10 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     if (worldKey != sceneryWorld_ || flaris != flaris_ || !paving) pavingScenery_.clear();
     if (worldKey != sceneryWorld_ || flaris != flaris_ || (!backbufferClear && !shadowFrame_))
         clearShadowScenery();
+    if (worldKey != sceneryWorld_) {
+        memset(sources_, 0, sizeof(sources_));
+        sourceOriginValid_ = false;
+    }
     sceneryWorld_ = worldKey;
     resetShadows(false);
     // Keep both representations of midnight bit-identical before computing
@@ -424,19 +428,19 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
         glowPositions_[slot][3]=1.f/std::max(.01f,radius);
         glowColors_[slot][3]=light.power;
     }
-    float life[8][4]{};
-    for (unsigned i = 0; i < 32; ++i) {
-        const auto age = now - sources_[i].seen;
-        const auto lifetime = sources_[i].lifetime();
-        if (s.localLighting && sources_[i].key && age < lifetime) {
-            emitters_ = true;
-            // Static windows and world lamps survive short native visibility gaps. Moving
-            // particle emitters retain their short lifetime to avoid trails of stale lights.
-            life[i / 4][i % 4] = std::clamp(float(lifetime - age) /
-                (sources_[i].persistent ? 500.f : 400.f), 0.f, 1.f);
-        }
+    // Slots remain stable in the atlas. Only visit live ones per receiver.
+    activeCount_ = 0;
+    for (unsigned i = 0; s.localLighting && i < 32; ++i) {
+        const auto &slot = sources_[i];
+        if (!slot.active(now)) continue;
+        auto &entry = activeSources_[activeCount_++];
+        entry[0] = (float(i % 8) + .5f) / 8;
+        entry[1] = (float(i / 8) + .5f) / 4;
+        entry[2] = slot.persistent ? 1.f : std::min(1.f, float(500 - (now - slot.seen)) / 400);
+        // A window atlas can span several faces of the same building.
+        entry[3] = slot.mask ? 1.4f : 1.f;
     }
-    device_->SetPixelShaderConstantF(44, life[0], 8);
+    emitters_ = activeCount_ != 0;
     depthReady_ = geometry && camera_ && worldDepth_.p && depth_.capture(width, height, worldDepth_);
 #ifdef FENB_DIAGNOSTICS
     // Report transitions only. A capture can then distinguish camera rejection
@@ -641,7 +645,6 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     c[17][0] = ao_.width ? 1.f / ao_.width : 0;
     c[17][1] = ao_.height ? 1.f / ao_.height : 0;
     c[18][0] = s.sceneQuality ? 16 : 8;
-    c[18][1] = emitters_ ? 1.f : 0.f;
     c[18][2] = (s.sceneQuality?2.f:4.f)/w;
     c[18][3] = (s.sceneQuality?2.f:4.f)/h;
     c[17][2] = localField_.width ? 1.f / localField_.width : 0;
@@ -651,6 +654,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     c[19][2] = s.localRange;
     if (s.localLighting && emitters_)
         reduceEmitters(s);
+    c[18][1] = emitters_ ? float(activeCount_) : 0.f;
     c[19][3] = s.localLighting && (lights_ || emitters_) && localField_.texture.p ? 1.f : 0.f;
     device_->SetPixelShaderConstantF(0, c[0], 20);
     float depthPrecision[]={depth_.quantum(),(s.surfaceReflections || s.puddles) && surfaceCaptured_?1.f:0.f,
@@ -694,6 +698,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     device_->SetPixelShaderConstantF(28, colors_[0], 8);
     device_->SetPixelShaderConstantF(36, attenuation_[0], 8);
     if (c[19][3] > .5f) {
+        if (emitters_) device_->SetPixelShaderConstantF(116, activeSources_[0], activeCount_);
         PointSampler sourcePositions(device_, 2), sourceColors(device_, 3);
         // Camera occlusion of the bulb does not imply occlusion from every receiver.
         // No sparse screen-space shadow test: it creates displaced copies of character silhouettes.
@@ -835,7 +840,7 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
     tag = 0;
     for (auto &known : EmitterHashes)
         if (!memcmp(digest, known.hash, 32))
-            tag |= 1 | (known.persistent ? 256 : 0);
+            tag |= 1 | (known.persistent ? 256 : 0) | (known.mask ? 32768 : 0);
     for (auto &known : FoliageHashes)
         if (!memcmp(digest, known, 32))
             tag |= 2;
@@ -1808,16 +1813,13 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
     device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     if (!blend)
         return;
-    device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
-    if (write)
+    device_->GetFVF(&fvf);
+    if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZ || !(fvf & D3DFVF_TEXCOUNT_MASK))
         return;
     device_->GetRenderState(D3DRS_DESTBLEND, &dest);
-    if (dest != D3DBLEND_ONE)
-        return;
     device_->GetRenderState(D3DRS_SRCBLEND, &source);
-    device_->GetFVF(&fvf);
-    if (!blend || write || dest != D3DBLEND_ONE || (source != D3DBLEND_ONE && source != D3DBLEND_SRCALPHA) ||
-        (fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZ)
+    const bool additive = dest == D3DBLEND_ONE && (source == D3DBLEND_ONE || source == D3DBLEND_SRCALPHA);
+    if (!additive && !(dest == D3DBLEND_INVSRCALPHA && source == D3DBLEND_SRCALPHA))
         return;
     Com<IDirect3DPixelShader9> ps;
     device_->GetPixelShader(ps.out());
@@ -1829,6 +1831,9 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
         return;
     DWORD emitterTag = 0, tagSize = sizeof(emitterTag);
     base->GetPrivateData(EmitterTag, &emitterTag, &tagSize);
+    const bool mask = (emitterTag & 32768) != 0;
+    device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
+    if (!mask && (!additive || write)) return;
     // Native glows may be submitted after nameplates. They feed the next frame's cached lights;
     // 3D portraits and overlays with a different camera must never supply scene emitters.
     D3DMATRIX nativeView{}, nativeProjection{};
@@ -1847,7 +1852,7 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
     device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
     device_->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
     device_->GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coordinate);
-    if (lighting || test || transform || coordinate || !(fvf & D3DFVF_TEXCOUNT_MASK))
+    if ((!mask && (lighting || test)) || transform || coordinate)
         return;
     // Captured Flaris windows/signs sometimes retain SELECTARG1(CURRENT) in stage 1.
     // Accept only exact pass-through stages, not multitexture materials whose emission
@@ -1874,6 +1879,11 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
     for (int i = 0; i < 6; ++i)
         if (FAILED(device_->GetTextureStageState(0, keys[i], operations + i)))
             return;
+    if (mask && lighting) {
+        // A dedicated luminous layer is independent of the model's diffuse lighting.
+        operations[0] = D3DTOP_SELECTARG1;
+        operations[1] = D3DTA_TEXTURE;
+    }
     if (operations[0] < D3DTOP_SELECTARG1 || operations[0] > D3DTOP_ADD || operations[3] > D3DTOP_ADD)
         return;
     for (int i : {1, 2, 4, 5})
@@ -1917,15 +1927,21 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
     // Native glow layers move slightly around one bulb as the billboard faces the camera.
     for (unsigned i = 0; i < 32; ++i) {
         const float distance = distanceSquared(sources_[i].anchor, &world._41);
-        if (sources_[i].key == key && distance < nearest && now - sources_[i].seen < sources_[i].lifetime()) {
+        if (sources_[i].key == key && distance < nearest && sources_[i].active(now)) {
             slot = i; nearest = distance;
         }
     }
     if (slot != 32 && sources_[slot].frame == sourceFrame_)
         return; // One light per bulb/material, not one light per halo layer.
+    // A cached bulb stays in world space even if its billboard turns or is culled.
+    if (slot != 32 && sources_[slot].persistent && sources_[slot].factor == factor) {
+        sources_[slot].frame = sourceFrame_;
+        sources_[slot].seen = now;
+        return;
+    }
     if (slot == 32)
         for (unsigned i = 0; i < 32; ++i)
-            if (!sources_[i].key || now - sources_[i].seen >= sources_[i].lifetime()) { slot = i; break; }
+            if (!sources_[i].active(now)) { slot = i; break; }
     if (slot == 32) {
         float farthest = 0;
         unsigned replacement = 32;
@@ -1957,10 +1973,7 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
         return;
     if (!sourceOriginValid_ && FAILED(device_->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1, 0)))
         return;
-    D3DVIEWPORT9 vp{(emitterDraws_ % 8) * 32, (emitterDraws_ / 8) * 32, 32, 32, 0, 1};
-    device_->SetViewport(&vp);
-    vp.X = (slot % 8) * 32;
-    vp.Y = (slot / 8) * 32;
+    D3DVIEWPORT9 vp{(slot % 8) * 32, (slot / 8) * 32, 32, 32, 0, 1};
     device_->SetViewport(&vp);
     D3DRECT tile{LONG(vp.X), LONG(vp.Y), LONG(vp.X + 32), LONG(vp.Y + 32)};
     if (FAILED(device_->Clear(1, &tile, D3DCLEAR_TARGET, 0, 1, 0)))
@@ -1997,15 +2010,20 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw) {
     device_->SetRenderState(D3DRS_COLORWRITEENABLE, 15);
     device_->SetRenderState(D3DRS_COLORWRITEENABLE1, 15);
     device_->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    emitterDirty_ = true;
+    sources_[slot] = {};
     if (SUCCEEDED(draw())) {
         emitters_ = true;
         sources_[slot] = {key, now, sourceFrame_};
         sources_[slot].persistent = (emitterTag & 256) != 0;
+        sources_[slot].mask = mask;
+        sources_[slot].factor = factor;
         for (int i = 0; i < 3; ++i) sources_[slot].anchor[i] = world.m[3][i] + sourceOrigin_[i];
         ++emitterDraws_;
     }
 }
 void SceneFX::reduceEmitters(const Settings &) {
+    if (!emitterDirty_) return;
     PointSampler sourceData(device_, 0);
     for (int i = 1; i < 4; ++i) {
         const UINT factor = i == 3 ? 2 : 4;
@@ -2025,6 +2043,7 @@ void SceneFX::reduceEmitters(const Settings &) {
             }
         }
     }
+    emitterDirty_ = false;
 }
 IDirect3DTexture9 *SceneFX::exposure(IDirect3DTexture9 *input, const Settings &s) {
     if (!s.adaptation) {

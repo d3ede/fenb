@@ -88,5 +88,210 @@
     "file": "SFX/Texture/obj_GenLight01.dds",
     "rawHash": "7e989526467dcfec849e83fc93b81b54952650ec6e9049b0f480f6d14b39b773",
     "sha256": "1df4057a3df782cb9771252d9e3eb7aa3d11437b7bec59b61b4d0acd467b09ac"
+  },
+  {
+    "file": "Model/Texture/Obj_DuDkCoPrMineLight.dds",
+    "rawHash": "0b982fd62f85982b344513a706087f3c75f18ebe7410faa10153a28b7904a156",
+    "sha256": "3353c1946be3f1e5d29860d5c275055d84255f309ff855608a7fab332b11eeb4"
+  },
+  {
+    "file": "Model/Texture/Obj_DuDkCoPrSignalLamp-light.dds",
+    "rawHash": "c7866a481e0b758a11a4003f3b9e6a110a65d68e168c90effc49d59556f7ae36",
+    "sha256": "327f64e89b51dc138caeb5eec2e25dd88c1d769f4d0d9016a056321c1f6b016f"
+  },
+  {
+    "file": "Model/Texture/Obj_DuDkCoPrTunnel-light.dds",
+    "rawHash": "0b982fd62f85982b344513a706087f3c75f18ebe7410faa10153a28b7904a156",
+    "sha256": "3353c1946be3f1e5d29860d5c275055d84255f309ff855608a7fab332b11eeb4"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipCaptainbiglight.dds",
+    "rawHash": "99ac7aed0cd57e4a4724e7099ddd90a6a7b1954883e9af2e1e86ed8d6f6570af",
+    "sha256": "407107c02b18aa29d906696087ca04c141b7f5152ace5d2b1108c564fa676f19"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipCaptainlight.dds",
+    "rawHash": "daabedc1d1f20299d6d0ba9bbb04b6371b95ddb1a02310a33f84fdbd7baecc23",
+    "sha256": "f5f1935f879416a1c3883e32b80d4b3e1a960b89e44bcfaa5a1455af8fbd74c9"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipCrewlight.dds",
+    "rawHash": "33f80bd7dae91098926b079ade4f2cca8951ecad53eb02bf30b8eb8fd3550721",
+    "sha256": "401754bed3402669fc7bb031f4a66515450c97316bbbf44a2f115b9a43aa865f"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipDoorlamp.dds",
+    "rawHash": "d22f4c72ca134323df642ddd4417661a27fc21c1d6fcd8757ac4042d6c2b8281",
+    "sha256": "0ba46d12f1ea664687dc03ad83a17f42bc33f661e82010339be99b4104eae505"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipLamp01.dds",
+    "rawHash": "c8744fbca20b4970e15b6fdc3f1bb8475f2b6de8498237b92d27c1a4176eb9b0",
+    "sha256": "d9cae8e55a8d03609ad34bfc1ec022332afbaea452aee7465e7f00c220c33003"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipLamp02.dds",
+    "rawHash": "63c73bc0db2864775e443627a3e4a948a8d98be7eec9319485129fbcd9de400d",
+    "sha256": "35bb3cea58f3275f90087548b0094e023a35ebc762ac19a8d6d951bfd30b86e1"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipLamp03.dds",
+    "rawHash": "2c9404786fe2ede283dbbc2e6329d30be96cc65a7715d2f98b576ec1de3833c8",
+    "sha256": "25a5bbdaabf5b10cdbecc5415304bbc7dee472d86aa0c8762cdfae9d1f4918ad"
+  },
+  {
+    "file": "Model/Texture/Obj_FlyshipLamp04.dds",
+    "rawHash": "beaad429394a576ee6b4df9e28dc63486bf5d65b2a6538782e9233bce0f3d6ac",
+    "sha256": "54d4f5d2d5c41cbb19f184709ae4734d15ef939e5b9a89d8fdaa409fac1912e0"
+  },
+  {
+    "file": "Model/Texture/obj_FlyshipYellLight01.dds",
+    "rawHash": "84933950d9b0b6be8ddf9b08e9453f1cdd4ed7930a1b1d780bdc4af967573fca",
+    "sha256": "b6467dd989bfa4ba460dbb46c7664175dd6b985da9f8a5695e48b64c3bbb7f1e"
+  },
+  {
+    "file": "Model/Texture/Obj_HerneosLight01.dds",
+    "rawHash": "74af72ccda665e3a47783e3ff1e4696645337438083185177b20952e7a278ff4",
+    "sha256": "88245e39ea6b79a6f9ed7f8b175eb85442f0f430f101dc1200c37582df3dbda2"
+  },
+  {
+    "file": "Model/Texture/Obj_HerneosStLight01.dds",
+    "rawHash": "a36706508c06e8244697cd24c4c1ab17888bddf04fd2fce960129ac27bf31715",
+    "sha256": "d3f9eb71b7bc66d4c5886bee94d4fe4f608508a93f69dc23c98a96805f54159a"
+  },
+  {
+    "file": "Model/Texture/Obj_KalgasBossCrystalLight.dds",
+    "rawHash": "bd11bb76d938c4abff7467cf5990dc9912792df96f989338bb110b48f1cbbb00",
+    "sha256": "51d99d533d165f488d2a30d7ac7a932b766b49000862f8f4449bf69a354531d5"
+  },
+  {
+    "file": "Model/Texture/Obj_KalgasBossEntLight.dds",
+    "rawHash": "4ef07fb2f073d48d2266367cfc3af3ef3b3f150c5338099b585f626c9f0d4585",
+    "sha256": "2817ee98d5306e1898cf891dce390df934894417a3e9b12312737feb60dc3880"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaCoOffice_light.dds",
+    "rawHash": "d92806d0d854dd8f8a691cf7da461e4cf778656133b510f670e121fca74ddefa",
+    "sha256": "941acab0fbf3f5175399f68c7c05d6a86e742c27f2c04fc17d8886ce7b03da1c"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaCoOffice-light.dds",
+    "rawHash": "d1de28c11424b20e24e3d1af82010806c6ed410cd4a91613ea1de4170190c49a",
+    "sha256": "cf9a2e2da940a91babfaafd7ad59e38e4cd0f2b889a86427d04681078f4b0cdf"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrLightBig-light.dds",
+    "rawHash": "5be1e8a8cfc53b36259a5d03d7924e662cf89eec39d9735289efe4505158b8a7",
+    "sha256": "4805ac9aa74fb50b8a75945e3519ab668984e0e62ca2ffe430c340abe4381e69"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrLightSmall-light.dds",
+    "rawHash": "acd7a7409eaddd553d272d920e071ab2ddf50581e22050b8b1764229716dd909",
+    "sha256": "3fac5f1ba44864f4bce50ed2c50513266ba49be422a513441ea0d291ed98a18e"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrLongM01-light.dds",
+    "rawHash": "ff7bcc41f68f99cd8541c6dbef04707cc5bd6b95a6ce4daeade094e1921f27ce",
+    "sha256": "b645163e1dea6f6392179f99b5fa9e20f5a572e4bf9b880073ae781963efcf05"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrMine-light.dds",
+    "rawHash": "f14fb89497c7189dd4c8af981e3437ea6ee5debd51e16c11f3b40e787d7b7371",
+    "sha256": "b4da95be1654750fac9f0ff877a24a7419e84897c20f5abd27d23fbc14197205"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrSignalLamp-light.dds",
+    "rawHash": "443ed392794f26893a3d4d159fbee88feed7f1618a54c667896cb742d0f8d11b",
+    "sha256": "92ba3b42189a5143fe60e1393c6cabc9d34b7c5f40e3666a16211587759d3621"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaPrWaterLight-Light.dds",
+    "rawHash": "86ac30e61f6eb4940dc9522f47e0063e4ff17edbad58e72582b734cd400218b5",
+    "sha256": "3385c5e341c7ea61afdc94b7a47197494c8fc21ff7516c43f4d482865533f20e"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaReq01-light.dds",
+    "rawHash": "c6042219e38cc431e7fc9f9b8b013daee66306d1a49c65384e7f4ff9787ad021",
+    "sha256": "85b6c54fabb513b655f3f31fa376faf5bbb6f0cae5f06ed7e150ebc48d8cdc9f"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaRestaurant-light.dds",
+    "rawHash": "6306b1bcd5087214b81517bc7927ec7c5933f8f0f23f84dfc28c3bf0e7fd38fc",
+    "sha256": "bc1a1c8bba5f72b922eefe8bd069bb09bec4dd8b33b56a76e79b827e768b6756"
+  },
+  {
+    "file": "Model/Texture/Obj_MaDaStation01-light.dds",
+    "rawHash": "af22dc056bb429f880ae464fbeaaf3a63747d2c83da17b6a04184d4ddf799e3f",
+    "sha256": "c0a45ebcfb3e57efc53fb23c57131a64745547117187a754d06186151baaddfb"
+  },
+  {
+    "file": "Model/Texture/Obj_MaFlAr01-light.dds",
+    "rawHash": "02288982c6da0ed5c87096aa25aa69798b6cc26cdad40b9675e369118751a93d",
+    "sha256": "470e8bdbcb41d76260acf5f9ed83acd2752d9519889d9703ea6160355865f453"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaAr01-light.dds",
+    "rawHash": "6991b38315876a4a6e752280187da0d2bb78c9a5ab60e210fa7f56056101c01b",
+    "sha256": "a1a02daae20d274c181d2efb881d236f09444296f5ca3a27ffe001422d54b8b7"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaGe01-light.dds",
+    "rawHash": "a112bb3c21d27d75bc2c950ec495f7e4b647c776c94966cedd9bc873c766be85",
+    "sha256": "d519c11f89ab684072c2814a66e1e9aca0ff5ee1816c12d26947bd495d223022"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaHo01-light.dds",
+    "rawHash": "30caf98df4a28ae0ae0f7a3b8d8bb21bf8061fbdd60ba3d4250e1cf5dbfbf38d",
+    "sha256": "233730e72a364536156964c007f023d459732da74ea435a3ad411ec10167a991"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaHo02-light.dds",
+    "rawHash": "151f60faf89de5da2c01adb62de6a9b60df867c071cf5127ef3aa5cd5988732a",
+    "sha256": "e2c7c37c02e9a083dee58746f3332b9778e5d0707c349d9f7b1270c9da7695fa"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaHo03-light.dds",
+    "rawHash": "d51b64f0ec10bd7fa692a31cde9411e1a9e5ff6c390b8f9909c6a56bc9f630ed",
+    "sha256": "442bca5c36b55915331f591e6707fd40e5cd790581f71488ef071f6b08694311"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaHo04-light.dds",
+    "rawHash": "a82043017eda9ae922b3db92977477dda757566dc3a4ece266e755f8d9d23702",
+    "sha256": "cc5d47b79cc49870f9fabc77e9f98584b3033b42d6a25fcd200518610e9665dc"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaHo05-light.dds",
+    "rawHash": "64ff4e36e46c763d494646147f242978c6e6915aee5beed97450caf611357ec5",
+    "sha256": "8481cc2f2d2b7dd134b8dcc938ffec7c02a868db45af3c92f1e371e93604d7aa"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaHo06-light.dds",
+    "rawHash": "6e39cbeb53d43f8f92efe57c28a655d8a1540071a9c24d14c152a12821ae53ef",
+    "sha256": "233730e72a364536156964c007f023d459732da74ea435a3ad411ec10167a991"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaPrLi01-light.dds",
+    "rawHash": "214b0a8197e1668db3b3933dffe1ecbf00eff2ae33479dc22990313be019fcc9",
+    "sha256": "2c74dfe8489afd0683be1d610921092c9b2393b5e9f0db9b48e0d228962001f4"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaPuHouse03-light.DDS",
+    "rawHash": "f8a0f8057f330f50d9fdfbcfbbc18791dd65630bd8ad69a320214eed49b4d8a2",
+    "sha256": "5b896365395bc6ac28e417f999bb32db292e35fcba46de5070bc421a59d9316f"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaReq01-light.dds",
+    "rawHash": "24dcefe8278b6919fb2d9edb7ca458c142d0cf64674613a65674e954d7b055d9",
+    "sha256": "f4854fd5bf1747124bfc97133b4abdf3e874b90b9d0c80624d9c0f10df46671c"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSaRestaurant-light.dds",
+    "rawHash": "0321eb7f2b62cb7c2ba2e6d566d2154d0eebbd55aa17576274eabb14df9765a8",
+    "sha256": "6e85e588b68df2fe781b98335c1d16beba8852d5c3558a3119c93e266e892409"
+  },
+  {
+    "file": "Model/Texture/Obj_MaSuPrGateway-light.dds",
+    "rawHash": "43a35802ee3ddd89343933d6185b2d3948f2cac9cd9c1400fafaa85b5f3f71bd",
+    "sha256": "91b7d900b3e5da0bd3e58ed4d2b4d47d645931e378fcd1f29d67e1c457ff70c2"
   }
 ]
