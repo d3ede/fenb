@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     auto fail=[&](int status){fclose(output);DeleteFileA(temporary.c_str());return status;};
     fprintf(output, "#pragma once\n#include <windows.h>\n");
     const char* entries[] = {"Bright", "Blur", "Composite"};
-    const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","SkyCyclePS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","MirrorPlanePS","MirrorVS","MirrorPS","RiverLevelVS","RiverLevelPS","RiverMirrorVS","RiverMirrorPS","SurfaceReflectionPS","SurfaceResolvePS","PuddleRipplePS"};
+    const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","SkyCyclePS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","MirrorPlanePS","MirrorVS","MirrorPS","RiverLevelVS","RiverLevelPS","RiverMirrorVS","RiverLayerVS","RiverMirrorPS","SurfaceReflectionPS","SurfaceResolvePS","PuddleRipplePS"};
     const char* smaaEntries[]={"SMAAEdges","SMAAWeights","SMAABlend"};
     const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS","WakeVS","WakePS"};
     const char* waterEntries[]={"WaterV2PS","OceanPS"};

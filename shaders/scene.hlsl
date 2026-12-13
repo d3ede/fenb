@@ -805,6 +805,7 @@ struct MirrorOutput {
  float3 normal:TEXCOORD1;
  float3 reflected:TEXCOORD2;
  float2 height:TEXCOORD3;
+ float2 maskUV:TEXCOORD4;
 };
 MirrorOutput MirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
  MirrorOutput o;
@@ -816,6 +817,7 @@ MirrorOutput MirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TE
  o.position=mul(float4(o.reflected,1),SkyProjection);
  o.normal=mul(normal,(float3x3)SkyWorld);
  o.height=float2(above,plane);
+ o.maskUV=0;
  o.uv=uv;
  return o;
 }
@@ -845,6 +847,7 @@ MirrorOutput RiverMirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 
  float level=tex2Dlod(Image,float4(.5,.5,0,0)).r;
  float4 w=mul(float4(position,1),SkyWorld);
  o.height=float2(w.y-level,0);
+ o.maskUV=0;
  w.y=2*level-w.y;
  o.reflected=mul(w,SkyView).xyz;
  o.position=mul(float4(o.reflected,1),SkyProjection);
@@ -852,6 +855,12 @@ MirrorOutput RiverMirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 
  o.uv=uv;
  return o;
 }
+MirrorOutput RiverLayerVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0,float2 mask:TEXCOORD1) {
+ MirrorOutput o=RiverMirrorVS(position,normal,uv);
+ o.maskUV=mask;
+ return o;
+}
+sampler2D RiverMask:register(s1);
 float4 RiverMirrorPS(MirrorOutput i):COLOR0 {
  float4 art=tex2D(Image,i.uv);
  clip(art.a-Camera.w);
@@ -859,6 +868,7 @@ float4 RiverMirrorPS(MirrorOutput i):COLOR0 {
  float3 light=Camera.rgb+Viewport.rgb*saturate(dot(normalize(i.normal),Texel.xyz));
  // Keep distant trees. Only tall floating scenery fades back to the sky.
  float visibility=(1-smoothstep(60,97,i.height.x))*(1-smoothstep(230,320,length(i.reflected)));
+ if(Texel.w>.5)visibility=tex2Dlod(RiverMask,float4(i.maskUV,0,0)).a;
  return float4(art.rgb*saturate(light),visibility);
 }
 

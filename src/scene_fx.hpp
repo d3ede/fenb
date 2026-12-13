@@ -75,7 +75,7 @@ class SceneFX {
     struct MirrorDraw {
         Com<IDirect3DVertexBuffer9> vertices;
         Com<IDirect3DIndexBuffer9> indices;
-        Com<IDirect3DBaseTexture9> art;
+        Com<IDirect3DBaseTexture9> art, terrainMask;
         SurfaceDraw draw;
         UINT offset = 0, stride = 0;
         D3DMATRIX world{}, view{};
@@ -88,7 +88,7 @@ class SceneFX {
     Target riverLevel_, nextLevel_, riverColor_;
     Com<IDirect3DSurface9> riverDepth_;
     Com<IDirect3DPixelShader9> levelPS_, riverPS_;
-    Com<IDirect3DVertexShader9> levelVS_, riverVS_;
+    Com<IDirect3DVertexShader9> levelVS_, riverVS_, riverLayerVS_;
     bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
     bool riverReady_ = false, riverFailed_ = false;
     UINT riverCount_ = 0, riverTriangles_ = 0;

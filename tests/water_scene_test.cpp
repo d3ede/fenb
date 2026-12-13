@@ -202,6 +202,7 @@ int main(int argc, char **argv) {
     bool steppedMesh = false;
     bool foregroundBank = false;
     bool translatedScene = false;
+    bool blendedBank = false;
     bool bakedScene = false, distantWall = false;
     bool cutoutFoliage = false;
     uint32_t waterWorld = 0;
@@ -247,10 +248,17 @@ int main(int argc, char **argv) {
         scene.beginFrame();
         if (settings.waterV2) {
             scene.observe(settings);
-            d->SetFVF(0x112);
+            d->SetFVF(blendedBank ? 0x212 : 0x112);
             d->SetTexture(0, texture);
-            d->SetStreamSource(0, bank, 0, 32);
+            d->SetStreamSource(0, bank, 0, 40);
+            if (blendedBank) {
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+                d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+                d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+            }
             scene.captureRiver({D3DPT_TRIANGLELIST, 0, 2});
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
             d->SetTexture(0, nullptr);
         }
@@ -364,7 +372,7 @@ int main(int argc, char **argv) {
     {
         const auto saved=settings;
         // The second frame replays a rigid bank above a nonzero water plane.
-        const float mesh[][8] = {
+        const float mesh[][10] = {
             {-4,0,14,0,0,-1,0,0}, {4,0,14,0,0,-1,1,0}, {-4,6,14,0,0,-1,0,1},
             {4,0,14,0,0,-1,1,0}, {4,6,14,0,0,-1,1,1}, {-4,6,14,0,0,-1,0,1}};
         CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(mesh),0,0x112,D3DPOOL_MANAGED,bank.out(),nullptr)));
@@ -385,6 +393,16 @@ int main(int argc, char **argv) {
         unsigned reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
         CHECK(reflected>100);
+        // The captured mainland terrain uses two UV sets, blend on, alpha test off.
+        blendedBank=true;
+        CHECK(render(-2,false,true));
+        CHECK(scene.riverReflection() && scene.riverPlane());
+        auto terrain=ReadFrame(d);
+        CHECK(terrain.size()==first.size());
+        reflected=0;
+        for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],terrain[i])>50;
+        CHECK(reflected>100);
+        blendedBank=false;
         // Compare identical submerged geometry after each world change. A cold inlet
         // and a tropical beach must not retain the last world's color.
         auto redSum=[&](uint32_t world, float height) {

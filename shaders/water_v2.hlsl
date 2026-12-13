@@ -5,16 +5,17 @@ sampler2D RiverSky : register(s8);
 
 // Soft caustic folds. Waves intersect the submerged floor in world coordinates.
 float3 lightBands(float2 q, float time){
-    float2 w=sin(float2(dot(q,float2(1.09,.57)),dot(q,float2(-.39,1.42)))+float2(.78,-.56)*time);
-    q+=.44*w.yx+.21*sin(q.yx*2.15+float2(.62,-.54)*time);
-    float3 angles=float3(q.x*1.9+.67*q.y, q.y*2.42-.41*q.x, (q.x-q.y)*1.95)+float3(.74,-.68,.46)*time;
+    float2 w=sin(float2(dot(q,float2(1.09,.57)),dot(q,float2(-.39,1.42)))+float2(.48,-.41)*time);
+    q+=.31*w.yx+.13*sin(q.yx*2.15+float2(.62,-.54)*time);
+    // Let the folds open and close locally, with only a slow net drift.
+    float3 angles=float3(q.x*1.9+.67*q.y, q.y*2.42-.41*q.x, (q.x-q.y)*1.95)+float3(.12,-.17,.09)*time;
     float3 a=sin(angles);
-    float3 b=cos(angles.zxy+1.6*a.yzx);
+    float3 b=cos(angles.zxy+1.3*a.yzx+float3(.84,-.72,.59)*time);
     float3 d=a+.56*b;
     // Chromatic focal shift across a bright wave crest, independent of reflection UV.
-    float3 wgt=saturate(.49+.66*b.yzx)*float3(1,.95,.43);
-    float3 red=d-.171,blue=d+.171;
-    return float3(dot(exp2(-red*red*8.6),wgt),dot(exp2(-d*d*8.6),wgt),dot(exp2(-blue*blue*8.6),wgt));
+    float3 wgt=saturate(.34+.78*b.yzx)*float3(.82,1,.36);
+    float3 red=d-.255,blue=d+.255;
+    return float3(dot(exp2(-red*red*5.2),wgt),dot(exp2(-d*d*5.2),wgt),dot(exp2(-blue*blue*5.2),wgt));
 }
 // Alpha separates actual scenery from sky so clouds cannot bleach distant water.
 float4 reflectedSample(float2 coord, float3 view, float height, float3 light) {
@@ -150,11 +151,11 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
 
         float warmth=max(WaterMode.x,smoothstep(.15,.55,scene.r-scene.b));
         float luminance=dot(scene,float3(.2126,.7152,.0722));
-        scene=lerp(scene,luminance.xxx,lerp(.29,.145,warmth))*.93+.055;
+        scene=lerp(scene,luminance.xxx,lerp(.21,.105,warmth))*.96+.035;
         float edge=smoothstep(.00,.32,vertical);
-        float skyWeight=.155+.377*broad+.16*surfaceF+.202*warmth;
-        skyWeight*=1-.30*smoothstep(.55,.95,luminance);
-        float sceneryWeight=.16+.43*broad+.24*surfaceF;
+        float skyWeight=.085+.435*broad+.23*surfaceF+.115*warmth;
+        skyWeight*=1-.21*smoothstep(.55,.95,luminance);
+        float sceneryWeight=.19+.58*broad+.19*surfaceF;
         float reflectionWeight=lerp(skyWeight,sceneryWeight,reflected.a)*edge*surface;
         float3 sky=scene;sky.g+=warmth*.28*max(0,sky.r-sky.g);
         float3 base=body;
@@ -174,8 +175,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
             {
                 // The original mesh/cutout defines coverage, even on almost coplanar sand flats.
                 // Minimum optical presence belongs to the surface, not to reconstructed floor depth.
-                float opticalDepth=(vertical*.215+min(path,5)*.041)*Subsurface.y;
-                opticalDepth*=1.01;
+                float opticalDepth=(vertical*.143+min(path,5)*.029)*Subsurface.y;
                 float3 transmission=exp(-float3(1.21,.93,.84)*opticalDepth);
                 base=through*transmission+body*(1-transmission);
                 float shallows=saturate(opticalDepth*1.35)*exp(-opticalDepth*.72);
@@ -186,12 +186,13 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float travel=min(vertical,5)*rsqrt(.78+macroFacing*macroFacing);
         float2 floorXZ=world.xz-v.xz*travel +ripple*.070*shore;
 
-        float2 bands=floorXZ*float2(.93,.87);
-        float3 field=lightBands(bands,t*.64);
+        float2 bands=floorXZ*float2(.78,.93);
+        float3 field=lightBands(bands,t*.89);
         float focus=saturate(.51+.96*second.y+.36*first.x);
         field*=lerp(.45,1.06,focus);
         float weight=surface*smoothstep(.025,.52,vertical)*exp(-vertical*.205)*(1-smoothstep(.068,.27,footprint));
-        base+=lerp(float3(.181,.2,.22),float3(.144,.119,.1),warmth)*illumination*weight*min(1.0,field);
+        base+=lerp(float3(.113,.128,.145),float3(.102,.087,.082),warmth)*illumination*weight*
+              (1-.55*reflectionWeight)*min(1.0,field);
         // Broken wash at the depth intersection. No stripe over open water or skirts.
         float wash=saturate(.51+.31*ripple.x+.23*second.y);
         float crest=exp2(-vertical*vertical*40)*(.47+.53*wash);

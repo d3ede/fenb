@@ -131,6 +131,7 @@ void SceneFX::invalidate() {
     releaseMirror();
     releaseRiver();
     riverVS_.out(); riverPS_.out(); levelVS_.out(); levelPS_.out();
+    riverLayerVS_.out();
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
     surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear();
@@ -1029,7 +1030,24 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
     device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
-    if (!z || !write || (blend && !test)) return;
+    if (!z || !write) return;
+    bool maskedTerrain = false;
+    if (blend && !test) {
+        // Neuz draws solid banks with blending enabled even on the base
+        // layer. Replay its first UV set, never a translucent mask as a wall.
+        DWORD fvf = 0, src = 0, dst = 0, op = 0, arg = 0;
+        if (!river || FAILED(device_->GetFVF(&fvf)) || fvf != 0x212 ||
+            FAILED(device_->GetRenderState(D3DRS_SRCBLEND, &src)) || src != D3DBLEND_SRCALPHA ||
+            FAILED(device_->GetRenderState(D3DRS_DESTBLEND, &dst)) || dst != D3DBLEND_INVSRCALPHA ||
+            FAILED(device_->GetTextureStageState(1, D3DTSS_ALPHAOP, &op))) return;
+        if (op != D3DTOP_DISABLE) {
+            if (op != D3DTOP_SELECTARG1 && op != D3DTOP_SELECTARG2) return;
+            if (FAILED(device_->GetTextureStageState(1, op == D3DTOP_SELECTARG1 ? D3DTSS_ALPHAARG1 :
+                                                    D3DTSS_ALPHAARG2, &arg))) return;
+            if (arg != D3DTA_CURRENT && arg != D3DTA_TEXTURE) return;
+            maskedTerrain = arg == D3DTA_TEXTURE;
+        }
+    }
     Com<IDirect3DVertexShader9> vs;
     Com<IDirect3DPixelShader9> ps;
     D3DMATRIX view{}, projection{};
@@ -1052,9 +1070,17 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
             if (std::abs(projection.m[i][j] - projection_.m[i][j]) > .00001f ||
                 (i < 3 && j < 3 && std::abs(view.m[i][j] - view_.m[i][j]) > .00001f)) return;
     auto cmd = std::make_unique<MirrorDraw>();
+    if (maskedTerrain) {
+        DWORD coord = 0, transform = 0;
+        if (FAILED(device_->GetTextureStageState(1, D3DTSS_TEXCOORDINDEX, &coord)) || coord != 1 ||
+            FAILED(device_->GetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, &transform)) || transform ||
+            FAILED(device_->GetTexture(1, cmd->terrainMask.out())) || !cmd->terrainMask.p ||
+            cmd->terrainMask->GetType() != D3DRTYPE_TEXTURE) return;
+        cmd->lighting[2][3] = 1.f;
+    }
     if (FAILED(device_->GetTransform(D3DTS_WORLD, &cmd->world)) ||
         FAILED(device_->GetStreamSource(0, cmd->vertices.out(), &cmd->offset, &cmd->stride)) ||
-        !cmd->vertices.p || cmd->stride < 32 ||
+        !cmd->vertices.p || cmd->stride < (maskedTerrain ? 40u : 32u) ||
         (draw.indexed && (FAILED(device_->GetIndices(cmd->indices.out())) || !cmd->indices.p))) return;
     cmd->view = view;
     cmd->draw = draw;
@@ -1152,7 +1178,31 @@ bool SceneFX::replayMirror(bool river) {
     device_->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
     device_->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     device_->SetVertexShaderConstantF(8, &projection_.m[0][0], 4);
+    bool overlay = false;
     for (const auto &cmd : (river ? riverDraws_ : mirrorDraws_)) {
+        if (overlay != (cmd->terrainMask.p != nullptr)) {
+            overlay = !overlay;
+            // Blend the secondary terrain UV only over matching bank depth.
+            // Preserve target alpha, which distinguishes scenery from sky.
+            if (overlay) {
+                if (!riverLayerVS_.p && FAILED(device_->CreateVertexShader(ShaderRiverLayerVS, riverLayerVS_.out())))
+                    return false;
+                device_->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+                device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                device_->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+                for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER})
+                    device_->SetSamplerState(1, key, D3DTEXF_LINEAR);
+                for (auto key : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
+                    device_->SetSamplerState(1, key, D3DTADDRESS_CLAMP);
+                device_->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+            }
+            if (FAILED(device_->SetVertexShader(overlay ? riverLayerVS_.p : vs.p)) ||
+                FAILED(device_->SetFVF(overlay ? 0x212 : 0x112))) return false;
+            device_->SetRenderState(D3DRS_ALPHABLENDENABLE, overlay);
+            device_->SetRenderState(D3DRS_COLORWRITEENABLE, overlay ? 7 : 15);
+            device_->SetRenderState(D3DRS_ZFUNC, overlay ? D3DCMP_EQUAL : D3DCMP_LESSEQUAL);
+        }
+        if (overlay && FAILED(device_->SetTexture(1, cmd->terrainMask))) return false;
         device_->SetRenderState(D3DRS_CULLMODE, cmd->cull == D3DCULL_CW ? D3DCULL_CCW :
                                 cmd->cull == D3DCULL_CCW ? D3DCULL_CW : D3DCULL_NONE);
         device_->SetVertexShaderConstantF(0, &cmd->world.m[0][0], 4);
