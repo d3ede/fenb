@@ -1,7 +1,9 @@
-// Directional shadow maps for the main camera only. Meshes are borrowed until
-// the same write barrier used by surface reflections, never across frames.
+// Directional shadow maps for the main camera only. Only verified static
+// placements survive a frame boundary, with the same write stamps as mirrors.
 void SceneFX::resetShadows(bool release) {
-    shadowFrame_ = shadowFailed_ = false;
+    restoreNativeShadow();
+    shadowFrame_ = shadowFailed_ = shadowApplied_ = false;
+    terrainDraws_ = terrainTriangles_ = 0;
     for (auto &map : shadows_) {
         map.commands.clear();
         map.draws = map.triangles = 0;
@@ -9,6 +11,8 @@ void SceneFX::resetShadows(bool release) {
         if (release) { map.target.clear(); map.depth.out(); }
     }
     if (!release) return;
+    shadowFallback_ = false;
+    shadowScenery_.clear();
     shadowOutput_.clear();
     shadowMask_.clear();
     shadowRigidVS_.out();
@@ -16,6 +20,38 @@ void SceneFX::resetShadows(bool release) {
     shadowCastPS_.out();
     shadowVisibilityPS_.out();
     shadowResolvePS_.out();
+}
+
+// Flyff projects its combined character/prop map in stage 2, after the
+// terrain blend mask. Leave ordinary lightmaps and the source RT untouched.
+void SceneFX::muteNativeShadow(const Settings &s) {
+    if (!shadowFrame_ || shadowFailed_ || shadowFallback_ || nativeShadowMuted_ ||
+        !s.shadowsActive() || s.shadowStrength <= 0) return;
+    Com<IDirect3DBaseTexture9> layer;
+    D3DSURFACE_DESC info{};
+    if (FAILED(device_->GetTexture(2,layer.out())) || !layer.p || layer->GetType()!=D3DRTYPE_TEXTURE ||
+        FAILED(static_cast<IDirect3DTexture9 *>(layer.p)->GetLevelDesc(0,&info)) ||
+        !(info.Usage & D3DUSAGE_RENDERTARGET) || info.Format!=D3DFMT_R5G6B5 ||
+        info.Width!=info.Height || (info.Width!=2048 && info.Width!=1024 && info.Width!=512)) return;
+    DWORD op=0,coord=0,flags=0,a=0,b=0;
+    Com<IDirect3DPixelShader9> ps;
+    if (FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
+        FAILED(device_->GetTextureStageState(2,D3DTSS_COLOROP,&op)) || op!=D3DTOP_MODULATE ||
+        FAILED(device_->GetTextureStageState(2,D3DTSS_TEXCOORDINDEX,&coord)) ||
+        (coord & 0xffff0000)!=D3DTSS_TCI_CAMERASPACEPOSITION ||
+        FAILED(device_->GetTextureStageState(2,D3DTSS_TEXTURETRANSFORMFLAGS,&flags)) || flags!=D3DTTFF_COUNT2 ||
+        FAILED(device_->GetTextureStageState(2,D3DTSS_COLORARG1,&a)) ||
+        FAILED(device_->GetTextureStageState(2,D3DTSS_COLORARG2,&b))) return;
+    if (a==D3DTA_CURRENT && b==D3DTA_TEXTURE) op=D3DTOP_SELECTARG1;
+    else if (a==D3DTA_TEXTURE && b==D3DTA_CURRENT) op=D3DTOP_SELECTARG2;
+    else return;
+    nativeShadowMuted_=SUCCEEDED(device_->SetTextureStageState(2,D3DTSS_COLOROP,op));
+}
+
+void SceneFX::restoreNativeShadow() {
+    if (!nativeShadowMuted_) return;
+    device_->SetTextureStageState(2,D3DTSS_COLOROP,D3DTOP_MODULATE);
+    nativeShadowMuted_=false;
 }
 
 void SceneFX::setupShadows(const Settings &s) {
@@ -64,9 +100,17 @@ void SceneFX::setupShadows(const Settings &s) {
                 row[k] = (axes[a][0]*view_.m[0][k] + axes[a][1]*view_.m[1][k] +
                           axes[a][2]*view_.m[2][k])*scale;
             // Snap the light-space origin, not individual moving casters.
-            const float origin = axes[a][0]*eye_[0] + axes[a][1]*eye_[1] + axes[a][2]*eye_[2];
-            const float focus = origin + row[2]/scale * s.shadowDistance * .34f;
-            row[3] = a==2 ? .5f : (origin-std::round(focus/map.pitch)*map.pitch)*scale + (a ? -1.f : 1.f)/size;
+            auto &world = map.worldRows[a];
+            double origin = 0;
+            for (int k=0; k<3; ++k) {
+                origin += double(axes[a][k])*eye_[k];
+                world[k] = double(axes[a][k])*scale;
+            }
+            const double focus = origin + row[2]/scale * s.shadowDistance * .34f;
+            const double anchor = a==2 ? std::round(origin) : std::round(focus/map.pitch)*map.pitch;
+            const double offset = a==2 ? .5 : (a ? -1. : 1.)/size;
+            world[3] = offset-anchor*scale;
+            row[3] = float(offset+(origin-anchor)*scale);
         }
     }
     shadowFrame_ = true;
@@ -77,9 +121,12 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
         !draw.primitives || (draw.type != D3DPT_TRIANGLELIST && draw.type != D3DPT_TRIANGLESTRIP) ||
         (!skinned && fvf != 0x112 && fvf != 0x212)) return;
     auto &map = shadows_[skinned ? 1 : 0];
-    const UINT budget = skinned ? 420000 : 940000;
-    if (map.draws >= (skinned ? 1536u : 4096u) || draw.primitives > budget-map.triangles) return;
+    // Repeated terrain splat layers must never exhaust the prop budget.
     const bool terrain = !skinned && fvf == 0x212;
+    auto &draws = terrain ? terrainDraws_ : map.draws;
+    auto &triangles = terrain ? terrainTriangles_ : map.triangles;
+    const UINT budget = terrain ? 320000 : skinned ? 420000 : 940000;
+    if (draws >= (skinned ? 1536u : 4096u) || draw.primitives > budget-triangles) return;
     DWORD z = 0, write = 0, blend = 0, test = 0, ref = 0;
     device_->GetRenderState(D3DRS_ZENABLE, &z);
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
@@ -103,7 +150,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     if (!shadowFrame_) setupShadows(s);
     if (!shadowFrame_) return;
 
-    auto cmd = std::make_unique<ShadowCommand>();
+    auto cmd = std::make_shared<ShadowCommand>();
     if (FAILED(device_->GetStreamSource(0,cmd->vertices.out(),&cmd->offset,&cmd->stride)) ||
         !cmd->vertices.p || cmd->stride < 32 ||
         (draw.indexed && (FAILED(device_->GetIndices(cmd->indices.out())) || !cmd->indices.p))) return;
@@ -128,12 +175,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
         cmd->pose = std::make_unique<float[]>(84*4);
         if (FAILED(device_->GetVertexShaderConstantF(0,cmd->pose.get(),84))) return;
     } else {
-        D3DMATRIX world{};
-        if (FAILED(device_->GetTransform(D3DTS_WORLD,&world))) return;
-        for (int i=0; i<3; ++i)
-            for (int j=0; j<4; ++j)
-                for (int k=0; k<4; ++k)
-                    cmd->placement[i][j] += world.m[j][k]*view.m[k][i];
+        if (FAILED(device_->GetTransform(D3DTS_WORLD,&cmd->world))) return;
     }
     if (!terrain) {
         D3DSURFACE_DESC info{};
@@ -146,10 +188,31 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     }
     cmd->terrain = terrain;
     cmd->draw = draw;
+    if (!skinned && !terrain && !memcmp(&view,&view_,sizeof(view)) &&
+        (cmd->world._41 || cmd->world._42 || cmd->world._43))
+        rememberScenery(shadowScenery_,cmd,3072);
     if (map.commands.size() >= 384) flushSurfaces(true);
     map.commands.push_back(std::move(cmd));
-    ++map.draws;
-    map.triangles += draw.primitives;
+    ++draws;
+    triangles += draw.primitives;
+}
+
+void SceneFX::recoverShadowCasters() {
+    auto &map = shadows_[0];
+    for (auto it=shadowScenery_.begin(); it!=shadowScenery_.end();) {
+        auto &item = it->second;
+        if (item.frame == sceneryFrame_) { ++it; continue; }
+        if (sceneryFrame_-item.frame > 180 || !reusable(item,true)) {
+            it=shadowScenery_.erase(it);
+            continue;
+        }
+        ++it;
+        const auto n = item.mesh->draw.primitives;
+        if (map.draws>=4096 || n>940000-map.triangles) continue;
+        map.commands.push_back(item.mesh);
+        ++map.draws;
+        map.triangles+=n;
+    }
 }
 
 bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
@@ -181,21 +244,31 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
     d->SetRenderState(D3DRS_COLORWRITEENABLE,15);
     d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
     d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-    d->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+    d->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
     d->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
     d->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
     if (!map.ready && FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff,1,0)))
         return false;
     const float lens[] = {projection_._11,projection_._22,projection_._31,projection_._32};
     d->SetVertexShaderConstantF(88,lens,1);
-    d->SetVertexShaderConstantF(89,map.rows[0],3);
+    if (actor) d->SetVertexShaderConstantF(89,map.rows[0],3);
     if (!actor && FAILED(d->SetFVF(0x112))) return false;
     for (const auto &cmd : map.commands) {
         const auto &draw = cmd->draw;
         const float material[] = {cmd->cut,cmd->terrain ? -1.f : 1.f,0,0};
         if (actor && (FAILED(d->SetVertexDeclaration(cmd->declaration)) ||
                       FAILED(d->SetVertexShaderConstantF(0,cmd->pose.get(),84)))) return false;
-        if (FAILED(d->SetVertexShaderConstantF(84,cmd->placement[0],4)) ||
+        // Avoid a view-space round trip for rigid casters. With kilometer-scale
+        // map coordinates even tiny camera rotations used to move cutout edges.
+        if (!actor) {
+            for (int i=0; i<3; ++i)
+                for (int j=0; j<4; ++j) {
+                    double v = 0;
+                    for (int k=0; k<4; ++k) v += cmd->world.m[j][k]*map.worldRows[i][k];
+                    cmd->placement[i][j] = float(v);
+                }
+        }
+        if (FAILED(d->SetVertexShaderConstantF(84,cmd->placement[0],actor ? 4 : 3)) ||
             FAILED(d->SetPixelShaderConstantF(0,material,1)) || FAILED(d->SetTexture(0,cmd->art)) ||
             FAILED(d->SetStreamSource(0,cmd->vertices,cmd->offset,cmd->stride))) return false;
         if (draw.indexed) {
@@ -225,7 +298,7 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
          (1+(2*viewport_.Y+1)/vy-projection_._32)/projection_._22},
         {world.pitch,actors.pitch,.12f+.17f*s.shadowSoftness,s.shadowDistance},
         {s.shadowStrength,s.shadowSoftness,s.shadowLighting,shadowWarmth_},
-        {shadowNight_,0,world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
+        {shadowNight_,depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
         {1.f/w,1.f/h,1.f/shadowMask_.width,1.f/shadowMask_.height},
         {view_._21,view_._22,view_._23,0}
     };
@@ -236,5 +309,6 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
     if (!pass(shadowMask_,shadowVisibilityPS_,world.ready ? world.target.texture.p : nullptr,
               depth_.texture(),actors.ready ? actors.target.texture.p : nullptr) ||
         !pass(shadowOutput_,shadowResolvePS_,input,depth_.texture(),shadowMask_.texture)) return input;
+    shadowApplied_ = true;
     return shadowOutput_.texture;
 }

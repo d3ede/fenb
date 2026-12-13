@@ -93,10 +93,15 @@ bool SceneFX::programs() {
 }
 void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool backbufferClear,
                          uint64_t worldKey, bool water, bool paving) {
-    if (!backbufferClear) ++sceneryFrame_;
+    if (!backbufferClear) {
+        ++sceneryFrame_;
+        shadowFallback_ = shadowFrame_ && !shadowApplied_;
+    }
     if (worldKey != sceneryWorld_ || flaris != flaris_ || !water) releaseRiver();
     if (!backbufferClear && !surfaceCaptured_ && !pavingScenery_.empty()) pavingScenery_.clear();
     if (worldKey != sceneryWorld_ || flaris != flaris_ || !paving) pavingScenery_.clear();
+    if (worldKey != sceneryWorld_ || flaris != flaris_ || (!backbufferClear && !shadowFrame_))
+        shadowScenery_.clear();
     sceneryWorld_ = worldKey;
     resetShadows(false);
     // Keep both representations of midnight bit-identical before computing
@@ -521,6 +526,7 @@ bool SceneFX::antialias(IDirect3DTexture9 *input, IDirect3DSurface9 *target, con
 IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s) {
     if (surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
         recoverScenery(false, s.surfaceDistance);
+    if (shadowFrame_ && !shadowFailed_ && s.shadowWorld) recoverShadowCasters();
     flushSurfaces();
     PointSampler localSampler(device_, 4);
     PointSampler aoSampler(device_, 2);
@@ -1079,10 +1085,12 @@ void SceneFX::locateScenery(const Settings &s) {
         std::abs(eye_[2]-sceneryOrigin_[2]) > 48) {
         riverScenery_.clear();
         pavingScenery_.clear();
+        shadowScenery_.clear();
         std::copy_n(eye_,3,sceneryOrigin_);
         sceneryLocated_ = true;
         sceneryStyle_ = style;
     }
+    if (!s.shadowsActive() || !s.shadowWorld) shadowScenery_.clear();
     if (!s.waterV2 || s.iceWater) riverScenery_.clear();
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) pavingScenery_.clear();
 }
@@ -1100,8 +1108,7 @@ uint64_t SceneryStamp(IDirect3DResource9 *resource, bool create) {
 }
 }
 
-void SceneFX::rememberScenery(const MirrorMesh &mesh, bool river) {
-    auto &cache = river ? riverScenery_ : pavingScenery_;
+template<class T> void SceneFX::rememberScenery(Scenery<T> &cache, const std::shared_ptr<T> &mesh, size_t limit) {
     const auto &m = *mesh;
     const auto &draw = m.draw;
     // Multiple placements and submeshes share a single VB in the client.
@@ -1114,7 +1121,7 @@ void SceneFX::rememberScenery(const MirrorMesh &mesh, bool river) {
         for (float v : row) mix(std::bit_cast<unsigned>(v));
     auto it = cache.find(key);
     if (it == cache.end()) {
-        if (cache.size() >= (river ? 3072u : 1536u)) return;
+        if (cache.size() >= limit) return;
         D3DVERTEXBUFFER_DESC vb{};
         D3DINDEXBUFFER_DESC ib{};
         if (FAILED(m.vertices->GetDesc(&vb)) || (m.indices.p && FAILED(m.indices->GetDesc(&ib))) ||
@@ -1146,6 +1153,20 @@ void SceneFX::rememberScenery(const MirrorMesh &mesh, bool river) {
     item.frame = sceneryFrame_;
 }
 
+template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool shadow) const {
+    if (!item.stable) return false;
+    const auto &m = *item.mesh;
+    // An omitted object in the middle of the view may have been removed.
+    const float dx=m.world._41-eye_[0], dy=m.world._42-eye_[1], dz=m.world._43-eye_[2];
+    const float z=dx*view_._13+dy*view_._23+dz*view_._33;
+    const float x=(dx*view_._11+dy*view_._21+dz*view_._31)*projection_._11+z*projection_._31;
+    const float y=(dx*view_._12+dy*view_._22+dz*view_._32)*projection_._22+z*projection_._32;
+    const bool edge = z>0 && (std::abs(x)>.85f*z || y>.72f*z);
+    if (!edge && !(shadow && (z <= 0 || y < -.85f*z))) return false;
+    return item.stamps[0]==SceneryStamp(m.vertices,false) &&
+           item.stamps[1]==SceneryStamp(m.indices,false) && item.stamps[2]==SceneryStamp(m.art,false);
+}
+
 void SceneFX::recoverScenery(bool river, float distance) {
     auto &cache = river ? riverScenery_ : pavingScenery_;
     auto &count = river ? riverCount_ : mirrorCount_;
@@ -1155,15 +1176,7 @@ void SceneFX::recoverScenery(bool river, float distance) {
         auto &item = it->second;
         if (item.frame == sceneryFrame_) { ++it; continue; }
         auto &m = *item.mesh;
-        // Only bridge cuts at the edge of the direct camera. An omitted
-        // object in the middle of the view may have been removed for real.
-        const float dx=m.world._41-eye_[0], dy=m.world._42-eye_[1], dz=m.world._43-eye_[2];
-        const float z=dx*view_._13+dy*view_._23+dz*view_._33;
-        const float x=(dx*view_._11+dy*view_._21+dz*view_._31)*projection_._11+z*projection_._31;
-        const float y=(dx*view_._12+dy*view_._22+dz*view_._32)*projection_._22+z*projection_._32;
-        const bool edge = z>0 && (std::abs(x)>.85f*z || y>.72f*z);
-        if (!item.stable || !edge || item.stamps[0]!=SceneryStamp(m.vertices,false) ||
-            item.stamps[1]!=SceneryStamp(m.indices,false) || item.stamps[2]!=SceneryStamp(m.art,false)) {
+        if (!reusable(item, false)) {
             it=cache.erase(it);
             continue;
         }
@@ -1293,7 +1306,7 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         }
     } else light[0][0] = light[0][1] = light[0][2] = 1;
     if (!bank && !memcmp(&view, &view_, sizeof(view)) && !(info.Usage & D3DUSAGE_DYNAMIC))
-        rememberScenery(cmd, river);
+        rememberScenery(river ? riverScenery_ : pavingScenery_, cmd, river ? 3072u : 1536u);
     queue.push_back(std::move(cmd));
     ++count;
     triangles += draw.primitives;

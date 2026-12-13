@@ -19,6 +19,23 @@ void Log(const char *s) {
     puts(s);
 }
 struct SceneFXFixture {
+    static UINT shadowDraws(const SceneFX &fx) { return fx.shadows_[0].draws; }
+    static int shadowCoverage(SceneFX &fx, IDirect3DDevice9 *d) {
+        auto &map=fx.shadows_[0];
+        Com<IDirect3DSurface9> read;
+        if(!map.ready || FAILED(d->CreateOffscreenPlainSurface(map.size,map.size,D3DFMT_R32F,
+                D3DPOOL_SYSTEMMEM,read.out(),nullptr)) ||
+           FAILED(d->GetRenderTargetData(map.target.surface,read))) return -1;
+        D3DLOCKED_RECT lock{};
+        if(FAILED(read->LockRect(&lock,nullptr,D3DLOCK_READONLY))) return -1;
+        int n=0;
+        for(UINT y=0;y<map.size;++y) {
+            const auto row=reinterpret_cast<const float *>(static_cast<const BYTE *>(lock.pBits)+y*lock.Pitch);
+            for(UINT x=0;x<map.size;++x) n+=row[x]<.99f;
+        }
+        read->UnlockRect();
+        return n;
+    }
     static void occupyNativeSlots(SceneFX &fx) {
         fx.lights_=8;
         for (auto &color:fx.colors_) color[0]=color[1]=color[2]=0;
@@ -397,6 +414,8 @@ int main(int argc, char **argv) {
     Com<IDirect3DVertexBuffer9> mirrorWall;
     bool buriedPaving=false, raisedTrim=false, flarisPaving=false, splitPaving=false;
     Com<IDirect3DTexture9> mirrorRed;
+    bool extraCaster=false;
+    float shadowSlope=0;
     bool pavingChecker=false, selfShadow=false;
     bool absoluteWorldVertices=false;
     float absoluteWorldStep=1;
@@ -557,6 +576,7 @@ int main(int argc, char **argv) {
                                                                 {float(x), 0, float(z + 1), c},
                                                                 {float(x + 1), 0, float(z + 1), c}})
                     {
+                        v.y+=shadowSlope*v.x;
                         if(absoluteWorldVertices){v.x=v.x*absoluteWorldStep+sceneOffset[0];v.y+=sceneOffset[1];v.z=v.z*absoluteWorldStep+sceneOffset[2];}
                         floor.push_back(v);
                     }
@@ -677,6 +697,13 @@ int main(int argc, char **argv) {
                         fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,UINT(maskFloor.size()/3)},false,0x112);
                     } else {
                         fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x112);
+                    }
+                    if(extraCaster) {
+                        auto edge=sceneWorld;
+                        edge._41+=11;
+                        d->SetTransform(D3DTS_WORLD,&edge);
+                        fx.sceneFX().captureShadow(settings,{D3DPT_TRIANGLELIST,0,2},false,0x112);
+                        d->SetTransform(D3DTS_WORLD,&sceneWorld);
                     }
                     fx.sceneFX().captureScenery(settings,{D3DPT_TRIANGLELIST,0,2},0x112);
                     fx.sceneFX().flushSurfaces();
@@ -1619,26 +1646,91 @@ int main(int argc, char **argv) {
             const auto shaded=Read(d);
             CHECK(ColorDifference(unlit,shaded)>100);
             CHECK(shaded[12*W+12]==unlit[12*W+12]);
+            {
+                StateGuard restore(d);
+                CHECK(restore.valid());
+                Com<IDirect3DTexture9> native;
+                CHECK(SUCCEEDED(d->CreateTexture(2048,2048,1,D3DUSAGE_RENDERTARGET,D3DFMT_R5G6B5,
+                                                 D3DPOOL_DEFAULT,native.out(),nullptr)));
+                d->SetPixelShader(nullptr);
+                d->SetTextureStageState(2,D3DTSS_COLOROP,D3DTOP_MODULATE);
+                d->SetTextureStageState(2,D3DTSS_COLORARG1,D3DTA_CURRENT);
+                d->SetTextureStageState(2,D3DTSS_COLORARG2,D3DTA_TEXTURE);
+                d->SetTextureStageState(2,D3DTSS_TEXCOORDINDEX,D3DTSS_TCI_CAMERASPACEPOSITION);
+                d->SetTextureStageState(2,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_COUNT2);
+                auto op=[&] {
+                    DWORD value=0;
+                    d->GetTextureStageState(2,D3DTSS_COLOROP,&value);
+                    return value;
+                };
+                d->SetTexture(2,mirrorRed);
+                fx.sceneFX().muteNativeShadow(settings);
+                CHECK(op()==D3DTOP_MODULATE);
+                d->SetTexture(2,native);
+                auto disabled=settings;
+                disabled.shadowFX=false;
+                fx.sceneFX().muteNativeShadow(disabled);
+                CHECK(op()==D3DTOP_MODULATE);
+                fx.sceneFX().muteNativeShadow(settings);
+                CHECK(op()==D3DTOP_SELECTARG1);
+                fx.sceneFX().restoreNativeShadow();
+                CHECK(op()==D3DTOP_MODULATE);
+            }
             settings.shadowWorld=false;
             CHECK(render() && ColorDifference(unlit,Read(d))<100);
             settings.shadowWorld=true;
             settings.shadowDetailed=true;
             settings.timeMinutes=1060;
             CHECK(render() && ColorDifference(shaded,Read(d))>100);
+            // A stationary caster can move by whole texels in the light map,
+            // but camera rotation alone must not change its silhouette area.
+            sceneOffset={6994,100,3263};
+            cameraOrbit=true;
+            int lo=INT_MAX,hi=0;
+            for(int i=0;i<12;++i) {
+                cameraYaw=(i-6)*.026f;
+                CHECK(render());
+                const int n=SceneFXFixture::shadowCoverage(fx.sceneFX(),d);
+                CHECK(n>100);
+                lo=std::min(lo,n);
+                hi=std::max(hi,n);
+            }
+            printf("ShadowFX rotating camera: coverage=%d..%d\n",lo,hi);
+            CHECK(hi-lo<5);
+            cameraOrbit=false;
+            cameraYaw=0;
+            sceneOffset={};
+            // The client stops submitting a stationary mesh at the frustum
+            // edge. Keep its shadow until the mesh is written or replaced.
+            extraCaster=true;
+            CHECK(render() && render());
+            extraCaster=false;
+            CHECK(render() && SceneFXFixture::shadowDraws(fx.sceneFX())==2);
+            CHECK(SUCCEEDED(mirrorWall->FreePrivateData(SceneryTag)));
+            CHECK(render() && SceneFXFixture::shadowDraws(fx.sceneFX())==1);
             // The rigid plaza is also a receiver. At grazing angles a sign error
             // in the tap-depth adjustment draws parallel stripes on the plaza.
             selfShadow=true;
-            for (bool detailed : {false,true}) {
+            for (float slope : {0.f,.32f,-.42f}) for (bool detailed : {false,true}) {
+                shadowSlope=slope;
+                cameraYaw=slope*.7f;
+                surfaceVerticesReady=false;
                 settings.shadowDetailed=detailed;
+                settings.shadowFX=false;
+                CHECK(render());
+                const auto reference=Read(d);
+                settings.shadowFX=true;
                 CHECK(render());
                 const auto flat=Read(d);
                 unsigned bands=0;
                 for (UINT y=H*3/4; y<H-8; ++y)
                     for (UINT x=W/4; x<W*3/4; ++x)
-                        bands+=Luma(unlit[y*W+x])-Luma(flat[y*W+x])>12;
-                printf("ShadowFX self-shadow pixels: detailed=%d bands=%u\n",int(detailed),bands);
+                        bands+=Luma(reference[y*W+x])-Luma(flat[y*W+x])>12;
+                printf("ShadowFX self-shadow pixels: slope=%.2f detailed=%d bands=%u\n",slope,int(detailed),bands);
                 CHECK(bands<10);
             }
+            cameraYaw=shadowSlope=0;
+            surfaceVerticesReady=false;
             selfShadow=false;
             planeOnly=false;
             settings=saved;

@@ -56,6 +56,7 @@ class SceneFX {
         Com<IDirect3DBaseTexture9> art;
         Com<IDirect3DVertexDeclaration9> declaration;
         std::unique_ptr<float[]> pose;
+        D3DMATRIX world{};
         float placement[4][4]{};
         SurfaceDraw draw;
         UINT offset = 0, stride = 0;
@@ -66,11 +67,15 @@ class SceneFX {
         Target target;
         Com<IDirect3DSurface9> depth;
         float rows[3][4]{};
+        double worldRows[3][4]{};
         float pitch = 0;
         UINT size = 0, draws = 0, triangles = 0;
         bool ready = false;
-        std::vector<std::unique_ptr<ShadowCommand>> commands;
+        std::vector<std::shared_ptr<ShadowCommand>> commands;
     };
+    bool nativeShadowMuted_ = false, shadowApplied_ = false, shadowFallback_ = false;
+    UINT terrainDraws_ = 0, terrainTriangles_ = 0;
+    void recoverShadowCasters();
     ShadowMap shadows_[2]; // scenery and animated meshes
     Target shadowMask_, shadowOutput_;
     Com<IDirect3DVertexShader9> shadowRigidVS_, shadowSkinVS_;
@@ -115,19 +120,21 @@ class SceneFX {
     };
     using MirrorMesh = std::shared_ptr<MirrorDraw>;
     std::vector<MirrorMesh> mirrorDraws_, riverDraws_;
-    struct StaticMesh {
-        MirrorMesh mesh;
+    template<class T> struct StaticMesh {
+        std::shared_ptr<T> mesh;
         unsigned frame = 0;
         bool stable = false;
         uint64_t stamps[3]{};
     };
-    using Scenery = std::unordered_map<uint64_t, StaticMesh>;
-    Scenery riverScenery_, pavingScenery_;
+    template<class T> using Scenery = std::unordered_map<uint64_t, StaticMesh<T>>;
+    Scenery<MirrorDraw> riverScenery_, pavingScenery_;
+    Scenery<ShadowCommand> shadowScenery_;
     uint64_t sceneryWorld_ = 0;
     unsigned sceneryFrame_ = 0, sceneryStyle_ = 0;
     float sceneryOrigin_[3]{};
     bool sceneryLocated_ = false;
-    void rememberScenery(const MirrorMesh &, bool river);
+    template<class T> void rememberScenery(Scenery<T> &, const std::shared_ptr<T> &, size_t limit);
+    template<class T> bool reusable(const StaticMesh<T> &, bool shadow) const;
     void recoverScenery(bool river, float distance);
     void locateScenery(const Settings &);
     Target riverLevel_, riverSamples_, riverColor_;
@@ -292,6 +299,8 @@ class SceneFX {
     void captureEmitter(const Settings &, DrawCall);
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureScenery(const Settings &, SurfaceDraw, DWORD fvf);
+    void muteNativeShadow(const Settings &);
+    void restoreNativeShadow();
     void captureShadow(const Settings &, SurfaceDraw, bool skinned, DWORD fvf);
     void finishRiver(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }

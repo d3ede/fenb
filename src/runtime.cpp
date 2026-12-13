@@ -411,6 +411,11 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         if (!treeDraw || nativeFoliage)
             effects_->sceneFX().beginFoliage(settings, nativeFoliage);
     }
+    // Do this before MaterialFX translates the fixed-function texture stages.
+    if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
+        !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
+        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
+        effects_->sceneFX().muteNativeShadow(settings);
     if (!treeDraw && !lost_ && !hudStarted_ && settings.enabled &&
         (settings.materials || (flaris_ && (settings.winterGround || settings.winterProps))) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
@@ -447,6 +452,7 @@ void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
 void Runtime::afterWaterDraw(bool up, bool indexed) {
     skateParticles_->end();
     materials_->end();
+    effects_->sceneFX().restoreNativeShadow();
     trees_->end();
     season_->end();
     sfx_->end(up,indexed);
