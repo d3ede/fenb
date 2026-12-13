@@ -229,24 +229,56 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr)));
     assert(r->window==w);
     r->active=true;
-    r->flight.clean=true;r->syncCleanFrame();
-    SendMessageW(w,WM_KILLFOCUS,0,0);
-    assert(r->ending&&!GetPropW(w,L"Flyff.CleanFrame.v1"));r->present(nullptr);assert(!r->active);
+    // The game can keep presenting in the background while a capture
+    // window has focus. Exercise that path with a live camera and player.
+    BYTE keys[256]{};
+    alignas(16) BYTE actor[0x700]{};
+    void *table[]={nullptr,reinterpret_cast<void *>(&view)};
+    void **cameraTable=table;
+    void *player=actor,*camera=&cameraTable,*panel=nullptr;
+    game.player=&player;game.self=player;game.owner=r;game.thread=GetCurrentThreadId();
+    game.camera=&camera;game.cameraTable=table;game.keys=keys;game.panel=&panel;
+    r->flight.clean=true;r->flight.yaw=.75f;r->flight.pitch=.15f;
+    r->flight.speed=22;r->flight.sensitivity=2;r->resume();
+    auto checkPose=[&]{
+        const auto &f=r->flight;
+        assert(r->active&&!r->ending&&f.clean&&f.smooth&&f.invisible);
+        assert(f.eye.x==-20&&f.eye.y==4&&f.eye.z==30&&f.yaw==.75f&&f.pitch==.15f);
+        assert(f.speed==22&&f.sensitivity==2&&f.fov==60&&GetPropW(w,L"Flyff.CleanFrame.v1")==r);
+    };
     for(int i=0;i<5;++i){
-        r->active=true;key(WM_KEYDOWN,VK_PAUSE);
+        key(WM_KEYDOWN,'W');key(WM_KEYDOWN,VK_PAUSE);
+        r->flight.velocity={1,2,3};r->flight.aim+=.12f;
+        SendMessageW(w,WM_KILLFOCUS,0,0);
         SendMessageW(w,WM_ACTIVATEAPP,FALSE,0);
-        assert(r->ending);r->present(nullptr);assert(!r->active&&!r->cursorHides);
+        key(WM_KEYDOWN,'J');key(WM_KEYDOWN,'X');
+        keys['W']=1;
+        assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr)));
+        assert(!keys['W']);
+        assert(r->suspended&&!r->held['W']&&!r->cursorHides&&!GetPropW(w,L"Flyff.CameraInput.v1"));
+        checkPose();
+        r->resume();
+        assert(!r->suspended&&r->recenter&&GetPropW(w,L"Flyff.CameraInput.v1")==r);
+        r->flight.tick(2,0,0,0,false,0);
+        checkPose();
     }
-    r->active=true;r->flight.clean=true;r->syncCleanFrame();
     assert(SUCCEEDED(r->device->CreateRenderTarget(800,600,pp.BackBufferFormat,pp.MultiSampleType,
         pp.MultiSampleQuality,FALSE,r->capture.out(),nullptr)));
     r->validCapture=true;
     key(WM_KEYDOWN,VK_PAUSE);SendMessageW(w,WM_SIZE,SIZE_MINIMIZED,0);
-    assert(r->ending&&r->capture.p);
+    assert(r->suspended&&r->capture.p);
     const auto reset=ex?static_cast<IDirect3DDevice9Ex *>(d)->ResetEx(&pp,nullptr):d->Reset(&pp);
-    assert(SUCCEEDED(reset)&&!r->active&&!r->capture.p&&!GetPropW(w,L"Flyff.CleanFrame.v1"));
+    assert(SUCCEEDED(reset)&&r->suspended&&!r->capture.p);
+    assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr))&&r->suspended);
+    checkPose();r->resume();checkPose();
+    d->SetTransform(D3DTS_PROJECTION,&m);d->GetTransform(D3DTS_PROJECTION,&out);
+    assert(std::abs(out._22-std::sqrt(3.f))<.001f);
+    player=nullptr;
+    r->present(nullptr); // No player after a world change: do not resume.
+    game.player=game.camera=game.cameraTable=game.panel=nullptr;game.keys=nullptr;
+    assert(!r->active&&!GetPropW(w,L"Flyff.CleanFrame.v1")&&!GetPropW(w,L"Flyff.CameraInput.v1"));
     d->Release();factory->Release();DestroyWindow(w);
-    printf("PASS DX9%s FENB=%d MSAA=%d, projection, toggles, independent overlay removal and indicator\n",ex?"Ex":"",bool(fenb),msaa);
+    printf("PASS DX9%s FENB=%d MSAA=%d, projection, toggles, overlay, focus and reset persistence\n",ex?"Ex":"",bool(fenb),msaa);
 }
 int wmain(int argc,wchar_t **argv) {
     motion();

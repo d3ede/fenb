@@ -26,21 +26,21 @@ Runtime::~Runtime() {
     if(window)RemoveWindowSubclass(window,input,UINT_PTR(this));
 }
 bool Runtime::start() {
-    if(!window||GetForegroundWindow()!=window)return false;
+    if(!window||GetForegroundWindow()!=window||IsIconic(window))return false;
     flight=Flight{};
     try {
         if(!game.attach(this)){if(!game.owner)game.detach();return false;}
     } catch(...) {game.detach();return false;}
-    active=true;held.fill(false);wheelDelta=0;wheelZoom=ending=recenter=false;
+    active=true;suspended=false;held.fill(false);wheelDelta=0;wheelZoom=ending=recenter=false;
     last=Clock::now();
     D3DMATRIX projection{};
     if(SUCCEEDED(device->GetTransform(D3DTS_PROJECTION,&projection))&&projection._22>0)
         flight.nativeFov=2*std::atan(1/projection._22)/rad;
     GetCursorPos(&cursor);
-    POINT p=center(window);SetCursorPos(p.x,p.y);
     arrow=GetCursor();
     hardwareCursor=device->ShowCursor(FALSE)!=FALSE;
-    SetPropW(window,L"Flyff.CameraInput.v1",this);
+    resume();
+    POINT p=center(window);SetCursorPos(p.x,p.y);
     hideCursor();
     show();return true;
 }
@@ -65,13 +65,34 @@ void Runtime::syncCleanFrame() {
 void Runtime::releaseInput() {
     if(window && GetPropW(window,L"Flyff.CameraInput.v1")==this) {
         RemovePropW(window,L"Flyff.CameraInput.v1");
-        if(GetForegroundWindow()==window && !IsIconic(window)) {
+        if(!suspended && GetForegroundWindow()==window && !IsIconic(window)) {
             SetCursorPos(cursor.x,cursor.y);
             SetCursor(arrow);
         }
     }
     while(cursorHides){ShowCursor(TRUE);--cursorHides;}
     syncCleanFrame();
+}
+void Runtime::suspend() {
+    if(!active||ending||suspended)return;
+    // Keep the pose and clean frame for screenshot tools. Never move or
+    // hide the pointer in the window which took focus.
+    suspended=true;
+    held.fill(false);swallowC=false;wheelDelta=0;
+    flight.direction=0;flight.repeat=0;flight.velocity={};
+    flight.aim=flight.yaw;flight.tilt=flight.pitch;
+    releaseInput();
+}
+void Runtime::resume() {
+    suspended=false;recenter=true;last=Clock::now();
+    SetPropW(window,L"Flyff.CameraInput.v1",this);
+    syncCleanFrame();
+}
+void Runtime::beforeReset() {
+    if(ending){stop();return;}
+    suspend();
+    releaseCapture();text.out();uploaded[0]=0;
+    changedProjection=world=hud=false;
 }
 void Runtime::requestStop() {
     if(!active || ending)return;
@@ -89,7 +110,7 @@ void Runtime::stop() {
         requestStop();
         if(game.owner==this)game.detach();
         if(hardwareCursor){device->ShowCursor(TRUE);hardwareCursor=false;}
-        active=ending=false;
+        active=ending=suspended=false;
     }
     if(changedProjection) {
         D3DMATRIX actual{};
@@ -104,8 +125,10 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
     auto &r=*reinterpret_cast<Runtime *>(user);
     if(msg==WM_NCDESTROY||msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!key)||
        (msg==WM_ACTIVATE&&LOWORD(key)==WA_INACTIVE)||(msg==WM_SIZE&&key==SIZE_MINIMIZED)) {
-        r.requestStop();r.swallowC=false;
-        if(msg==WM_NCDESTROY){RemoveWindowSubclass(w,input,id);r.window=nullptr;}
+        if(msg==WM_NCDESTROY){
+            r.requestStop();RemoveWindowSubclass(w,input,id);r.window=nullptr;
+        } else r.suspend();
+        r.swallowC=false;
     }
     const bool press=msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN;
     const bool release=msg==WM_KEYUP||msg==WM_SYSKEYUP;
@@ -126,10 +149,14 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
         }
         return DefSubclassProc(w,msg,key,data);
     }
-    if(msg==WM_SETCURSOR){r.hideCursor();return TRUE;}
+    if(msg==WM_SETCURSOR && !r.suspended){r.hideCursor();return TRUE;}
     if(msg==WM_INPUT)return DefWindowProcW(w,msg,key,data);
-    if(msg==WM_SYSKEYDOWN&&key==VK_TAB){r.requestStop();return DefSubclassProc(w,msg,key,data);}
+    if(msg==WM_SYSKEYDOWN&&key==VK_TAB){r.suspend();return DefSubclassProc(w,msg,key,data);}
     if(press&&key==VK_F4&&down(VK_MENU)){r.requestStop();return DefSubclassProc(w,msg,key,data);}
+    if(r.suspended) {
+        if((msg>=WM_KEYFIRST&&msg<=WM_KEYLAST)||(msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST))return 0;
+        return DefSubclassProc(w,msg,key,data);
+    }
     auto &f=r.flight;
     if(press||release) {
         // A system screenshot may swallow the key-up or temporarily warp
@@ -201,9 +228,16 @@ void Runtime::present(IDirect3DSwapChain9 *chain) {
     }
     if(!active)return;
     if(game.owner==this)game.finishFrame();
-    if(game.owner!=this||!game.live()||GetForegroundWindow()!=window||IsIconic(window)||*game.camera==nullptr||
+    if(game.owner!=this||!game.live()||!*game.camera||at<void **>(*game.camera,0)!=game.cameraTable||
        game.cameraTable[1]!=reinterpret_cast<void *>(&view)){stop();return;}
     game.neutral();
+    if(GetForegroundWindow()!=window||IsIconic(window)||GetFocus()!=window) {
+        suspend();
+        restore();
+        world=hud=validCapture=false;
+        return;
+    }
+    if(suspended)resume();
     const auto now=Clock::now();
     const float dt=std::chrono::duration<float>(now-last).count();last=now;
     POINT p{},c=center(window);hideCursor();

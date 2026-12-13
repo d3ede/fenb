@@ -16,10 +16,13 @@ struct Runtime {
     flycam::Flight flight;
     std::array<bool,256> held{};
     int wheelDelta=0;
-    bool wheelZoom=false,ending=false,recenter=false,hardwareCursor=false;
+    bool suspended=false,wheelZoom=false,ending=false,recenter=false,hardwareCursor=false;
     unsigned cursorHides=0;
     void hideCursor();
     void releaseInput();
+    void suspend();
+    void resume();
+    void beforeReset();
     void requestStop();
     void syncCleanFrame();
     bool beginSky(D3DMATRIX &saved);

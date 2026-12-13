@@ -55,7 +55,7 @@ for (const [,type,parent,body] of definitions) {
           before+=`if(runtime_->active && !runtime_->ending)${names[0]}=FALSE; `;
         if(device && name==='SetTransform')
           before += `D3DMATRIX local{}; ${names[1]}=runtime_->transform(${names[0]},${names[1]},local); `;
-        if(device && (name==='Reset'||name==='ResetEx')) before+='runtime_->stop(); ';
+        if(device && (name==='Reset'||name==='ResetEx')) before+='runtime_->beforeReset(); ';
         if((device||swap) && (name==='Present'||name==='PresentEx'))
           before+=`if(auto* rt=${device?'runtime_.get()':'RuntimeFor(owner_)'})rt->present(${swap?'real_':'nullptr'}); `;
       } else {
