@@ -187,7 +187,8 @@ class SceneFX {
         if (hash_)
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
-    void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0);
+    void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,
+                    bool backbufferClear = false);
     void updatePuddles(const Settings &s, float rain, ULONGLONG now, bool active = true) {
         puddles_.update(s,rain,now,active);
         puddleRain_ = active && s.enabled ? rain : 0.f;

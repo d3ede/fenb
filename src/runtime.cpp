@@ -251,7 +251,7 @@ void Runtime::afterPresent(HRESULT result) {
         }
     }
 }
-void Runtime::resetFrame() {
+void Runtime::resetFrame(bool backbufferClear) {
     const bool effectsEnabled = settings.enabled && !compare;
     const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
     const bool groundCoverEnabled = grassEnabled || (effectsEnabled && settings.snowDrifts);
@@ -280,7 +280,7 @@ void Runtime::resetFrame() {
     const auto now = GetTickCount64();
     static const auto windStart = now;
     effects_->sceneFX().beginFrame(flaris_, effectsEnabled && settings.sky ? environment_.skyMinutes(settings) : -1.f,
-                                   now - windStart);
+                                   now - windStart, backbufferClear && coastalWater);
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), now, !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
@@ -581,7 +581,7 @@ void Runtime::targetCleared(DWORD flags, DWORD rectangles) {
         viewport.Width != desc.Width || viewport.Height != desc.Height) return;
     // A new full world render can start inside one Present interval. Previous
     // shadow/occlusion/UI epochs must not suppress this new scene's processing.
-    resetFrame();
+    resetFrame(true);
 }
 void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND windowOverride) {
     visual_camera::finishFrame();

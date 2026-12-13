@@ -89,7 +89,7 @@ bool SceneFX::programs() {
         return false;
     return skyVS_.p || SUCCEEDED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()));
 }
-void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs) {
+void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool backbufferClear) {
     // Keep both representations of midnight bit-identical before computing
     // texture gradients. Adding 1 to wrapped UVs can change subtexel rounding.
     skyMinutes_ = skyMinutes == 1440.f ? 0.f : skyMinutes;
@@ -114,9 +114,11 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs) {
     surfaceCommands_.clear();
     mirrorDraws_.clear();
     riverDraws_.clear();
-    if (levelWritten_) {
-        riverCapture_ = true;
-    } else releaseRiver();
+    // Present advances the water history. The client's subsequent full Clear
+    // restarts world rendering within that same interval, often before any
+    // tiles have been drawn. Only the sample grid can survive that restart.
+    if (levelWritten_) riverCapture_ = true;
+    else if (!backbufferClear) releaseRiver();
     riverCount_ = riverTriangles_ = bankCount_ = bankTriangles_ = 0;
     riverReady_ = riverFailed_ = levelWritten_ = riverSeen_ = false;
     mirrorCount_ = mirrorTriangles_ = 0;

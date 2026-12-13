@@ -246,7 +246,8 @@ int main(int argc, char **argv) {
         d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff9cb8cc, 1, 0);
         d->BeginScene();
-        scene.beginFrame();
+        scene.beginFrame(); // Present
+        if (settings.waterV2) scene.beginFrame(false, -1, 0, true); // full backbuffer Clear
         if (settings.waterV2) {
             scene.observe(settings);
             d->SetFVF(blendedBank ? 0x212 : 0x112);
@@ -422,6 +423,15 @@ int main(int argc, char **argv) {
         unsigned reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
         CHECK(reflected>100);
+        // A second Clear must not reuse a completed color image. A whole
+        // Present interval without water must also expire the height samples.
+        scene.beginFrame();
+        scene.beginFrame(false, -1, 0, true);
+        CHECK(!scene.riverReflection() && !scene.pendingSurfaces());
+        CHECK(render(-2,false,true));
+        CHECK(!scene.riverReflection());
+        CHECK(render(-2,false,true));
+        CHECK(scene.riverReflection());
         // The bank is submitted only to planar replay, so SSR cannot fake a hit.
         // Exercise both the rigid draw budget and selection of the visible level.
         denseTerrain=true;

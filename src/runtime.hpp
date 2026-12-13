@@ -144,7 +144,7 @@ class Runtime {
     void updateCursor(bool custom);
     void recognizeProfile();
     void invalidate();
-    void resetFrame();
+    void resetFrame(bool backbufferClear = false);
     void finishWorld();
     IDirect3DDevice9 *device_; // borrowed: owner destroys Runtime before releasing the real device
     std::unique_ptr<Effects> effects_;
