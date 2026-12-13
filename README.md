@@ -155,6 +155,6 @@ Settings also save automatically. The local time override remains active when im
 
 FENB is in active development and currently targets the **Homesickness Flyff client**. Other Flyff clients are not yet verified. Native FPS and environment controls use structural function checks rather than a whole-file hash, allowing compatible client updates; changed or ambiguous renderer layouts remain unsupported.
 
-Depth-based effects currently need a supported **NVIDIA driver depth-copy path**. Unsupported effects fall back or remain inactive. Screen-space reflections depend on visible pixels. The mirrored view can include off-screen parts of meshes the client still draws. See the [rendering notes](docs/RENDERING.md) for effect details, limitations and local build instructions.
+Depth-based effects currently need a supported **NVIDIA driver depth-copy path**. Unsupported effects fall back or remain inactive. Screen-space reflections depend on visible pixels. The mirrored view can include previously seen scenery outside the camera, including riverbanks in WaterFX 2.0. Objects the client has never submitted can still be missing. See the [rendering notes](docs/RENDERING.md) for effect details, limitations and local build instructions.
 
 Found a problem? [Open an issue](https://github.com/d3ede/fenb/issues) with your FENB version, client, GPU and steps to reproduce it.

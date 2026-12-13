@@ -204,6 +204,9 @@ int main(int argc, char **argv) {
     bool foregroundBank = false;
     bool translatedScene = false;
     bool blendedBank = false, denseTerrain = false, remoteTile = false, culled = false;
+    Com<IDirect3DTexture9> bankMask,bankArt;
+    Com<IDirect3DIndexBuffer9> bankIndices;
+    bool layeredBank=false;
     bool bakedScene = false, distantWall = false;
     bool cutoutFoliage = false;
     uint32_t waterWorld = 0;
@@ -274,7 +277,22 @@ int main(int argc, char **argv) {
                 auto placement = sceneWorld;
                 placement._43 += 14;
                 d->SetTransform(D3DTS_WORLD, &placement);
-                scene.captureScenery(settings, {D3DPT_TRIANGLELIST, 0, 2}, blendedBank ? 0x212 : 0x112);
+                const SurfaceDraw patch{D3DPT_TRIANGLELIST,0,2,0,81,0,blendedBank};
+                if (blendedBank) d->SetIndices(bankIndices);
+                scene.captureScenery(settings,patch,blendedBank ? 0x212 : 0x112);
+                if (layeredBank) {
+                    d->SetTexture(0,bankArt);
+                    d->SetTexture(1,bankMask);
+                    d->SetTextureStageState(1,D3DTSS_TEXCOORDINDEX,1);
+                    d->SetTextureStageState(1,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+                    scene.captureScenery(settings,patch,0x212);
+                    d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_DISABLE);
+                    d->SetTexture(1,nullptr);
+                    d->SetTexture(0,texture);
+                }
+                if (blendedBank) d->SetIndices(nullptr);
                 d->SetTransform(D3DTS_WORLD, &sceneWorld);
             }
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
@@ -408,7 +426,7 @@ int main(int argc, char **argv) {
     {
         const auto saved=settings;
         // The second frame replays a rigid bank above a nonzero water plane.
-        const float mesh[][10] = {
+        const float mesh[81][10] = {
             {-4,0,0,0,0,-1,0,0}, {4,0,0,0,0,-1,1,0}, {-4,6,0,0,0,-1,0,1},
             {4,0,0,0,0,-1,1,0}, {4,6,0,0,0,-1,1,1}, {-4,6,0,0,0,-1,0,1}};
         CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(mesh),0,0x112,D3DPOOL_MANAGED,bank.out(),nullptr)));
@@ -416,6 +434,12 @@ int main(int argc, char **argv) {
         CHECK(SUCCEEDED(bank->Lock(0,sizeof(mesh),&dst,0)));
         memcpy(dst,mesh,sizeof(mesh));
         bank->Unlock();
+        const WORD topology[]={0,1,2,3,4,5};
+        CHECK(SUCCEEDED(d->CreateIndexBuffer(sizeof(topology),D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,
+                                             D3DPOOL_MANAGED,bankIndices.out(),nullptr)));
+        CHECK(SUCCEEDED(bankIndices->Lock(0,sizeof(topology),&dst,0)));
+        memcpy(dst,topology,sizeof(topology));
+        bankIndices->Unlock();
         settings.waterV2=true;
         settings.water=false;
         translatedScene=true;
@@ -438,6 +462,11 @@ int main(int argc, char **argv) {
             view._42=-4*view._22+8*view._32; view._43=-4*view._23+8*view._33;
         };
         culled=true;
+        // Pass the pivot while another stretch of water remains visible.
+        // On the return tilt the object is still outside the direct view.
+        view._42=-4*view._22-20*view._32;
+        view._43=-4*view._23-20*view._33;
+        CHECK(render(-2,false,true) && scene.riverReflection());
         for(float angle : {.71f,.76f,.74f}) {
             pitch(angle);
             CHECK(render(-2,false,true) && scene.riverReflection());
@@ -490,6 +519,8 @@ int main(int argc, char **argv) {
             denseTerrain=false;
         }
         remoteTile=false;
+        // Retire the separate far-away patch from the budget stress test.
+        CHECK(SUCCEEDED(bank->FreePrivateData(SceneryTag)));
         // The captured mainland terrain uses two UV sets, blend on, alpha test off.
         blendedBank=true;
         CHECK(render(-2,false,true));
@@ -499,7 +530,57 @@ int main(int argc, char **argv) {
         reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],terrain[i])>50;
         CHECK(reflected>100);
-        blendedBank=false;
+        // A terrain patch can disappear independently of the tree on it.
+        // Its base and mask share one vertex range. Match the live submission
+        // at a different camera pitch, including a brief gap without water.
+        auto solidTexture=[&](Com<IDirect3DTexture9> &target,DWORD color) {
+            if (FAILED(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,target.out(),nullptr)) ||
+                FAILED(target->LockRect(0,&lock,nullptr,0))) return false;
+            *static_cast<DWORD *>(lock.pBits)=color;
+            return SUCCEEDED(target->UnlockRect(0));
+        };
+        CHECK(solidTexture(bankMask,0xd0ffffff) && solidTexture(bankArt,0xffe62018));
+        layeredBank=true;
+        CHECK(render(-2,false,true) && render(-2,false,true));
+        culled=true;
+        scene.beginFrame(false,-1,0,false,waterWorld);
+        scene.beginFrame(false,-1,0,false,waterWorld);
+        CHECK(render(-2,false,true) && !scene.riverReflection());
+        pitch(.78f);
+        CHECK(render(-2,false,true) && scene.riverReflection());
+        pitch(.74f);
+        CHECK(render(-2,false,true) && scene.riverReflection());
+        const auto hiddenBank=ReadFrame(d);
+        culled=false;
+        CHECK(render(-2,false,true));
+        const auto directBank=ReadFrame(d);
+        layeredBank=false;
+        CHECK(render(-2,false,true));
+        const auto plainBank=ReadFrame(d);
+        unsigned masked=0,same=0;
+        for(size_t i=0;i<directBank.size();++i) if(Difference(directBank[i],plainBank[i])>50) {
+            ++masked;
+            same+=Difference(hiddenBank[i],directBank[i])<24;
+        }
+        printf("Off-screen layered bank: %u/%u matched pixels\n",same,masked);
+        CHECK(masked>100 && same>masked*9/10);
+        layeredBank=true;
+        CHECK(render(-2,false,true));
+        culled=true;
+        CHECK(SUCCEEDED(bankMask->FreePrivateData(SceneryTag)));
+        CHECK(render(-2,false,true) && !scene.riverReflection());
+        culled=false;
+        CHECK(render(-2,false,true));
+        culled=true;
+        CHECK(SUCCEEDED(bankIndices->FreePrivateData(SceneryTag)));
+        CHECK(render(-2,false,true) && !scene.riverReflection());
+        layeredBank=culled=false;
+        CHECK(render(-2,false,true));
+        culled=true;
+        CHECK(SUCCEEDED(bank->FreePrivateData(SceneryTag)));
+        CHECK(render(-2,false,true) && !scene.riverReflection());
+        view=initialView;
+        culled=blendedBank=false;
         // A shallow shelf stays bright but does not flash as small ripples move.
         waterWorld=1;
         riverTime=12;

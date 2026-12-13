@@ -131,8 +131,14 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     // Present advances the water history. The client's subsequent full Clear
     // restarts world rendering within that same interval, often before any
     // tiles have been drawn. Keep the sample grid and verified placements.
-    if (levelWritten_) riverCapture_ = true;
-    else if (!backbufferClear && water) releaseRiver();
+    if (levelWritten_) {
+        riverCapture_ = true;
+        dryFrames_ = 0;
+    } else if (!backbufferClear && water) {
+        // A brief look above the shoreline can omit every water tile. Expire
+        // the height immediately, but allow a short gap in static submissions.
+        releaseRiver(++dryFrames_ >= 30);
+    }
     riverCount_ = riverTriangles_ = bankCount_ = bankTriangles_ = 0;
     riverReady_ = riverFailed_ = levelWritten_ = riverSeen_ = false;
     mirrorCount_ = mirrorTriangles_ = 0;
@@ -1004,8 +1010,17 @@ void SceneFX::releaseMirror() {
     mirrorReady_ = false;
 }
 
-void SceneFX::releaseRiver() {
+void SceneFX::clearRiverScenery() {
     riverScenery_.clear();
+    riverBanks_.clear();
+    retainedLayers_ = 0;
+}
+
+void SceneFX::releaseRiver(bool discardScenery) {
+    if (discardScenery) {
+        clearRiverScenery();
+        dryFrames_ = 0;
+    }
     riverDraws_.clear();
     riverLevel_.clear();
     riverSamples_.clear();
@@ -1068,7 +1083,10 @@ bool SceneFX::writeRiverLevel(const ParticleDraw &call, const D3DMATRIX (&matric
 void SceneFX::finishRiver(const ParticleDraw &call, const D3DMATRIX (&matrices)[3], IDirect3DTexture9 *depth) {
     if (!riverSeen_) {
         riverSeen_ = true;
-        if (riverCapture_ && !riverFailed_) recoverScenery(true, 320.f);
+        if (riverCapture_ && !riverFailed_) {
+            recoverBanks();
+            recoverScenery(true, 320.f);
+        }
         flushSurfaces();
     }
     if (writeRiverLevel(call, matrices, depth)) levelWritten_ = true;
@@ -1083,7 +1101,7 @@ void SceneFX::locateScenery(const Settings &s) {
     if (!sceneryLocated_ || style != sceneryStyle_ ||
         std::abs(eye_[0]-sceneryOrigin_[0]) > 48 || std::abs(eye_[1]-sceneryOrigin_[1]) > 48 ||
         std::abs(eye_[2]-sceneryOrigin_[2]) > 48) {
-        riverScenery_.clear();
+        clearRiverScenery();
         pavingScenery_.clear();
         shadowScenery_.clear();
         std::copy_n(eye_,3,sceneryOrigin_);
@@ -1091,7 +1109,7 @@ void SceneFX::locateScenery(const Settings &s) {
         sceneryStyle_ = style;
     }
     if (!s.shadowsActive() || !s.shadowWorld) shadowScenery_.clear();
-    if (!s.waterV2 || s.iceWater) riverScenery_.clear();
+    if (!s.waterV2 || s.iceWater) clearRiverScenery();
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) pavingScenery_.clear();
 }
 
@@ -1153,7 +1171,7 @@ template<class T> void SceneFX::rememberScenery(Scenery<T> &cache, const std::sh
     item.frame = sceneryFrame_;
 }
 
-template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool shadow) const {
+template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool allEdges) const {
     if (!item.stable) return false;
     const auto &m = *item.mesh;
     // An omitted object in the middle of the view may have been removed.
@@ -1162,9 +1180,88 @@ template<class T> bool SceneFX::reusable(const StaticMesh<T> &item, bool shadow)
     const float x=(dx*view_._11+dy*view_._21+dz*view_._31)*projection_._11+z*projection_._31;
     const float y=(dx*view_._12+dy*view_._22+dz*view_._32)*projection_._22+z*projection_._32;
     const bool edge = z>0 && (std::abs(x)>.85f*z || y>.72f*z);
-    if (!edge && !(shadow && (z <= 0 || y < -.85f*z))) return false;
+    if (!edge && !(allEdges && (z <= 0 || y < -.85f*z))) return false;
     return item.stamps[0]==SceneryStamp(m.vertices,false) &&
            item.stamps[1]==SceneryStamp(m.indices,false) && item.stamps[2]==SceneryStamp(m.art,false);
+}
+
+void SceneFX::rememberBank(const MirrorMesh &mesh) {
+    const auto &m = *mesh;
+    // The native land VB contains 9x9 patches. Index ranges change with LOD,
+    // but the vertex base identifies the patch across all material layers.
+    const auto &draw = m.draw;
+    uint64_t key = 14695981039346656037ull;
+    auto mix = [&](unsigned value) { key = (key ^ value) * 1099511628211ull; };
+    mix(uintptr_t(m.vertices.p)); mix(m.offset); mix(m.stride);
+    mix(draw.indexed ? unsigned(draw.baseVertex) + draw.minVertex : draw.first);
+    for (const auto &row : m.world.m)
+        for (float v : row) mix(std::bit_cast<unsigned>(v));
+
+    auto it = riverBanks_.find(key);
+    if (it != riverBanks_.end() && it->second.frame != sceneryFrame_) {
+        // Replace the complete old material stack, even if a layer was removed.
+        retainedLayers_ -= UINT(it->second.layers.size());
+        it->second.layers.clear();
+        it->second.frame = sceneryFrame_;
+    }
+    if (retainedLayers_ >= MaxBankDraws || (it == riverBanks_.end() && riverBanks_.size() >= MaxBankDraws))
+        return;
+    D3DVERTEXBUFFER_DESC vb{};
+    D3DINDEXBUFFER_DESC ib{};
+    D3DSURFACE_DESC mask{};
+    if (FAILED(m.vertices->GetDesc(&vb)) || (m.indices.p && FAILED(m.indices->GetDesc(&ib))) ||
+        (m.terrainMask.p && FAILED(static_cast<IDirect3DTexture9 *>(m.terrainMask.p)->GetLevelDesc(0,&mask))) ||
+        ((vb.Usage | ib.Usage | mask.Usage) & (D3DUSAGE_DYNAMIC | D3DUSAGE_RENDERTARGET))) return;
+    BankLayer layer{mesh, {SceneryStamp(m.vertices,true), SceneryStamp(m.indices,true),
+                           SceneryStamp(m.art,true), SceneryStamp(m.terrainMask,true)}, bankCount_};
+    if (!layer.stamps[0] || (m.indices.p && !layer.stamps[1]) || !layer.stamps[2] ||
+        (m.terrainMask.p && !layer.stamps[3])) return;
+    if (it == riverBanks_.end()) it = riverBanks_.try_emplace(key).first;
+    it->second.frame = sceneryFrame_;
+    it->second.layers.push_back(std::move(layer));
+    ++retainedLayers_;
+}
+
+void SceneFX::recoverBanks() {
+    // A land patch's world matrix is normally identity, so projecting its
+    // translation to test the frustum would test the origin of the entire map.
+    std::vector<const BankLayer *> missing;
+    for (auto it=riverBanks_.begin(); it!=riverBanks_.end();) {
+        auto &patch = it->second;
+        if (patch.frame == sceneryFrame_) { ++it; continue; }
+        UINT triangles = 0;
+        bool valid = !patch.layers.empty();
+        for (const auto &layer : patch.layers) {
+            const auto &m = *layer.mesh;
+            if (layer.stamps[0]!=SceneryStamp(m.vertices,false) ||
+                layer.stamps[1]!=SceneryStamp(m.indices,false) ||
+                layer.stamps[2]!=SceneryStamp(m.art,false) ||
+                layer.stamps[3]!=SceneryStamp(m.terrainMask,false)) {
+                valid = false;
+                break;
+            }
+            triangles += m.draw.primitives;
+        }
+        if (!valid) {
+            retainedLayers_ -= UINT(patch.layers.size());
+            it = riverBanks_.erase(it);
+            continue;
+        }
+        ++it;
+        if (patch.layers.size()>MaxBankDraws-bankCount_ || triangles>MaxBankTriangles-bankTriangles_) continue;
+        for (const auto &layer : patch.layers) missing.push_back(&layer);
+        bankCount_ += UINT(patch.layers.size());
+        bankTriangles_ += triangles;
+    }
+    // Base terrain writes coverage. Masked layers only blend at equal depth.
+    std::sort(missing.begin(),missing.end(),[](const BankLayer *a,const BankLayer *b) {
+        const bool maskA = a->mesh->terrainMask.p != nullptr, maskB = b->mesh->terrainMask.p != nullptr;
+        return maskA != maskB ? !maskA : a->order < b->order;
+    });
+    for (const auto *layer : missing) {
+        layer->mesh->view = view_;
+        riverDraws_.push_back(layer->mesh);
+    }
 }
 
 void SceneFX::recoverScenery(bool river, float distance) {
@@ -1176,7 +1273,9 @@ void SceneFX::recoverScenery(bool river, float distance) {
         auto &item = it->second;
         if (item.frame == sceneryFrame_) { ++it; continue; }
         auto &m = *item.mesh;
-        if (!reusable(item, false)) {
+        // Water can stay visible while the camera sweeps past a placement
+        // and back. A pivot behind the eye must not evict the reflected mesh.
+        if (!reusable(item, river)) {
             it=cache.erase(it);
             continue;
         }
@@ -1214,8 +1313,8 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
     auto &queue = river ? riverDraws_ : mirrorDraws_;
     // Limit both CPU submission and GPU work even in crowded towns. UP draws
     // and skinned/instanced geometry cannot safely be replayed as rigid meshes.
-    const UINT drawLimit = bank ? 4096u : river ? 3072u : 1536u;
-    const UINT triangleLimit = bank ? 400000u : river ? 900000u : 500000u;
+    const UINT drawLimit = bank ? MaxBankDraws : river ? 3072u : 1536u;
+    const UINT triangleLimit = bank ? MaxBankTriangles : river ? 900000u : 500000u;
     if ((river ? riverFailed_ : mirrorFailed_) || count >= drawLimit || !draw.primitives ||
         draw.primitives > triangleLimit - triangles ||
         (draw.type != D3DPT_TRIANGLELIST && !(river && draw.type == D3DPT_TRIANGLESTRIP))) return;
@@ -1305,8 +1404,10 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
             light[2][2] = -sun.Direction.z;
         }
     } else light[0][0] = light[0][1] = light[0][2] = 1;
-    if (!bank && !memcmp(&view, &view_, sizeof(view)) && !(info.Usage & D3DUSAGE_DYNAMIC))
-        rememberScenery(river ? riverScenery_ : pavingScenery_, cmd, river ? 3072u : 1536u);
+    if (!memcmp(&view, &view_, sizeof(view)) && !(info.Usage & D3DUSAGE_DYNAMIC)) {
+        if (bank) rememberBank(cmd);
+        else rememberScenery(river ? riverScenery_ : pavingScenery_, cmd, river ? 3072u : 1536u);
+    }
     queue.push_back(std::move(cmd));
     ++count;
     triangles += draw.primitives;

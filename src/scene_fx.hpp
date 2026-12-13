@@ -134,9 +134,26 @@ class SceneFX {
     float sceneryOrigin_[3]{};
     bool sceneryLocated_ = false;
     template<class T> void rememberScenery(Scenery<T> &, const std::shared_ptr<T> &, size_t limit);
-    template<class T> bool reusable(const StaticMesh<T> &, bool shadow) const;
+    template<class T> bool reusable(const StaticMesh<T> &, bool allEdges) const;
     void recoverScenery(bool river, float distance);
     void locateScenery(const Settings &);
+    // The client batches many world-space patches into one land VB. A patch
+    // can have several materials with identical draw arguments.
+    struct BankLayer {
+        MirrorMesh mesh;
+        uint64_t stamps[4];
+        UINT order;
+    };
+    struct BankPatch {
+        std::vector<BankLayer> layers;
+        unsigned frame = 0;
+    };
+    static constexpr UINT MaxBankDraws = 4096, MaxBankTriangles = 400000;
+    std::unordered_map<uint64_t, BankPatch> riverBanks_;
+    UINT retainedLayers_ = 0, dryFrames_ = 0;
+    void clearRiverScenery();
+    void rememberBank(const MirrorMesh &);
+    void recoverBanks();
     Target riverLevel_, riverSamples_, riverColor_;
     Com<IDirect3DSurface9> riverDepth_, sampleDepth_;
     Com<IDirect3DPixelShader9> levelPS_, riverPlanePS_, riverPS_;
@@ -144,7 +161,7 @@ class SceneFX {
     bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
     bool riverReady_ = false, riverFailed_ = false;
     UINT riverCount_ = 0, riverTriangles_ = 0, bankCount_ = 0, bankTriangles_ = 0;
-    void releaseRiver();
+    void releaseRiver(bool discardScenery = true);
     bool writeRiverLevel(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     Target mirrorPlane_, mirrorColor_;
     Com<IDirect3DSurface9> mirrorDepth_;
