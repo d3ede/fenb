@@ -348,6 +348,40 @@ A client rebuild can change surrounding instructions or padding without changing
 
 If an older loaded DLL has the flag-only unlock enabled, turn it off before continuing. Replacing the DLL takes effect only after restarting the client. Regression tests use disposable mapped images and callbacks; they do not modify a running game or installation.
 
+## Parallel character animation
+
+**Multithreading** in the footer is a per-client switch. It defaults to off
+(`[General] multithreaded_animation=0`) and works with visual effects and FPS
+unlock independently disabled. Existing profiles preserve this control. The
+switch is unavailable if the client render list, sampler, matrix call sites or
+D3DX imports cannot be validated.
+
+After the native actor sort, the owner copies the two required keyframes,
+static transforms and parent relationships for up to 384 distinct supported
+models (at most 256 bones each). The original non-blended sampler runs on
+these private tracks with the same fractional phase and the actual next key,
+including loop seams. The first pose primes the math code on the owner. For
+eight or more poses, three Windows thread pool submissions and the render
+thread share blocks of four. Workers adopt the owner's floating point
+environment and restore their own. They never touch game objects or D3D.
+
+A draw rechecks the input values, skeleton, destination and source data.
+Blending, changed inputs, unsupported models and overflow use native sampling.
+The first consumer joins outstanding work. Results can be reused by matching
+draws until another list, Present or Reset. Matrix products and transposes
+use a separate bounded cache with byte comparisons of both operands. All
+shader uploads retain their original order. World updates, visibility rules,
+attachment events, sound and attack timing stay on the original path.
+
+A normal build compares the first 256 eligible samples on activation before
+using accelerated output. A disagreement keeps the original result and
+disables acceleration for that process. Diagnostics builds always supply
+the native result and report verification counts, repeated samples, matrix
+hits, discrepancies and owner wait time every 300 frames. Do not use the
+verification build for throughput comparisons. For a live comparison,
+alternate off/on/on/off with the same regular DLL, hide the panel, allow
+warmup and compare matching camera and scene intervals.
+
 ## WaterFX implementation and limits
 
 **Image → WaterFX → WaterFX 2.0** (`water_v2`, off by default) overrides manual water controls, including the legacy WaterFX switch and wake strength. Turning it off restores their stored values. The global Effects switch, comparison mode and Ice on water still take precedence.

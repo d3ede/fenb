@@ -289,6 +289,7 @@ bool Settings::load(const std::wstring &path) {
         READ_BOOL("enabled", enabled)
         READ_BOOL("unlock_fps", unlockFps)
         READ_BOOL("background_activity", backgroundActivity)
+        READ_BOOL("multithreaded_animation", multithreadedAnimation)
         READ_BOOL("limit_shop_signs", limitShopSigns)
         READ_BOOL("hide_decorative_effects", hideDecorativeEffects)
         READ_BOOL("hide_skill_effects", hideSkillEffects)
@@ -380,7 +381,7 @@ bool Settings::save(const std::wstring &path) const {
     int written = fprintf(
         file,
         "; FENB / Shift + Enter opens the "
-        "panel\n[General]\nenabled=%d\nopen_on_start=%d\npanel_page=%d\nlanguage=%s\nunlock_fps=%d\nbackground_activity=%d\nprecise_"
+        "panel\n[General]\nenabled=%d\nopen_on_start=%d\npanel_page=%d\nlanguage=%s\nunlock_fps=%d\nbackground_activity=%d\nmultithreaded_animation=%d\nprecise_"
         "water_depth=%"
         "d\n"
         "\n[Bloom]\nbloom=%d\nbloom_strength=%.6f\nthreshold=%.6f\nknee=%.6f\nradius=%.6f\nbloom_scale=%d\n"
@@ -391,7 +392,7 @@ bool Settings::save(const std::wstring &path) const {
         "6f\nwater_tint=%.6f\nwater_refraction=%.6f\nwater_texture=%.6f\nwater_depth=%.6f\n"
         "water_shore=%.6f\nwater_ssr=%.6f\nwater_ssr_quality=%d\nwater_caustics=%.6f\nwater_dispersion=%."
         "6f\nwater_caustic_scale=%d\n",
-        enabled, openOnStart, panelPage, LanguageCodes[LanguageIndex(language)], unlockFps, backgroundActivity,
+        enabled, openOnStart, panelPage, LanguageCodes[LanguageIndex(language)], unlockFps, backgroundActivity, multithreadedAnimation,
         preciseWaterDepth, bloom, bloomStrength, threshold, knee, radius, bloomScale, color, exposure,
         contrast, saturation, temperature, tint, gamma, shadows, highlights, water, waterV2, waterWaves, waterLength,
         waterSpeed, waterRipples, waterRippleScale, waterOpacity, waterSky, waterGlints, waterGloss,
@@ -451,7 +452,7 @@ void Settings::preserveControls(const Settings &source) {
     KEEP(renderPlayers) KEEP(renderMonsters) KEEP(renderPets)
     KEEP(playerDrawDistance) KEEP(monsterDrawDistance) KEEP(petDrawDistance)
     KEEP(playerDrawPercent) KEEP(monsterDrawPercent) KEEP(petDrawPercent)
-    KEEP(openOnStart) KEEP(unlockFps) KEEP(backgroundActivity) KEEP(preciseWaterDepth) KEEP(msaaSamples) KEEP(panelPage) KEEP(language)
+    KEEP(openOnStart) KEEP(unlockFps) KEEP(backgroundActivity) KEEP(multithreadedAnimation) KEEP(preciseWaterDepth) KEEP(msaaSamples) KEEP(panelPage) KEEP(language)
         KEEP(timeOverride) KEEP(timeMinutes) KEEP(freezeTime) KEEP(weatherOverride) KEEP(weatherType)
             KEEP(weatherIntensity)
 #undef KEEP

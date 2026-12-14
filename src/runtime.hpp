@@ -94,6 +94,7 @@ class Runtime {
     bool fpsUnlockSupported() {
         return fpsLimiter_.supported();
     }
+    bool animationSupported() { return optimization_.animationSupported(); }
     bool backgroundActivitySupported() { return fpsLimiter_.backgroundSupported(); }
     bool environmentSupported() { return environment_.supported(); }
     bool grassSupported();

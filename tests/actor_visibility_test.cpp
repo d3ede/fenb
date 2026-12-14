@@ -1,4 +1,5 @@
 #include "optimization.cpp"
+#include "render_pose_checks.hpp"
 #include <cassert>
 #include <cstdio>
 void Log(const char *){}
@@ -59,6 +60,7 @@ unsigned compareBridge(void *object,unsigned index,float distance) {
 #endif
 }
 int main() {
+    pose_checks::run();
     using optimization_detail::field;
     assert(actor_visibility::displayPercent(0,100,400)==100);
     assert(actor_visibility::displayPercent(1000,100,400)==100);

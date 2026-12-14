@@ -1,6 +1,7 @@
 #include "optimization.hpp"
 #include "native_binding.hpp"
 #include "actor_visibility.hpp"
+#include "render_pose.hpp"
 #include <map>
 #include <sstream>
 
@@ -249,11 +250,14 @@ struct State {
     Binding binding=discover();
     EffectsBinding effects=discoverEffects();
     ActorBinding actors=binding?discoverActors(effects):ActorBinding{};
+    State() {
+        if(actors)render_pose::control.binding=render_pose::discover();
+    }
     native_patch::Set patches,effectPatches;
     std::recursive_mutex mutex;
     std::map<const Optimization *,Settings> owners;
     DWORD thread=0;
-    bool installed=false,rendering=false,effectsInstalled=false,effectsRendering=false;
+    bool installed=false,rendering=false,effectsInstalled=false,effectsRendering=false,filtersInstalled=false;
 };
 State &state() { static State value;return value; }
 Settings combined(const std::map<const Optimization *,Settings> &owners) {
@@ -261,6 +265,7 @@ Settings combined(const std::map<const Optimization *,Settings> &owners) {
     const auto distance=[](float &value,float next){if(next>0)value=value>0?std::min(value,next):next;};
     const auto percent=[](float &value,float next){if(next!=100)value=value!=100?std::min(value,next):next;};
     for(const auto &[key,s]:owners) {
+        result.multithreadedAnimation|=s.multithreadedAnimation;
         if(s.limitShopSigns){result.shopSignDistance=result.limitShopSigns?std::min(result.shopSignDistance,s.shopSignDistance):s.shopSignDistance;result.limitShopSigns=true;}
         result.hideDecorativeEffects|=s.hideDecorativeEffects;result.hideSkillEffects|=s.hideSkillEffects;result.hidePetEffects|=s.hidePetEffects;
         result.renderPlayers&=s.renderPlayers;result.renderMonsters&=s.renderMonsters;result.renderPets&=s.renderPets;
@@ -332,6 +337,12 @@ void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare comp
         *binding.size=int(count);
     }
     binding.sort(objects,count,stride,compare);
+#if FENB_NATIVE_X86_ASM
+    auto &poses=render_pose::control;
+    if(poses.active() && objects==binding.data && stride==sizeof(void *) && count<=5000 &&
+       *binding.size==int(count) && compare==binding.compare)
+        poses.batch.prepare(binding.data,count,poses.binding.table,&render_pose::sampleNative);
+#endif
 }
 void __fastcall renderHook(void *dialog,void *,void *render2D) {
     auto &shared=state();
@@ -358,15 +369,36 @@ void __fastcall effectsHook(void *world,void *,void *font) {
             (settings.hideDecorativeEffects||settings.hideSkillEffects||settings.hidePetEffects||(shared.actors&&actor_visibility::changed(settings)));
         if(apply)shared.effectsRendering=true;
     }
+    auto &poses=render_pose::control;
+    const bool prepare=poses.installed && !poses.rendering && poses.owner==GetCurrentThreadId();
+    if(prepare)poses.rendering=true;
     if(apply) {
         {EffectsScope scope(shared.effects,settings);OwnerScope owners(shared.effects,settings,
             shared.actors?*shared.actors.player:nullptr,bool(shared.actors),shared.actors.distances,shared.actors?*shared.actors.distanceQuality:-1);shared.effects.render(world,font);}
         std::lock_guard lock(shared.mutex);shared.effectsRendering=false;
     } else shared.effects.render(world,font);
+    if(prepare) {
+        // Join before leaving RenderObject. Only owned results survive for
+        // subsequent validated passes until Present or the next render list.
+        poses.batch.finish();
+        poses.rendering=false;
+    }
 }
 }
 Optimization::~Optimization() { Settings disabled;update(disabled); }
 bool Optimization::supported() { return bool(optimization_detail::state().binding); }
+bool Optimization::animationSupported() {
+    auto &s=optimization_detail::state();
+    return s.actors && render_pose::control.binding && !render_pose::control.rejected;
+}
+void Optimization::finishAnimations() {
+    auto &c=render_pose::control;
+    if(!c.installed || c.owner!=GetCurrentThreadId())return;
+    c.end();
+#ifdef FENB_DIAGNOSTICS
+    c.batch.stats.report();
+#endif
+}
 bool Optimization::effectsSupported() { return bool(optimization_detail::state().effects); }
 bool Optimization::petEffectsSupported() { return optimization_detail::state().effects.owners(); }
 bool Optimization::actorVisibilitySupported() { return bool(optimization_detail::state().actors); }
@@ -374,14 +406,24 @@ float Optimization::actorDistanceMaximum() { return optimization_detail::state()
 void Optimization::update(const Settings &settings) {
     auto &s=optimization_detail::state();if(!s.binding&&!s.effects)return;
     std::lock_guard lock(s.mutex);
-    if((settings.limitShopSigns&&s.binding)||((settings.hideDecorativeEffects||settings.hideSkillEffects)&&s.effects)||
+    if((settings.multithreadedAnimation&&animationSupported())||(settings.limitShopSigns&&s.binding)||((settings.hideDecorativeEffects||settings.hideSkillEffects)&&s.effects)||
        (settings.hidePetEffects&&s.effects.owners())||(s.actors&&actor_visibility::changed(settings)))
         s.owners[this]=settings;
     else s.owners.erase(this);
     const auto merged=optimization_detail::combined(s.owners);
     const bool models=s.actors&&actor_visibility::changed(merged);
     const bool shops=merged.limitShopSigns||models;
-    const bool effects=merged.hideDecorativeEffects||merged.hideSkillEffects||merged.hidePetEffects||models;
+    auto &poses=render_pose::control;
+    const bool animation=merged.multithreadedAnimation&&animationSupported();
+    if(!animation)poses.disable();
+    const bool filters=merged.hideDecorativeEffects||merged.hideSkillEffects||merged.hidePetEffects||models;
+    const bool effects=animation||filters;
+    // Animation alone needs the existing sort and world boundaries, but
+    // must not redirect either the culling comparison or SFX dispatch.
+    if(s.effectsInstalled && filters!=s.filtersInstalled && !s.effectsRendering && !poses.rendering) {
+        s.effectPatches.clear();
+        s.effectsInstalled=false;
+    }
     if(shops&&s.binding) {
         if(!s.installed) {
             unsigned char expected[5];std::memcpy(expected,s.binding.call,5);
@@ -401,7 +443,7 @@ void Optimization::update(const Settings &settings) {
             valid=valid&&expected[0]==0xe8&&reinterpret_cast<uintptr_t>(call)+5+displacement==reinterpret_cast<uintptr_t>(s.effects.render);
             if(!valid||!s.effectPatches.call(call,expected,reinterpret_cast<void *>(&optimization_detail::effectsHook))){valid=false;break;}
         }
-        if(valid&&s.effects.owners()) {
+        if(valid&&filters&&s.effects.owners()) {
             const unsigned char expected[5]={0x8b,0x06,0xff,0x50,0x24};
             valid=s.effectPatches.call(s.effects.sfxCall,expected,reinterpret_cast<void *>(&optimization_detail::sfxRenderHook));
         }
@@ -410,10 +452,14 @@ void Optimization::update(const Settings &settings) {
             int32_t displacement=0;std::memcpy(&displacement,expected+1,4);
             valid=expected[0]==0xe8&&reinterpret_cast<uintptr_t>(s.actors.sortCall)+5+displacement==reinterpret_cast<uintptr_t>(s.actors.sort)&&
                 s.effectPatches.call(s.actors.sortCall,expected,reinterpret_cast<void *>(&optimization_detail::actorSortHook))&&
-                optimization_detail::patchActorDistance(s.effectPatches,s.actors);
+                (!filters||optimization_detail::patchActorDistance(s.effectPatches,s.actors));
         }
-        if(valid&&s.effectPatches.apply()){s.effectsInstalled=true;s.thread=GetCurrentThreadId();}
+        if(valid&&s.effectPatches.apply()){s.effectsInstalled=true;s.filtersInstalled=filters;s.thread=GetCurrentThreadId();}
         else s.effectPatches.clear();
     }
-    if(s.effectsInstalled&&!effects&&!s.effectsRendering){s.effectPatches.clear();s.effectsInstalled=false;}
+    if(animation && (!s.effectsInstalled || (!poses.installed && !poses.enable()))) {
+        poses.rejected=true;
+        Log("Animation optimization: render bindings unavailable, keeping original calls.");
+    }
+    if(s.effectsInstalled&&!effects&&!s.effectsRendering&&!poses.rendering){s.effectPatches.clear();s.effectsInstalled=false;}
 }

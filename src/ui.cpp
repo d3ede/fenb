@@ -683,20 +683,30 @@ void DrawPanel(Runtime &r, const PanelBranding &branding) {
     ImGui::PopStyleVar();
     ImGui::PopFont();
     ImGui::SetCursorPos({16, 91 + headerExtra});
-    ImGui::BeginChild("adjustments", {size.x - 32, size.y - 130 - headerExtra}, ImGuiChildFlags_None);
+    auto switchWidth = [](UiText label) {
+        return 34.f + ImGui::GetFont()->CalcTextSizeA(11, FLT_MAX, 0, Tr(label)).x;
+    };
+    const float needed = 28 + switchWidth(UiText::UnlockFPS) + switchWidth(UiText::BackgroundActivityShort)
+                         + switchWidth(UiText::ParallelAnimation) + 40 + 65;
+    const bool wrapFooter = size.x < needed;
+    ImGui::BeginChild("adjustments", {size.x - 32, size.y - 130 - headerExtra - (wrapFooter ? 24.f : 0.f)}, ImGuiChildFlags_None);
     ImGui::SetScrollY(0);
     DrawPanelEditor(r);
     ImGui::EndChild();
     float footer = size.y - 28;
-    d->AddLine({origin.x + 1, origin.y + footer}, {origin.x + size.x - 1, origin.y + footer}, Line, 1);
+    d->AddLine({origin.x + 1, origin.y + footer - (wrapFooter ? 24.f : 0.f)}, {origin.x + size.x - 1, origin.y + footer - (wrapFooter ? 24.f : 0.f)}, Line, 1);
     const char *status = r.message != UiText::None ? Tr(r.message)
                          : r.pendingSave()         ? Tr(UiText::Saving)
                                                    : Tr(UiText::Autosave);
     TextAt(d, {origin.x + 16, origin.y + footer + 7}, FENBVersion, Muted, 12);
     const float fpsLeft=FooterSwitch("unlock-fps",UiText::UnlockFPS,s.unlockFps,r.fpsUnlockSupported(),
         UiText::UnlockFPSHelp,size.x-28,footer+6);
-    const float controlsLeft=FooterSwitch("background-activity",UiText::BackgroundActivityShort,
+    const float backgroundLeft=FooterSwitch("background-activity",UiText::BackgroundActivityShort,
         s.backgroundActivity,r.backgroundActivitySupported(),UiText::BackgroundActivityHelp,fpsLeft-20,footer+6);
+    const float animationLeft=FooterSwitch("multithreaded-animation",UiText::ParallelAnimation,
+        s.multithreadedAnimation,r.animationSupported(),UiText::ParallelAnimationHelp,
+        wrapFooter ? size.x-28 : backgroundLeft-20,footer+(wrapFooter ? -18.f : 6.f));
+    const float controlsLeft=wrapFooter ? backgroundLeft : animationLeft;
     if (size.x>=430 && controlsLeft-16>65) {
         d->PushClipRect({origin.x+65,origin.y+footer},{origin.x+controlsLeft-16,origin.y+size.y},true);
         TextAt(d, {origin.x + 65, origin.y + footer + 7}, status, Muted, 12);

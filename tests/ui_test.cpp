@@ -265,6 +265,11 @@ int main() {
 
     // Both client controls stay visible, with stable IDs outside the actions menu.
     CHECK(!r.fpsUnlockSupported());click(638,556);CHECK(!r.settings.unlockFps);
+    CHECK(!r.animationSupported());
+    activate(panel,"multithreaded-animation");CHECK(!r.settings.multithreadedAnimation);
+    r.settings.multithreadedAnimation=true;frame();
+    activate(panel,"multithreaded-animation");CHECK(!r.settings.multithreadedAnimation);
+    r.settings.multithreadedAnimation=true;frame();
     CHECK(!r.backgroundActivitySupported());
     activate(panel,"background-activity");CHECK(!r.settings.backgroundActivity);
     r.settings.backgroundActivity=true;frame();
@@ -279,14 +284,14 @@ int main() {
     control("cursor","enabled");CHECK(!r.settings.customCursor);
     selectItem("motion");control("motion","enabled");CHECK(!r.settings.interfaceMotion);
     r.save();Settings saved;CHECK(saved.load(r.configPath));
-    CHECK(!saved.customCursor && !saved.interfaceMotion && saved.backgroundActivity && !saved.unlockFps);
+    CHECK(!saved.customCursor && !saved.interfaceMotion && saved.backgroundActivity && saved.multithreadedAnimation && !saved.unlockFps);
     // Reset all and preset loads preserve appearance, language and client controls.
     for (std::size_t i=0;i<LanguageCount;++i) {
         r.settings.language=static_cast<Language>(i);r.settings.exposure=.4f;frame();
         activate(panel,"reset-all");
         CHECK(r.settings.language==static_cast<Language>(i) && !r.settings.customCursor && !r.settings.interfaceMotion);
         CHECK(r.settings.exposure==0);
-        CHECK(r.settings.backgroundActivity && !r.settings.unlockFps);
+        CHECK(r.settings.backgroundActivity && r.settings.multithreadedAnimation && !r.settings.unlockFps);
     }
     r.settings.language=Language::Russian;
     r.editorPage=0;frame();

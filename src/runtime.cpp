@@ -224,6 +224,7 @@ void Runtime::invalidate() {
     }
 }
 void Runtime::beforeReset() {
+    optimization_.finishAnimations();
     if(native_hybrid::installed) native_hybrid::reset();
     visual_camera::finishFrame();
     visual_animation::finishFrame();
@@ -252,6 +253,7 @@ void Runtime::afterReset(HRESULT result) {
                           : "Reset: failed; renderer remains suspended.");
 }
 void Runtime::afterPresent(HRESULT result) {
+    optimization_.finishAnimations();
     std::lock_guard lock(mutex_);
     environment_.update(settings, compare);
     optimization_.update(settings);
@@ -679,6 +681,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
                 updated.enabled=settings.enabled;
                 updated.unlockFps=settings.unlockFps;
                 updated.backgroundActivity=settings.backgroundActivity;
+                updated.multithreadedAnimation=settings.multithreadedAnimation;
                 settings=updated;
                 recognizeProfile();
             }

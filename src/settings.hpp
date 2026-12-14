@@ -55,6 +55,7 @@ struct Settings {
     bool preciseWaterDepth = true;
     int msaaSamples = 0;    // 0 retains the native choice, -1 disables, otherwise 2/4/8.
     bool unlockFps = false; // Opt-in continuous native updates with a guarded legacy fallback.
+    bool multithreadedAnimation = false;
     bool backgroundActivity = false; // Independent opt-in to keep the world running while inactive.
     bool limitShopSigns = false;
     bool hideDecorativeEffects = false, hideSkillEffects = false, hidePetEffects = false;

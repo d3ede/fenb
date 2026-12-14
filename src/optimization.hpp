@@ -6,6 +6,8 @@ class Optimization {
     ~Optimization();
     bool supported();
     bool effectsSupported();
+    bool animationSupported();
+    void finishAnimations();
     bool petEffectsSupported();
     bool actorVisibilitySupported();
     float actorDistanceMaximum();
