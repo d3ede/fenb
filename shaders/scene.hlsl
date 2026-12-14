@@ -394,6 +394,7 @@ float4 CloudShade:register(c27); // cloud shadow, low sun warmth
 float4 CloudRim:register(c28); // illuminated edge, panorama tag
 float4 Cirrus:register(c29); // daily drift, tile bound, water star mask
 float4 Moon:register(c30); // direction, dawn intensity
+float4 MirrorBackdrop:register(c31); // native fog RGB, reflected horizon blend enabled
 sampler2D CloudNoise:register(s1);
 float4 ReconstructSky(float2 uv){
     float2 p=uv/SkyTexture.xy-.5,base=floor(p),f=frac(p);
@@ -483,7 +484,9 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float aa=max(.00065,fwidth(moonDist)*.65);
     float moonDisc=1-smoothstep(.017-aa,.017+aa,moonDist);
     float altitude=saturate(d.y);
-    float elevation=saturate(altitude*(1.52-.52*altitude));
+    // Preserve the original horizon ramp, then ease into the high sky.
+    float upper=smoothstep(.22,.80,altitude);
+    float elevation=saturate(altitude*(1.52-.52*altitude*upper));
     float ramp=1-pow(1-elevation,1.15+1.9*(1-Camera.y));
     float3 solar=normalize(Eye.xyz+float3(0,.000001,0));
     float facing=saturate(dot(d,solar));
@@ -579,7 +582,21 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float gray=dot(sky,float3(.2126,.7152,.0722));
     // A 128px cube stores only sky visibility. Resolve stellar cores at the receiver resolution.
     float starMask=(Cirrus.w>.5?night*night:stars.g)*trans*(1-thin)*(1-bank*.83)*(1-moonDisc*moonLight);
-    return float4(saturate(lerp(gray.xxx,sky,.62+.4*HorizonLight.w)),lerp(alpha,saturate(starMask),Cirrus.z));
+    // The old panorama faded against the cleared scene along a 110-radius
+    // wall, 150 above the horizon and 20 below. Use its mean radius across
+    // each of the 28 facets. Approximate tan(elevation) near the horizon
+    // without a pole singularity. Let the haze recede all the way to the
+    // zenith so there is no circular cutoff at the old upper rim.
+    float slopeY=d.y*(1+.52*d.y*d.y);
+    float fade=saturate((d.y-.22)/.78);
+    float haze=saturate(max(.7303*slopeY,-5.477*slopeY)*(1-fade*fade)*exp2(-6*fade*fade));
+    float3 rgb=saturate(lerp(gray.xxx,sky,.62+.4*HorizonLight.w));
+    // The mirror and cube reserve alpha for stars. Blend against their
+    // clear colour here. The camera uses the actual framebuffer instead.
+    float veilWeight=haze*MirrorBackdrop.a;
+    rgb=lerp(rgb,MirrorBackdrop.rgb,veilWeight);
+    float opacity=lerp(alpha,1,upper)*(1-haze);
+    return float4(rgb,lerp(opacity,saturate(starMask)*(1-veilWeight),Cirrus.z));
 }
 float4 SkyPS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:COLOR0):COLOR0 {
     float4 texel=tex2D(Image,uv);

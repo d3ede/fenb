@@ -2361,12 +2361,18 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars, bool cu
                       SUCCEEDED(device_->SetTexture(1, cirrus_)) && SUCCEEDED(device_->SetPixelShader(skyCyclePS_));
     }
     if (dynamicSky_ && sky_cycle::panorama(tag)) {
-        // All timed panoramas evaluate the same RGB. The private water target
-        // can therefore store the unwarped stellar intensity in alpha.
-        if (separateStars) {
-            device_->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-            device_->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-        }
+        // A regular panorama blends with the actual scene background. The
+        // reflection targets were cleared to the native fog colour instead.
+        DWORD blend = FALSE, src = 0, dst = 0;
+        device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+        device_->GetRenderState(D3DRS_SRCBLEND, &src);
+        device_->GetRenderState(D3DRS_DESTBLEND, &dst);
+        const bool fade = blend && src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA;
+        const float backdrop[] = {float((fog >> 16) & 255) / 255, float((fog >> 8) & 255) / 255,
+                                  float(fog & 255) / 255, separateStars && fade ? 1.f : 0.f};
+        if (FAILED(device_->SetPixelShaderConstantF(31, backdrop, 1)) ||
+            FAILED(device_->SetRenderState(D3DRS_ALPHABLENDENABLE, fade && !separateStars)))
+            return false;
         applySkySun(direction);
         device_->SetPixelShaderConstantF(11, direction, 1);
         const auto moon = sky_cycle::moon(skyMinutes_);
@@ -2401,7 +2407,6 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars, bool cu
         if (FAILED(device_->SetVertexShaderConstantF(16, layout, 1)) ||
             FAILED(device_->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, FALSE)) ||
             FAILED(device_->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE)) ||
-            FAILED(device_->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE)) ||
             FAILED(device_->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE)) ||
             FAILED(device_->SetRenderState(D3DRS_CLIPPLANEENABLE, 0)) ||
             FAILED(device_->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, triangle, sizeof(Vertex))))

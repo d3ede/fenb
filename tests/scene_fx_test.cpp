@@ -2586,6 +2586,7 @@ int main(int argc, char **argv) {
                 ((x / 8 + y / 8) % 3) ? 0xff3098db : 0xffe0e8eb;
     skyArt->UnlockRect(0);
     D3DMATRIX skyView = id, skyWorld = id;
+    DWORD skyBackground = 0;
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
                              DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1,
@@ -2600,7 +2601,13 @@ int main(int argc, char **argv) {
         d->SetViewport(&vp);
         d->SetRenderState(D3DRS_ZENABLE, sky ? FALSE : TRUE);
         d->SetRenderState(D3DRS_ZWRITEENABLE, sky ? FALSE : TRUE);
-        d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, skyBackground != 0);
+        if (skyBackground) {
+            d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+            d->SetRenderState(D3DRS_FOGCOLOR, skyBackground);
+        }
         d->SetRenderState(D3DRS_FOGENABLE, FALSE);
         d->SetRenderState(D3DRS_LIGHTING, sky ? FALSE : TRUE);
         d->SetRenderState(D3DRS_AMBIENT, 0xff080810);
@@ -2649,7 +2656,7 @@ int main(int argc, char **argv) {
             s.skyStars = 0;
         }
         fx.sceneFX().observe(s);
-        d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000, 1, 0);
+        d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000 | skyBackground, 1, 0);
         d->BeginScene();
         bool ok = true;
         if (sky) {
@@ -2783,6 +2790,41 @@ int main(int argc, char **argv) {
         CHECK(clearSky > W * H / 4);
         CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false, true, true));
         CHECK(Difference(environment, Read(d)) == 0);
+    }
+    // Measure the native horizon fade independently of the sky artwork
+    // by changing just the clear colour. Mirrors keep alpha for stars.
+    {
+        StateGuard saved(d);
+        CHECK(saved.valid());
+        skyBackground = 0xff000000;
+        CHECK(timedSky(720));
+        const auto black = Read(d);
+        skyBackground = 0xffffffff;
+        CHECK(timedSky(720));
+        const auto white = Read(d);
+        CHECK(black.size() == W*H && white.size() == W*H);
+        for (float slope : {0.f, .05f, .10f, .20f}) {
+            UINT row = UINT(std::round(.5f*H*(1-projection._22*slope)));
+            UINT i = row*W + W/2;
+            float expected = 255.f*(110.f/150.f)*(1-2.f*row/H)/projection._22;
+            CHECK(std::abs((Luma(white[i])-Luma(black[i]))/3.f-expected)<1.5f);
+        }
+        for (bool cube : {false,true}) {
+            CHECK(materialFrame(true,true,true,false,false,false,false,3,nullptr,720,0,true,true,cube));
+            CHECK(ColorDifference(white, Read(d)) == 0);
+        }
+        skyView._22 = skyView._33 = 0;
+        skyView._23 = 1;
+        skyView._32 = -1;
+        CHECK(timedSky(720));
+        const auto pole = Read(d);
+        skyBackground = 0xff000000;
+        CHECK(timedSky(720));
+        const auto darkPole = Read(d);
+        const UINT center = (H/2)*W+W/2;
+        CHECK(Luma(pole[center]) == Luma(darkPole[center]));
+        skyBackground = 0;
+        skyView = id;
     }
     // Look straight up with a wide lens and a native dome that misses the
     // viewport. Verify stars at the pole and the two reflection paths.
