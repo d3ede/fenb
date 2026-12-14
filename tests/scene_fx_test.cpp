@@ -1,4 +1,5 @@
 #include "effects.hpp"
+#include "trees.hpp"
 #include "sky_cycle.hpp"
 #include "generated/terrain_cloud_art.hpp"
 #include "state_guard.hpp"
@@ -288,6 +289,10 @@ int main(int argc, char **argv) {
     projection._34 = 1;
     projection._43 = -.1f * 200 / 199.9f;
     Effects fx(d);
+    TreeFX trees(d);
+    IDirect3DTexture9 *canopy=nullptr;
+    DWORD canopyAlpha=0;
+    bool canopyReference=false,canopyGuard=false,constantFade=false;
     Settings settings;
     settings.bloom = settings.color = false;
     Com<IDirect3DTexture9> emitter;
@@ -1004,6 +1009,35 @@ int main(int argc, char **argv) {
             d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        }
+        if (canopy) {
+            StateGuard state(d);
+            // Intersect a near, sloped leaf card. The test compares the native
+            // fade, the corrected draw and an explicit coverage/depth reference.
+            const float quad[][8]={{-1,2.4f,-6.9f,0,0,-1,0,1},{1,2.4f,-6.9f,0,0,-1,1,1},
+                                   {-1,4.35f,-6,0,0,-1,0,0},{1,4.35f,-6,0,0,-1,1,0}};
+            d->SetFVF(0x112);
+            d->SetTransform(D3DTS_WORLD,&sceneWorld);
+            d->SetTexture(0,canopy);
+            d->SetRenderState(D3DRS_ZENABLE,TRUE);
+            d->SetRenderState(D3DRS_ZWRITEENABLE,!canopyReference);
+            d->SetRenderState(D3DRS_LIGHTING,FALSE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+            d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+            d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+            d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
+            d->SetRenderState(D3DRS_TEXTUREFACTOR,(canopyAlpha<<24)|0xffffff);
+            d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+            d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+            d->SetTextureStageState(0,D3DTSS_ALPHAOP,canopyReference||!constantFade?D3DTOP_MODULATE:D3DTOP_SELECTARG1);
+            d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TFACTOR);
+            d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_TEXTURE);
+            d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE);
+            if(!trees.begin(settings,true))return false;
+            if(canopyGuard)trees.beginFade(0x112);
+            const auto result=d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(quad[0]));
+            trees.end();
+            if(FAILED(result))return false;
         }
         Com<IDirect3DSurface9> mainDepth,hudDepth;
         if(swapHudDepth) {
@@ -1971,6 +2005,52 @@ int main(int argc, char **argv) {
             const auto shaded=Read(d);
             CHECK(ColorDifference(unlit,shaded)>100);
             CHECK(shaded[12*W+12]==unlit[12*W+12]);
+            {
+                const auto beforeCanopy=settings;
+                settings.trees=settings.treeFoliage=true;
+                settings.aoStrength=1.9f;
+                settings.shadowStrength=.92f;
+                const auto *leaf=std::find_if(std::begin(TreeAssets),std::end(TreeAssets),[](const TreeAsset &a){
+                    return a.kind==VegetationKind::Foliage && a.alternate!=a.winter;
+                });
+                CHECK(leaf!=std::end(TreeAssets));
+                unsigned treeId=unsigned(leaf-TreeAssets)+1;
+                Com<IDirect3DTexture9> source;
+                CHECK(SUCCEEDED(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,source.out(),nullptr)));
+                CHECK(SUCCEEDED(source->SetPrivateData(TreeTag,&treeId,4,0)));
+                for(unsigned mode=0;mode<4;++mode) {
+                    settings.shadowFX=(mode&1)!=0;
+                    settings.ssao=(mode&2)!=0;
+                    settings.treeWinterFoliage=mode==2;
+                    settings.treeAlternativeStyle=mode==1;
+                    cameraYaw=(int(mode)-2)*.012f;
+                    canopy=nullptr;CHECK(render());const auto clean=Read(d);
+                    canopy=source;
+                    canopyAlpha=0;canopyGuard=true;canopyReference=false;constantFade=false;
+                    CHECK(render() && ColorDifference(clean,Read(d))==0);
+                    canopyAlpha=72;
+                    canopyGuard=false;canopyReference=true;
+                    CHECK(render());const auto reference=Read(d);
+                    CHECK(ColorDifference(clean,reference)>100);
+                    canopyReference=false;
+                    for(bool constant:{false,true}) {
+                        constantFade=constant;
+                        canopyGuard=false;CHECK(render());const auto broken=Read(d);
+                        canopyGuard=true;CHECK(render());const auto fixed=Read(d);
+                        const auto bad=ColorDifference(reference,broken),remaining=ColorDifference(reference,fixed);
+                        printf("Canopy fade shadow=%d AO=%d factor=%d: %u -> %u mismatched pixels\n",
+                               settings.shadowFX,settings.ssao,constant,bad,remaining);
+                        CHECK(remaining==0);
+                        if(constant || mode==3)CHECK(bad>100);
+                        if(mode==3 && constant) {
+                            CHECK(Save(broken,L"build/canopy-before.bmp"));
+                            CHECK(Save(fixed,L"build/canopy-after.bmp"));
+                        }
+                    }
+                }
+                canopy=nullptr;cameraYaw=0;settings=beforeCanopy;
+                CHECK(render());
+            }
             // A distant wall must not block a nearby downward lamp. Check
             // only receivers actually darkened by the directional shadow.
             if(darkonPost.p) {

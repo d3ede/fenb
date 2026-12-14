@@ -429,6 +429,11 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         if (!treeDraw || nativeFoliage)
             effects_->sceneFX().beginFoliage(settings, nativeFoliage);
     }
+    // Mirror and caster capture need the original depth state. Only the
+    // blended camera pass should leave the receiver behind a canopy intact.
+    if (!lost_ && !hudStarted_ && settings.enabled && !compare && !vertexShaderActive_ &&
+        fvfKnown_ && sceneBackbuffer_ && drawTarget_==sceneBackbuffer_)
+        trees_->beginFade(drawFVF_);
     // Do this before MaterialFX translates the fixed-function texture stages.
     if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&

@@ -119,6 +119,13 @@ resources, custom shaders and off-screen targets stay native. The shared cache
 is released when all replacement features are disabled, on master disable or
 on device invalidation. Production needs no D3DX or image decoder.
 
+Camera fades on recognized leaf textures retain the texture's alpha mask when
+the fixed-function pass selects only a fade factor. The translucent draw tests
+scene depth without replacing it, so ShadowFX and SSAO still see the background
+through gaps. This applies with or without tree replacements, including
+seasonal variants. Solid cutouts, bark, unknown textures and the original
+caster and reflection captures keep their native depth state.
+
 ## When an effect is visible
 
 Time and weather use an opt-in adapter for the verified Homesickness x86 renderer ABI. Unknown clients and the synthetic preview can configure the values but do not apply native overrides. Startup discovery finds unique executable instruction anchors and follows relocated in-image operands to the application vtable, clock, sky, player and weather option. It checks the frame gates, methods and memory protections before installing reversible vtable hooks. FPS, environment overrides and the D24 presentation policy share this cached layout. File hashes, timestamps, entry-point RVAs and the old image size are not compatibility gates; resource-only updates and relocated compatible code/data remain supported. Changed or ambiguous function signatures disable the affected adapter rather than guessing. This is not a guarantee for arbitrary compiler or structure-layout changes. Discovery is read-only, runs once and releases its temporary section snapshots. It temporarily substitutes the visible clock fields and precipitation data only during rendering, restoring the game's clock, weather selection, particle history, option and texture ownership afterwards. Network state, server clocks, dates and simulation remain native. Rain/snow use the client's artwork and bounded native particle capacity, with a separate local animation history. Maps with custom or fixed environments may limit the result. Settings are stored in `[Environment]`; old configurations retain native time and weather.

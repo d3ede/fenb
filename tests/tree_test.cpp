@@ -251,6 +251,64 @@ int main(int argc,char**argv){
     }
     settings.treeAlternativeStyle = false;
     trees.beginFrame(false);
+    // A solid leaf cutout writes depth. A camera fade leaves depth to the
+    // scene behind it and retains the cutout even if only a factor was selected.
+    d->SetTexture(0,original);
+    d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+    d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+    d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER);
+    d->SetRenderState(D3DRS_ALPHAREF,176);
+    d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
+    d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG2);
+    d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+    d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_TFACTOR);
+    auto verifyFade=[&](bool fade) {
+        DWORD write=0,op=0,first=0;
+        return SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE,&write)) && write==DWORD(!fade) &&
+            SUCCEEDED(d->GetTextureStageState(0,D3DTSS_ALPHAOP,&op)) &&
+            op==(fade?D3DTOP_MODULATE:D3DTOP_SELECTARG2) &&
+            SUCCEEDED(d->GetTextureStageState(0,D3DTSS_ALPHAARG1,&first)) &&
+            first==(fade?D3DTA_TEXTURE:D3DTA_DIFFUSE);
+    };
+    for(unsigned i=0;i<std::size(TreeAssets);++i) {
+        id=i+1;
+        CHECK(SUCCEEDED(original->SetPrivateData(TreeTag,&id,sizeof(id),0)));
+        const bool leaf=TreeAssets[i].kind==VegetationKind::Foliage;
+        d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
+        d->SetRenderState(D3DRS_TEXTUREFACTOR,0xffffffff);
+        trees.beginFade(0x112);CHECK(verifyFade(false));trees.end();
+        d->SetRenderState(D3DRS_TEXTUREFACTOR,0xc0ffffff);
+        trees.beginFade(0x112);CHECK(verifyFade(leaf));trees.end();CHECK(verifyFade(false));
+        d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
+        for(bool replace:{false,true}) {
+            if(replace)CHECK(trees.begin(settings,true));
+            trees.beginFade(0x112);CHECK(verifyFade(leaf));
+            trees.end();CHECK(verifyFade(false));
+        }
+    }
+    trees.invalidate();
+    const auto *leaf=std::find_if(std::begin(TreeAssets),std::end(TreeAssets),
+        [](const TreeAsset &a){return a.kind==VegetationKind::Foliage;});
+    CHECK(leaf!=std::end(TreeAssets));
+    id=unsigned(leaf-TreeAssets)+1;
+    CHECK(SUCCEEDED(original->SetPrivateData(TreeTag,&id,sizeof(id),0)));
+    d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+    d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+    d->SetTextureStageState(1,D3DTSS_ALPHAARG1,D3DTA_TFACTOR);
+    d->SetTextureStageState(1,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    for(DWORD fvf:{0x112u,0x212u,0x142u,0x102u}) {
+        d->SetFVF(fvf);
+        trees.beginFade(fvf);
+        CHECK(SUCCEEDED(d->GetTextureStageState(1,D3DTSS_ALPHAARG2,&alphaState)) && alphaState==D3DTA_CURRENT);
+        CHECK(SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE,&alphaState)) && !alphaState);
+        trees.end();
+        CHECK(SUCCEEDED(d->GetTextureStageState(1,D3DTSS_ALPHAARG2,&alphaState)) && alphaState==D3DTA_DIFFUSE);
+        CHECK(SUCCEEDED(d->GetTextureStageState(1,D3DTSS_ALPHAOP,&alphaState)) && alphaState==D3DTOP_SELECTARG1);
+    }
+    d->SetFVF(0x112);
     if(argc>1){
         // Optional read-only integration check against explicitly supplied local artwork.
         HMODULE library=LoadLibraryExW(L"d3dx9_43.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);CHECK(library);

@@ -17,6 +17,21 @@ class TreeFX {
     Com<IDirect3DBaseTexture9> saved_;
     BCRYPT_ALG_HANDLE hash_=nullptr;
     bool active_=false,enabled_=false,foliage_=false;
+    static constexpr DWORD NoStage=~DWORD(0);
+    DWORD fadeStage_=NoStage,fadeOp_=0,fadeValue_=0;
+    D3DTEXTURESTAGESTATETYPE fadeArg_=D3DTSS_ALPHAARG2;
+    bool fadeDepth_=false;
+    void endFade() {
+        if (fadeDepth_) {
+            device_->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+            fadeDepth_=false;
+        }
+        if (fadeStage_!=NoStage) {
+            device_->SetTextureStageState(fadeStage_,D3DTSS_ALPHAOP,fadeOp_);
+            device_->SetTextureStageState(fadeStage_,fadeArg_,fadeValue_);
+            fadeStage_=NoStage;
+        }
+    }
     unsigned identify(IDirect3DTexture9 *texture) {
         unsigned id=0;DWORD size=sizeof(id);
         if(SUCCEEDED(texture->GetPrivateData(TreeTag,&id,&size))&&size==sizeof(id))
@@ -93,7 +108,77 @@ class TreeFX {
   public:
     explicit TreeFX(IDirect3DDevice9 *device):device_(device){}
     ~TreeFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
-    void end(){if(active_){device_->SetTexture(0,saved_);active_=false;saved_.out();}}
+    // Camera occlusion fades are translucent world draws. They must test
+    // against the scene, but a flat leaf card is not the visible receiver.
+    void beginFade(DWORD fvf) {
+        if (fadeDepth_ || fadeStage_!=NoStage || (active_ && !foliage_) ||
+            (fvf!=0x112 && fvf!=0x212 && fvf!=0x142 && fvf!=0x102)) return;
+        DWORD blend=0,src=0,dst=0,z=0,write=0,test=0,func=0,ref=0,op=0;
+        if (FAILED(device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)) || !blend ||
+            FAILED(device_->GetRenderState(D3DRS_SRCBLEND,&src)) || src!=D3DBLEND_SRCALPHA ||
+            FAILED(device_->GetRenderState(D3DRS_DESTBLEND,&dst)) || dst!=D3DBLEND_INVSRCALPHA ||
+            FAILED(device_->GetRenderState(D3DRS_BLENDOP,&op)) || op!=D3DBLENDOP_ADD ||
+            FAILED(device_->GetRenderState(D3DRS_ZENABLE,&z)) || !z ||
+            FAILED(device_->GetRenderState(D3DRS_ZWRITEENABLE,&write)) ||
+            FAILED(device_->GetRenderState(D3DRS_ALPHATESTENABLE,&test))) return;
+        // A nonzero cutoff normally means solid leaves. Only accept that
+        // pass if the texture stages also apply an explicit translucent fade.
+        if (test && (FAILED(device_->GetRenderState(D3DRS_ALPHAFUNC,&func)) ||
+                     FAILED(device_->GetRenderState(D3DRS_ALPHAREF,&ref)) ||
+                     (func!=D3DCMP_ALWAYS && func!=D3DCMP_GREATER && func!=D3DCMP_GREATEREQUAL))) return;
+        const bool cutout=test && func!=D3DCMP_ALWAYS && ref;
+        if (cutout) {
+            DWORD factor=0;
+            if (FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor)) || (factor>>24)==255) return;
+        }
+        if (!active_) {
+            D3DMATRIX projection{};
+            Com<IDirect3DBaseTexture9> base;
+            Com<IDirect3DVertexShader9> vs;
+            Com<IDirect3DPixelShader9> ps;
+            if (FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection)) ||
+                std::abs(projection._34)<.00001f || std::abs(projection._44)>.00001f ||
+                FAILED(device_->GetVertexShader(vs.out())) || vs.p ||
+                FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
+                FAILED(device_->GetTexture(0,base.out())) || !base.p || base->GetType()!=D3DRTYPE_TEXTURE) return;
+            const unsigned id=identify(static_cast<IDirect3DTexture9 *>(base.p));
+            if (!id || TreeAssets[id-1].kind!=VegetationKind::Foliage) return;
+        }
+        // A selected fade factor alone also blends the black RGB in the
+        // transparent parts of DXT leaves. Multiply by coverage exactly once.
+        // On stage 1 CURRENT already carries stage 0's texture alpha.
+        bool fading=!cutout;
+        for (DWORD stage=0;stage<2;++stage) {
+            DWORD color=0,alpha=0,a=0,b=0;
+            if (FAILED(device_->GetTextureStageState(stage,D3DTSS_COLOROP,&color)) || color==D3DTOP_DISABLE ||
+                FAILED(device_->GetTextureStageState(stage,D3DTSS_ALPHAOP,&alpha)) ||
+                FAILED(device_->GetTextureStageState(stage,D3DTSS_ALPHAARG1,&a)) ||
+                FAILED(device_->GetTextureStageState(stage,D3DTSS_ALPHAARG2,&b))) break;
+            if (alpha==D3DTOP_MODULATE && (a==D3DTA_TFACTOR || b==D3DTA_TFACTOR)) {
+                fading=true;
+                break;
+            }
+            if (alpha!=D3DTOP_SELECTARG1 && alpha!=D3DTOP_SELECTARG2) break;
+            const DWORD selected=alpha==D3DTOP_SELECTARG1?a:b;
+            if (!stage && selected==D3DTA_TEXTURE) continue;
+            const bool diffuse=selected==D3DTA_DIFFUSE || (!stage && selected==D3DTA_CURRENT);
+            if (selected!=D3DTA_TFACTOR && (cutout || !diffuse)) break;
+            fadeStage_=stage;
+            fadeOp_=alpha;
+            fadeArg_=alpha==D3DTOP_SELECTARG1?D3DTSS_ALPHAARG2:D3DTSS_ALPHAARG1;
+            fadeValue_=alpha==D3DTOP_SELECTARG1?b:a;
+            if (FAILED(device_->SetTextureStageState(stage,fadeArg_,stage?D3DTA_CURRENT:D3DTA_TEXTURE)) ||
+                FAILED(device_->SetTextureStageState(stage,D3DTSS_ALPHAOP,D3DTOP_MODULATE)))
+                endFade();
+            else fading=true;
+            break;
+        }
+        if (write && fading && SUCCEEDED(device_->SetRenderState(D3DRS_ZWRITEENABLE,FALSE))) fadeDepth_=true;
+    }
+    void end(){
+        endFade();
+        if(active_){device_->SetTexture(0,saved_);active_=false;saved_.out();}
+    }
     void invalidate(){end();for(auto&t:textures_)t.out();failed_.fill(false);enabled_=false;}
     void beginFrame(bool enabled){if(!enabled&&enabled_)invalidate();enabled_=enabled;}
     IDirect3DTexture9 *nativeFoliage() const {
