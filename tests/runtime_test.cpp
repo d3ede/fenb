@@ -340,10 +340,12 @@ int main() {
                 SetKeyboardState(chord);
                 SendMessageW(window, WM_KEYDOWN, VK_RETURN, 1);
                 CHECK(runtime.visible == (toggle == 0));
+                CHECK(bool(GetPropW(window,L"Flyff.PanelInput.v1"))==runtime.visible);
                 if (toggle == 0)
                     CHECK(runtime.editorPage == 0);
                 SendMessageW(window, WM_KEYDOWN, VK_RETURN, static_cast<LPARAM>(0x40000001u));
                 CHECK(runtime.visible == (toggle == 0));
+                CHECK(bool(GetPropW(window,L"Flyff.PanelInput.v1"))==runtime.visible);
                 SendMessageW(window, WM_CHAR, '\r', 1);
                 memset(chord, 0, sizeof(chord));
                 SetKeyboardState(chord); // release Shift before Enter

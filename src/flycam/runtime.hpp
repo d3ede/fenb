@@ -18,6 +18,8 @@ struct Runtime {
     int wheelDelta=0;
     bool suspended=false,wheelZoom=false,ending=false,recenter=false,hardwareCursor=false;
     unsigned cursorHides=0,elementFrames=0;
+    bool panel=false,panelChord=false;
+    bool syncPanel();
     void hideCursor();
     void releaseInput();
     void suspend();

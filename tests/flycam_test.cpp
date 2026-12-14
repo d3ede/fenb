@@ -195,6 +195,34 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     assert(SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr))&&r->window==w);
     r->active=true;
     auto key=[&](UINT msg,WPARAM key,LPARAM data=0){return Runtime::input(w,msg,key,data,0,DWORD_PTR(r));};
+    if(fenb&&GetPropW(w,L"Flyff.SettingsPanel.v1")) {
+        std::puts("Testing FENB panel input during flight");
+        BYTE saved[256]{},chord[256]{};
+        assert(GetKeyboardState(saved));
+        for(int i=0;i<4;++i) {
+            chord[VK_SHIFT]=0x80;
+            assert(SetKeyboardState(chord));
+            SendMessageW(w,WM_KEYDOWN,VK_RETURN,1);
+            chord[VK_SHIFT]=0;
+            assert(SetKeyboardState(chord));
+            SendMessageW(w,WM_KEYUP,VK_RETURN,0);
+            assert(bool(GetPropW(w,L"Flyff.PanelInput.v1"))==!(i&1));
+            if(!(i&1)){
+                SendMessageW(w,WM_MOUSEMOVE,0,MAKELPARAM(155,132));
+                SendMessageW(w,WM_KEYDOWN,'J',0);
+                assert(r->syncPanel()&&!r->flight.invisible);
+            }
+        }
+        assert(SetKeyboardState(saved));
+        assert(!r->syncPanel());
+    }
+    key(WM_KEYDOWN,'W');
+    r->flight.velocity={1,0,0};
+    assert(SetPropW(w,L"Flyff.PanelInput.v1",w));
+    SendMessageW(w,WM_KEYDOWN,'J',0);
+    assert(r->panel&&!r->held['W']&&!r->flight.invisible&&!r->flight.velocity.x);
+    RemovePropW(w,L"Flyff.PanelInput.v1");
+    assert(!r->syncPanel()&&r->recenter);r->recenter=false;
     key(WM_KEYDOWN,'V');key(WM_KEYDOWN,'V',1<<30);assert(r->flight.smooth);
     key(WM_KEYDOWN,'J');assert(r->flight.invisible);
     key(WM_KEYDOWN,'H');assert(r->flight.clean);

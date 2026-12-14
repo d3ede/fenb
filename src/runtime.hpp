@@ -142,6 +142,7 @@ class Runtime {
     bool attachWindow(HWND window);
     bool initUI();
     void updateCursor(bool custom);
+    void publishPanel(bool attached);
     void recognizeProfile();
     void invalidate();
     void resetFrame(bool backbufferClear = false);

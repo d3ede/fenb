@@ -71,6 +71,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
 }
 Runtime::~Runtime() {
     std::lock_guard lock(mutex_);
+    publishPanel(false);
     updateCursor(false);
     resetFrame();
     native_skate::request(this,false);
@@ -154,6 +155,16 @@ void Runtime::updateCursor(bool custom) {
         cursorHidden_ = false;
     }
 }
+void Runtime::publishPanel(bool attached) {
+    if (!window_) return;
+    auto flag = [&](const wchar_t *key, bool on) {
+        auto owner = GetPropW(window_, key);
+        if (on && !owner) SetPropW(window_, key, this);
+        else if (!on && owner == this) RemovePropW(window_, key);
+    };
+    flag(L"Flyff.SettingsPanel.v1", attached);
+    flag(L"Flyff.PanelInput.v1", attached && visible);
+}
 bool Runtime::attachWindow(HWND window) {
     if (!window || !IsWindow(window))
         return false;
@@ -165,6 +176,7 @@ bool Runtime::attachWindow(HWND window) {
     window_ = window;
     subclassed_ = SetWindowSubclass(window, WindowProc, reinterpret_cast<UINT_PTR>(this),
                                     reinterpret_cast<DWORD_PTR>(this)) != FALSE;
+    publishPanel(subclassed_);
     if (subclassed_ && context_) {
         ContextScope scope(context_);
         ImGui_ImplWin32_Shutdown();
@@ -670,6 +682,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
     }
     fpsLimiter_.update(settings.unlockFps,settings.backgroundActivity);
     bool panel = visible && main && initUI();
+    if (main) publishPanel(subclassed_);
     if (!visible || !settings.customCursor || (main && !panel))
         updateCursor(false);
     const bool post = settings.postEnabled(effects_->sceneFX().localLights(settings));
@@ -707,6 +720,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
         ImGui::GetIO().MouseDrawCursor = false;
         ImGui::NewFrame();
         DrawPanel(*this);
+        publishPanel(subclassed_);
         const auto &io = ImGui::GetIO();
         if (visible && settings.customCursor && GetForegroundWindow() == window_ && ImGui::IsMousePosValid() &&
             io.MousePos.x >= 0 && io.MousePos.y >= 0 && io.MousePos.x < io.DisplaySize.x &&
@@ -822,6 +836,7 @@ LRESULT CALLBACK Runtime::WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UI
     auto *self = reinterpret_cast<Runtime *>(data);
     std::lock_guard lock(self->mutex_);
     if (msg == WM_NCDESTROY) {
+        self->publishPanel(false);
         self->updateCursor(false);
         RemoveWindowSubclass(hwnd, WindowProc, id);
         self->subclassed_ = false;
@@ -863,6 +878,7 @@ LRESULT CALLBACK Runtime::WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UI
         // the next ordinary Enter keydown, including when this closes the panel.
         self->suppressEnterChar_ = true;
         self->visible = !self->visible;
+        self->publishPanel(true);
         if (self->visible) {
             self->centerPanel = true;
             self->resetEditorSelection = true;
@@ -899,6 +915,7 @@ LRESULT CALLBACK Runtime::WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UI
         }
         if (msg == WM_KEYDOWN && w == VK_ESCAPE && !editingText) {
             self->visible = false;
+            self->publishPanel(true);
             self->updateCursor(false);
             self->compare = false;
             if (self->dirty_)

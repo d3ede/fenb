@@ -31,7 +31,7 @@ bool Runtime::start() {
     try {
         if(!game.attach(this)){if(!game.owner)game.detach();return false;}
     } catch(...) {game.detach();return false;}
-    active=true;suspended=false;held.fill(false);wheelDelta=0;wheelZoom=ending=recenter=false;
+    active=true;panelChord=panel=suspended=false;held.fill(false);wheelDelta=0;wheelZoom=ending=recenter=false;
     last=Clock::now();
     D3DMATRIX projection{};
     if(SUCCEEDED(device->GetTransform(D3DTS_PROJECTION,&projection))&&projection._22>0)
@@ -43,6 +43,19 @@ bool Runtime::start() {
     POINT p=center(window);SetCursorPos(p.x,p.y);
     hideCursor();
     show();return true;
+}
+bool Runtime::syncPanel() {
+    const bool open=window && GetPropW(window,L"Flyff.PanelInput.v1");
+    if(open==panel)return open;
+    panel=open;
+    held.fill(false);wheelDelta=0;recenter=true;
+    flight.direction=0;flight.repeat=0;flight.velocity={};
+    flight.aim=flight.yaw;flight.tilt=flight.pitch;
+    if(open) {
+        while(cursorHides){ShowCursor(TRUE);--cursorHides;}
+        if(!GetCursor())SetCursor(arrow?arrow:LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
+    }
+    return open;
 }
 void Runtime::hideCursor() {
     // SetCursor alone loses to the client's next cursor update. Balance
@@ -135,6 +148,18 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
     const bool press=msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN;
     const bool release=msg==WM_KEYUP||msg==WM_SYSKEYUP;
     const bool first=press&&!(data&(1L<<30));
+    // Let the settings panel handle its shortcut, including Enter-up if
+    // Shift was released first. Either subclass may see the message first.
+    if(r.active&&!r.ending&&!r.suspended) {
+        const bool panel=r.syncPanel();
+        if(first && key==VK_RETURN)
+            r.panelChord=GetPropW(w,L"Flyff.SettingsPanel.v1") &&
+                         (down(VK_SHIFT)||down(VK_LSHIFT)||down(VK_RSHIFT)) &&
+                         !down(VK_CONTROL)&&!down(VK_MENU);
+        const bool shortcut=(press||release)&&key==VK_RETURN&&r.panelChord;
+        if(shortcut&&release)r.panelChord=false;
+        if(panel||shortcut)return DefSubclassProc(w,msg,key,data);
+    }
     if((press||release)&&key=='C'&&(r.swallowC||(press&&((data&(1L<<29))||down(VK_MENU))))) {
         if(first&&!r.swallowC&&!r.ending) {
             if(r.active)r.requestStop();else r.start();
@@ -243,6 +268,11 @@ void Runtime::present(IDirect3DSwapChain9 *chain) {
     if(suspended)resume();
     const auto now=Clock::now();
     const float dt=std::chrono::duration<float>(now-last).count();last=now;
+    if(syncPanel()) {
+        // The panel may have been drawn by an outer presentation callback.
+        world=hud=validCapture=false;
+        return;
+    }
     POINT p{},c=center(window);hideCursor();
     if(GetCursorPos(&p)&&SetCursorPos(c.x,c.y)&&!recenter&&dt<.25f)
         flight.mouse(float(p.x-c.x),float(p.y-c.y));
