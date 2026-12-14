@@ -317,6 +317,26 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     }
     assert(SUCCEEDED(d->BeginScene()));
     d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff29374b,1,0);
+    // The first buff icon can be submitted without terrain, even when
+    // the client leaves depth testing enabled on the screen quad.
+    assert(!r->world);
+    Com<IDirect3DTexture9> iconTexture;
+    assert(SUCCEEDED(d->CreateTexture(32,32,1,0,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,iconTexture.out(),nullptr)));
+    d->SetTexture(0,iconTexture);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    for(bool depth:{false,true}) {
+        d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);
+        d->SetRenderState(D3DRS_ZENABLE,depth);
+        float icon[24]={};
+        d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+        assert(!r->hideDraw(true,false)&&!r->hud);
+        d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+        assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,icon,24)));
+        assert(r->hud&&r->validCapture);
+        r->hud=r->world=r->validCapture=false;
+    }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+    d->SetTexture(0,nullptr);iconTexture.out();
     float tri[9]={0,0,5,0,1,5,1,0,5};
     d->SetFVF(D3DFVF_XYZ);d->SetRenderState(D3DRS_ZENABLE,TRUE);d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
     d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,tri,12);

@@ -173,20 +173,18 @@ bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
     }
     if(!flight.clean)return false;
     DWORD depth=0,write=0,fvf=0;
-    bool arrow=false;
+    bool arrow=false,overlay=false;
     if(!hud) {
-        if(FAILED(device->GetRenderState(D3DRS_ZENABLE,&depth)))return false;
-        if(world) {
-            if(FAILED(device->GetFVF(&fvf)))return false;
-            arrow=fvf==0x112&&marker(device);
-            if(!arrow&&(depth||(fvf&D3DFVF_POSITION_MASK)!=D3DFVF_XYZRHW))return false;
-        } else if(!depth)return false;
+        if(FAILED(device->GetRenderState(D3DRS_ZENABLE,&depth))||FAILED(device->GetFVF(&fvf)))return false;
+        overlay=(fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW;
+        arrow=fvf==0x112&&marker(device);
+        if(!overlay&&!arrow&&(world||!depth))return false;
     }
     Com<IDirect3DSurface9> target,back;
     if(FAILED(device->GetRenderTarget(0,target.out()))||
        FAILED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out()))||target.p!=back.p)return false;
     if(!hud) {
-        if(!world) {
+        if(!world&&!overlay&&!arrow) {
             D3DMATRIX projection{};
             if(depth&&SUCCEEDED(device->GetRenderState(D3DRS_ZWRITEENABLE,&write))&&write&&
                SUCCEEDED(device->GetTransform(D3DTS_PROJECTION,&projection))&&
@@ -200,6 +198,17 @@ bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
         if(FAILED(device->GetRenderState(D3DRS_COLORWRITEENABLE,&write))||!(write&7))return false;
         Com<IDirect3DVertexShader9> shader;
         if(FAILED(device->GetVertexShader(shader.out()))||shader.p)return false;
+        // At the zenith a buff icon may be the first UI draw, without
+        // opaque terrain. Do not latch on a sun quad or visibility probe
+        // that precedes the world, or the rest of the scene would vanish.
+        if(!world||depth) {
+            DWORD blend=0,dst=0;
+            Com<IDirect3DBaseTexture9> texture;
+            if(!(fvf&D3DFVF_TEXCOUNT_MASK)||
+               FAILED(device->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!blend||
+               FAILED(device->GetRenderState(D3DRS_DESTBLEND,&dst))||dst!=D3DBLEND_INVSRCALPHA||
+               FAILED(device->GetTexture(0,texture.out()))||!texture.p)return false;
+        }
         hud=true;
         D3DSURFACE_DESC info{};
         if(finish(device)&&SUCCEEDED(back->GetDesc(&info))) {
