@@ -2,11 +2,12 @@ FENB — flyff-modloader installation / Установка
 
 ENGLISH
 -------
-FENB 2.1h
+FENB 2.2a
 FENB is a graphics mod for Flyff, inspired by ENBSeries. Requires Windows and
 an x86 DirectX 9 Flyff client. Homesickness is the current target; other clients
 and live coexistence with other mods still require verification. Depth effects
-need a supported NVIDIA depth-copy path; unsupported effects remain inactive.
+use NVAPI on NVIDIA, verified RESZ where available or a slower Direct3D 9
+fallback. If performance drops, try disabling MSAA.
 
 1. Close the game. Install the separate flyff-modloader's d3d9.dll beside Neuz.exe.
    Graphics filtering works with f1 and f2. Automatic updates require f2.
@@ -36,11 +37,12 @@ may remain. Preserve the modloader while other mods use it.
 
 РУССКИЙ
 -------
-FENB 2.1h
+FENB 2.2a
 FENB — графический мод для Flyff, вдохновлённый ENBSeries. Требуются Windows и
 x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; другие клиенты и
-совместная работа модов в игре ещё требуют проверки. Эффектам глубины нужен
-поддерживаемый путь копирования NVIDIA; неподдерживаемые эффекты не включаются.
+совместная работа модов в игре ещё требуют проверки. Для чтения глубины FENB
+использует NVAPI на NVIDIA, RESZ после проверки поддержки или более медленный
+резервный способ Direct3D 9. Если снизился FPS, попробуйте отключить MSAA.
 
 1. Закройте игру. Положите d3d9.dll отдельного flyff-modloader рядом с Neuz.exe.
    Графические эффекты работают с f1 и f2. Для автообновления нужен f2.

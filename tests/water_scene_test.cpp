@@ -148,10 +148,9 @@ int main(int argc, char **argv) {
     {
         DepthCopy probe(d);
         d->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, .5f, 0);
-        if (!probe.capture(Width, Height)) {
-            puts("SKIP: optional NVIDIA depth copy unavailable; fallback material is tested separately");
-            return 0;
-        }
+        CHECK(SUCCEEDED(d->BeginScene()));
+        CHECK(probe.capture(Width, Height));
+        CHECK(SUCCEEDED(d->EndScene()));
         CHECK(probe.quantum() == (depth24 ? 1.f / 16777215.f : 1.f / 65535.f));
     }
     Com<IDirect3DTexture9> texture;

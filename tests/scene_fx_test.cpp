@@ -1165,10 +1165,7 @@ int main(int argc, char **argv) {
     CHECK(depthSourceError < worldFog.size());
     settings.fogFalloff = 0;
     CHECK(render());
-    if (!fx.sceneFX().depthReady()) {
-        puts("SKIP: optional depth backend unavailable");
-        return 0;
-    }
+    CHECK(fx.sceneFX().depthReady());
     auto fog = Read(d);
     CHECK(Difference(original, fog) > 1000);
     CHECK(fog[12 * W + 12] == original[12 * W + 12]);

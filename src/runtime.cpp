@@ -606,18 +606,19 @@ void Runtime::finishWorld() {
     StateGuard state(device_);
     if (!state.valid())
         return;
-    // This is a COLOR resolve, permitted inside BeginScene. We never copy depth.
-    if (!effects_->prepare(sceneBackbuffer_, settings))
-        return;
-    state.isolateTargets();
-    device_->SetRenderTarget(0, sceneBackbuffer_);
+    // Both RESZ and the portable depth test issue draws during preparation.
     const bool ownScene = !inScene_;
     if (ownScene && FAILED(device_->BeginScene()))
         return;
-    effects_->draw(sceneBackbuffer_, settings, grass_->coverage());
+    const bool prepared = effects_->prepare(sceneBackbuffer_, settings);
+    if (prepared) {
+        state.isolateTargets();
+        device_->SetRenderTarget(0, sceneBackbuffer_);
+        effects_->draw(sceneBackbuffer_, settings, grass_->coverage());
+    }
     if (ownScene)
         device_->EndScene();
-    if(settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld(true);
+    if(prepared && settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld(true);
 }
 void Runtime::targetCleared(DWORD flags, DWORD rectangles) {
     if (lost_ || rectangles || !(flags & D3DCLEAR_TARGET)) return;
@@ -720,13 +721,11 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
     StateGuard state(device_);
     if (!state.valid())
         return;
-    bool prepared = process && effects_->prepare(backbuffer, settings);
-    if (!panel && !prepared)
-        return;
-    state.isolateTargets();
-    device_->SetRenderTarget(0, backbuffer);
     if (FAILED(device_->BeginScene()))
         return;
+    bool prepared = process && effects_->prepare(backbuffer, settings);
+    state.isolateTargets();
+    device_->SetRenderTarget(0, backbuffer);
     if (prepared)
         effects_->draw(backbuffer, settings);
     if (panel) {

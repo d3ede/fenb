@@ -11,6 +11,40 @@ float4 Automatic : register(c5);
 sampler2D FrostArt : register(s4);
 float4 Frost : register(c6); // enabled, aspect, width, height
 
+// Recover one bit per read-only Z comparison. The color target retains the
+// previous prefix when the comparison fails. Prefixes use exact binary fractions.
+float4 DepthControl : register(c7); // next bit, 2^-precision, sample count
+float4 DepthStep(float2 uv : TEXCOORD0, out float z : DEPTH) : COLOR0 {
+    float prefix = tex2D(Scene, uv).r + DepthControl.x;
+    z = prefix + prefix * DepthControl.y;
+    return prefix * DepthControl.z;
+}
+
+float4 DepthSample(float2 uv : TEXCOORD0) : COLOR0 {
+    float prefix = tex2D(Scene, uv).r;
+    return (prefix + prefix * DepthControl.y) * DepthControl.z;
+}
+
+// Some D3D9On12 devices support MSAA on G16R16F but not R32F. Each
+// half-float represents every signed integer from -2048 to 2047 exactly.
+float UnpackPrefix(float2 uv) {
+    float2 parts = frac(tex2D(Scene, uv).rg / 4096.0);
+    return parts.x + parts.y / 4096.0;
+}
+
+float4 DepthPackedStep(float2 uv : TEXCOORD0, out float z : DEPTH) : COLOR0 {
+    float prefix = UnpackPrefix(uv) + DepthControl.x;
+    z = prefix + prefix * DepthControl.y;
+    float2 parts = float2(floor(prefix * 4096.0), frac(prefix * 4096.0) * 4096.0);
+    parts -= step(2048.0, parts) * 4096.0;
+    return float4(parts * DepthControl.z, 0, 0);
+}
+
+float4 DepthUnpack(float2 uv : TEXCOORD0) : COLOR0 {
+    float prefix = UnpackPrefix(uv);
+    return prefix + prefix * DepthControl.y;
+}
+
 float4 Bright(float2 uv : TEXCOORD0) : COLOR0 {
     float3 a = tex2D(Scene, uv + Step.xy * float2(-.5,-.5)).rgb;
     float3 b = tex2D(Scene, uv + Step.xy * float2( .5,-.5)).rgb;

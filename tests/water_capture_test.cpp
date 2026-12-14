@@ -31,9 +31,9 @@ int main(){
     Com<IDirect3DVertexBuffer9> vb;CHECK(SUCCEEDED(device->CreateVertexBuffer(sizeof(data),D3DUSAGE_WRITEONLY,0x152,D3DPOOL_MANAGED,vb.out(),nullptr)));
     void* write=nullptr;CHECK(SUCCEEDED(vb->Lock(0,0,&write,0)));memcpy(write,data,sizeof(data));vb->Unlock();
     DepthCopy depth(device);device->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff205080,.37f,0);
-    if(!depth.capture(320,240)){puts("SKIP: optional NVIDIA depth backend unavailable");DestroyWindow(window);return 0;}
     PipelineProbe probe(device);probe.request();probe.boundary();
     CHECK(SUCCEEDED(device->BeginScene()));
+    CHECK(depth.capture(320,240));
     device->SetStreamSource(0,vb,sizeof(V),sizeof(V));device->SetFVF(0x152);
     float constants[4]={9,8,7,6};device->SetPixelShaderConstantF(0,constants,1);
     probe.draw("DrawPrimitive",D3DPT_TRIANGLESTRIP,2,0,0,nullptr,2);

@@ -16,7 +16,8 @@ int main(int argc, char** argv) {
     FILE* output = fopen(temporary.c_str(), "wb"); if (!output) return 4;
     auto fail=[&](int status){fclose(output);DeleteFileA(temporary.c_str());return status;};
     fprintf(output, "#pragma once\n#include <windows.h>\n");
-    const char* entries[] = {"Bright", "Blur", "Composite"};
+    const char* entries[] = {"Bright", "Blur", "Composite", "DepthStep", "DepthSample",
+                             "DepthPackedStep", "DepthUnpack"};
     const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","SkyCyclePS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","MirrorPlanePS","MirrorVS","MirrorPS","RiverLevelVS","RiverLevelPS","RiverBlockPS","RiverPlanePS","RiverMirrorVS","RiverLayerVS","RiverMirrorPS","SurfaceReflectionPS","SurfaceResolvePS","PuddleRipplePS"};
     const char* smaaEntries[]={"SMAAEdges","SMAAWeights","SMAABlend"};
     const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS","WakeVS","WakePS"};
@@ -26,7 +27,7 @@ int main(int argc, char** argv) {
     const bool water=argc==4 && !strcmp(argv[3],"water");
     const bool sfx=argc==4 && !strcmp(argv[3],"sfx");
     const bool smaa=argc==4 && !strcmp(argv[3],"smaa");
-    const int count=argc==5?1:shadow?int(std::size(shadowEntries)):water?2:sfx?sizeof(sfxEntries)/sizeof(*sfxEntries):smaa?3:argc==4?sizeof(sceneEntries)/sizeof(*sceneEntries):3;
+    const int count=argc==5?1:shadow?int(std::size(shadowEntries)):water?2:sfx?sizeof(sfxEntries)/sizeof(*sfxEntries):smaa?3:argc==4?sizeof(sceneEntries)/sizeof(*sceneEntries):std::size(entries);
     for (int index=0;index<count;++index) {
         const char* entry=argc==5?argv[3]:shadow?shadowEntries[index]:water?waterEntries[index]:sfx?sfxEntries[index]:smaa?smaaEntries[index]:argc==4?sceneEntries[index]:entries[index];
         ID3DBlob* code = nullptr; ID3DBlob* error = nullptr;

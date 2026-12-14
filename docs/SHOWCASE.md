@@ -14,8 +14,8 @@ rain rings, refinement fading/colors and separate actor draw distances.
 ## Generate
 
 Use the portable toolchain under `.tools/` and the installed system D3DX9 texture
-loader. Depth-based comparisons require the supported NVIDIA depth-copy path.
-The tool fails if that path is unavailable instead of exporting an inactive
+loader. Depth-based comparisons require a working depth snapshot.
+The tool fails if depth is unavailable instead of exporting an inactive
 effect as a working comparison.
 
 Run from the repository root, supplying a local client artwork directory:

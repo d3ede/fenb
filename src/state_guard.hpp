@@ -40,8 +40,14 @@ public:
         Drop(depth_);
     }
     bool valid() const { return valid_; }
+    bool detachExtraTargets() {
+        bool ok = true;
+        for (UINT i=1; i<targetCount_; ++i)
+            if (FAILED(device_->SetRenderTarget(i, nullptr))) ok = false;
+        return ok;
+    }
     void isolateTargets() {
-        for (UINT i=1; i<targetCount_; ++i) device_->SetRenderTarget(i, nullptr);
+        detachExtraTargets();
         device_->SetDepthStencilSurface(nullptr);
     }
 };
