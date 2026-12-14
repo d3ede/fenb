@@ -268,6 +268,43 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
         d->SetTexture(0,tex);d->SetFVF(0x102);d->SetRenderState(D3DRS_ZENABLE,TRUE);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
         auto hand=identity;hand._41=4.5f;hand._42=1;hand._43=8;d->SetTransform(D3DTS_WORLD,&hand);
+        // Converted textures have no DXT identity. Match only a close
+        // additive emitter, and never an identified neighbour or a decal.
+        float quad[4][5]{},ribbon[42][5]{};
+        for(auto &v:ribbon)v[0]=-5;
+        ParticleDraw fan{D3DPT_TRIANGLEFAN,2,quad,20};
+        d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+        d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+        assert(!r->hideDraw(true,false,fan));
+        d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+        assert(r->hideDraw(true,false,fan));
+        assert(r->hideDraw(true,false,{D3DPT_TRIANGLESTRIP,40,ribbon,20}));
+        ++game.foreignDepth;assert(!r->hideDraw(true,false,fan));--game.foreignDepth;
+        // World-space particle uploads have no translation on the draw.
+        // Reusing the buffer for another actor must replace the old anchor.
+        {
+            Com<IDirect3DVertexBuffer9> buffer;
+            assert(SUCCEEDED(d->CreateVertexBuffer(sizeof(quad),D3DUSAGE_WRITEONLY,0x102,
+                                                   D3DPOOL_SYSTEMMEM,buffer.out(),nullptr)));
+            d->SetTransform(D3DTS_WORLD,&identity);
+            d->SetStreamSource(0,buffer,0,20);
+            for(float x:{4.f,10.f,4.f}) {
+                void *upload=nullptr;
+                assert(SUCCEEDED(buffer->Lock(0,0,&upload,0)));
+                for(auto &v:quad){v[0]=x;v[1]=1;v[2]=8;}
+                std::memcpy(upload,quad,sizeof(quad));
+                assert(SUCCEEDED(buffer->Unlock()));
+                ParticleDraw buffered{D3DPT_TRIANGLEFAN,2};
+                buffered.buffered={D3DPT_TRIANGLEFAN,0,2};
+                assert(r->hideDraw(false,false,buffered)==(x==4));
+            }
+            d->SetStreamSource(0,nullptr,0,0);
+            std::memset(quad,0,sizeof(quad));
+        }
+        auto distant=hand;distant._41+=4;d->SetTransform(D3DTS_WORLD,&distant);
+        assert(!r->hideDraw(true,false,fan));
+        d->SetTransform(D3DTS_WORLD,&hand);
+        d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ZERO);
         for(DWORD kind:{1u,7u,8u,9u,10u}) {
             tex->SetPrivateData(SfxTag,&kind,4,0);
             assert(r->hideDraw(false,false)==(kind!=1));

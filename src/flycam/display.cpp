@@ -66,7 +66,19 @@ bool Runtime::equipmentDraw(ParticleDraw draw) {
     Com<IDirect3DBaseTexture9> base;
     if(FAILED(device->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
     const auto layer=gearTexture(static_cast<IDirect3DTexture9 *>(base.p));
-    if(layer==Layer::Other||(layer==Layer::Shared&&!elementFrames))return false;
+    // A client upload can be converted to RGBA or lack a catalog identity.
+    // Only fall back for the short additive quads and wind ribbons worn
+    // by the player. A nearby opaque object or alpha decal is not enough.
+    const bool fallback=layer==Layer::Other||(layer==Layer::Shared&&!elementFrames);
+    const bool quad=draw.primitives==2 && (draw.type==D3DPT_TRIANGLEFAN ||
+        draw.type==D3DPT_TRIANGLESTRIP || (draw.type==D3DPT_TRIANGLELIST&&draw.indices&&draw.vertices==4));
+    const bool ribbon=draw.type==D3DPT_TRIANGLESTRIP&&draw.primitives==40&&draw.data&&fvf==0x102;
+    if(fallback) {
+        DWORD src=0,dst=0,op=0;
+        if((!quad&&!ribbon)||FAILED(device->GetRenderState(D3DRS_DESTBLEND,&dst))||dst!=D3DBLEND_ONE||
+           FAILED(device->GetRenderState(D3DRS_SRCBLEND,&src))||(src!=D3DBLEND_ONE&&src!=D3DBLEND_SRCALPHA)||
+           FAILED(device->GetRenderState(D3DRS_BLENDOP,&op))||op!=D3DBLENDOP_ADD)return false;
+    }
     D3DMATRIX m{};
     if(FAILED(device->GetTransform(D3DTS_WORLD,&m)))return false;
     // Some effects use absolute vertices with an identity world transform.
@@ -90,10 +102,15 @@ bool Runtime::equipmentDraw(ParticleDraw draw) {
     const Vec center{m._41+local.x*m._11+local.y*m._21+local.z*m._31,
                      m._42+local.x*m._12+local.y*m._22+local.z*m._32,
                      m._43+local.x*m._13+local.y*m._23+local.z*m._33};
-    const auto delta=center-at<Vec>(game.self,0x160);
-    if(!(delta.y>-.6f&&delta.y<3.2f&&delta.x*delta.x+delta.z*delta.z<2.25f))return false;
-    // Ribbons, rings and sparks can arrive in either order. Require a
-    // nearby elemental layer in this or the preceding frame for shared art.
+    const auto player=at<Vec>(game.self,0x160);
+    auto nearby=[&](Vec p) {
+        const auto delta=p-player;
+        return delta.y>(fallback?.12f:-.6f)&&delta.y<(fallback?2.45f:3.2f)&&
+               delta.x*delta.x+delta.z*delta.z<(fallback?1.69f:2.25f);
+    };
+    // A long ribbon's centroid can trail the emitter by several metres.
+    if(!nearby(center)&&!(ribbon&&(m._41||m._42||m._43)&&nearby({m._41,m._42,m._43})))return false;
+    // A confirmed element also admits non-additive shared art for two frames.
     if(layer==Layer::Element)elementFrames=2;
     return true;
 }

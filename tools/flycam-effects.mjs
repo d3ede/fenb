@@ -8,7 +8,8 @@ const root=path.join(process.argv[2],'SFX');
 const gear=new Set(),other=new Set();
 for(const file of fs.readdirSync(root)) {
     if(!/\.sfx$/i.test(file))continue;
-    const names=/^fly_wfx/i.test(file)?gear:other;
+    // Mixed elemental effects use a second prefix in the same catalog.
+    const names=/^(?:sfx_)?fly_wfx/i.test(file)?gear:other;
     const data=fs.readFileSync(path.join(root,file)).toString('latin1');
     for(const name of data.match(/[\w.-]+\.dds/gi)??[])names.add(name.toLowerCase());
 }
