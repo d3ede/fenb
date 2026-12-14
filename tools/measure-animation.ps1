@@ -1,11 +1,17 @@
 # Windows PowerShell or pwsh. Reads a running client's events only.
 # Use the regular DLL, never the diagnostics build. Switch only when prompted.
 param([int]$ClientId=0,[ValidateRange(1,60)][int]$Seconds=60,
+    [ValidatePattern('^[AB]+$')][string]$Sequence='ABBAABBAABBA',
     [string]$ReferenceDll=(Join-Path $PSScriptRoot '..\dist\FENB.dll'),
     [string]$OutputDirectory=(Join-Path $PSScriptRoot '..\artifacts'))
 $ErrorActionPreference='Stop'
 function Measure-FenbIntervals([string]$XmlPath,[int]$Client,[string]$Csv,[switch]$Preview) {
     $culture=[Globalization.CultureInfo]::InvariantCulture
+    # tracerpt can round the UTC offset differently within one trace. Compare
+    # raw performance counter ticks using the frequency recorded in the header.
+    $frequency=0L
+    $lost=$null
+    $buffersLost=$null
     $starts=@{}
     $intervals=[Collections.Generic.List[object]]::new()
     $previous=$null
@@ -18,11 +24,20 @@ function Measure-FenbIntervals([string]$XmlPath,[int]$Client,[string]$Csv,[switc
             $eventDoc=[xml]::new()
             try { $eventDoc.Load($fragment) } finally { $fragment.Close() }
             $s=$eventDoc.Event.System
+            if($s.Provider.Guid -eq '{9e814aad-3204-11d2-9a82-006008a86939}' -and !$frequency){
+                foreach($field in $eventDoc.Event.EventData.Data){
+                    if($field.Name -eq 'PerfFreq'){$frequency=[long]$field.InnerText}
+                    if($field.Name -eq 'EventsLost'){$lost=[long]$field.InnerText}
+                    if($field.Name -eq 'BuffersLost'){$buffersLost=[long]$field.InnerText}
+                }
+                if($lost -ne 0 -or $buffersLost -ne 0){throw 'ETW loss check failed'}
+            }
             if($s.Provider.Name -ne 'Microsoft-Windows-D3D9' -or [int]$s.Execution.ProcessID -ne $Client){continue}
             if($s.Task -eq '2' -and !$Preview){throw 'Device reset during capture'}
             if($s.Task -ne '1'){continue}
             $tid=[int]$s.Execution.ThreadID
-            $time=[datetimeoffset]::Parse([string]$s.TimeCreated.SystemTime,$culture).UtcTicks
+            if($frequency -le 0 -or !$s.TimeCreated.RawTime){throw 'Missing QPC frequency or timestamp'}
+            $time=[long]$s.TimeCreated.RawTime
             if($s.Opcode -eq '1'){
                 if($starts.ContainsKey($tid)){throw 'Missing Present stop'}
                 $starts[$tid]=$time
@@ -33,13 +48,14 @@ function Measure-FenbIntervals([string]$XmlPath,[int]$Client,[string]$Csv,[switc
             if($tid -ne $thread){throw 'Multiple Present threads'}
             $start=$starts[$tid]
             $starts.Remove($tid)
+            if($time -lt $start){throw 'Negative Present duration'}
             if($null -eq $begin){$begin=$start}
             if($null -ne $previous){
                 if($start -le $previous){throw 'Unordered events'}
                 $intervals.Add([pscustomobject]@{
-                    elapsed_ms=(($start-$begin)/10000.0).ToString('F4',$culture)
-                    interval_ms=(($start-$previous)/10000.0).ToString('F4',$culture)
-                    present_ms=(($time-$start)/10000.0).ToString('F4',$culture)
+                    elapsed_ms=(1000.0*($start-$begin)/$frequency).ToString('F4',$culture)
+                    interval_ms=(1000.0*($start-$previous)/$frequency).ToString('F4',$culture)
+                    present_ms=(1000.0*($time-$start)/$frequency).ToString('F4',$culture)
                 })
             }
             $previous=$start
@@ -51,9 +67,9 @@ function Measure-FenbIntervals([string]$XmlPath,[int]$Client,[string]$Csv,[switc
     $n=$x.Count
     [pscustomobject]@{
         count=$n
-        seconds=($previous-$begin)/10000000.0
-        fps=10000000.0*$n/($previous-$begin)
-        mean_ms=($previous-$begin)/10000.0/$n
+        seconds=($previous-$begin)/$frequency
+        fps=$frequency*$n/($previous-$begin)
+        mean_ms=1000.0*($previous-$begin)/$frequency/$n
         low1=1000.0/($x | Select-Object -Last ([int][math]::Ceiling(.01*$n)) | Measure-Object -Average).Average
         low01=1000.0/($x | Select-Object -Last ([int][math]::Ceiling(.001*$n)) | Measure-Object -Average).Average
         p95_ms=$x[[math]::Ceiling($n*.95)-1]
@@ -80,12 +96,14 @@ $folder=Join-Path $OutputDirectory ('live-'+(Get-Date -Format yyyyMMdd-HHmmss))
 New-Item -ItemType Directory -Path $folder | Out-Null
 $initial=(Get-Content -LiteralPath $ini | Where-Object {$_ -notmatch '^(multithreaded_animation|panel_page|open_on_start)='}) -join [Environment]::NewLine
 $index=0
-foreach($mode in ('ABBAABBAABBA').ToCharArray()){
+foreach($mode in $Sequence.ToUpperInvariant().ToCharArray()){
     ++$index
     $desired=if($mode -ceq 'A'){'OFF'}else{'ON'}
-    Write-Host "Step $index/12. Set Multithreading $desired, close panel, keep camera still. Waiting for saved setting."
+    Write-Host "Step $index/$($Sequence.Length). Set Multithreading $desired, close panel, keep camera still. Waiting for saved setting."
+    $deadline=[datetime]::UtcNow.AddMinutes(5)
     while((Get-FenbState $ini) -ne [string]$mode){
         if($client.HasExited){throw 'Client closed'}
+        if([datetime]::UtcNow -gt $deadline){throw 'Timed out waiting for toggle'}
         Start-Sleep -Milliseconds 500
     }
     Start-Sleep -Seconds 15
@@ -93,12 +111,13 @@ foreach($mode in ('ABBAABBAABBA').ToCharArray()){
     if((Get-FenbState $ini) -ne [string]$mode -or $initial -ne ((Get-Content -LiteralPath $ini | Where-Object {$_ -notmatch '^(multithreaded_animation|panel_page|open_on_start)='}) -join [Environment]::NewLine)){throw 'Other settings changed'}
     $temp=Join-Path $folder ([guid]::NewGuid().ToString('N'))
     $session="FENB21g_$PID"
-    & logman start $session -p Microsoft-Windows-D3D9 0xffffffffffffffff 5 -bs 64 -nb 16 80 -max 128 -f bincirc -o "$temp.etl" -ets | Out-Null
+    & logman start $session -ct perf -p Microsoft-Windows-D3D9 0xffffffffffffffff 5 -bs 64 -nb 16 80 -max 128 -f bincirc -o "$temp.etl" -ets | Out-Null
     if($LASTEXITCODE){throw 'Cannot start ETW. Check Windows tracing permissions.'}
     try {
         try {
             $cpu=@{}
             $client.Refresh()
+            $started=[datetime]::UtcNow
             foreach($th in $client.Threads){try{$cpu[$th.Id]=$th.TotalProcessorTime.TotalMilliseconds}catch{}}
             $timer=[Diagnostics.Stopwatch]::StartNew()
             Start-Sleep -Seconds $Seconds
@@ -108,18 +127,19 @@ foreach($mode in ('ABBAABBAABBA').ToCharArray()){
             foreach($th in $client.Threads){if($cpu.ContainsKey($th.Id)){try{$usage[$th.Id]=100*($th.TotalProcessorTime.TotalMilliseconds-$cpu[$th.Id])/$timer.Elapsed.TotalMilliseconds}catch{}}}
         } finally { & logman stop $session -ets | Out-Null }
         if($client.HasExited -or (Get-FileHash -LiteralPath $ini).Hash -ne $stamp){throw 'Client or settings changed during capture'}
-        & tracerpt "$temp.etl" -of XML -o "$temp.xml" -summary "$temp.txt" -y | Out-Null
+        & tracerpt "$temp.etl" -rts -of XML -o "$temp.xml" -y | Out-Null
         if($LASTEXITCODE){throw 'Cannot decode ETW'}
-        $loss=Select-String -LiteralPath "$temp.txt" -Pattern 'Events\s+Lost\s+(\d+)'
-        if(!$loss -or [int]$loss[0].Matches[0].Groups[1].Value -ne 0){throw 'ETW loss check failed'}
         $data=Measure-FenbIntervals "$temp.xml" $client.Id (Join-Path $folder "$index-$mode.csv")
         if($data.seconds -lt $Seconds*.95){throw 'Incomplete trace'}
         $data | Add-Member -NotePropertyName mode -NotePropertyValue ([string]$mode)
         $data | Add-Member -NotePropertyName main_cpu_percent -NotePropertyValue $usage[$data.tid]
         $data | Export-Csv -LiteralPath (Join-Path $folder 'runs.csv') -NoTypeInformation -Encoding UTF8 -Append
-        Write-Host "Completed $index/12. FPS $($data.fps)"
+        $usage.GetEnumerator() | ForEach-Object {
+            [pscustomobject]@{utc=$started.ToString('o'); tid=$_.Key; cpu_percent=$_.Value; present_thread=($_.Key -eq $data.tid)}
+        } | Export-Csv -LiteralPath (Join-Path $folder "$index-$mode-threads.csv") -NoTypeInformation -Encoding UTF8
+        Write-Host "Completed $index/$($Sequence.Length). FPS $($data.fps)"
     } finally {
-        foreach($file in "$temp.etl","$temp.xml","$temp.txt"){
+        foreach($file in "$temp.etl","$temp.xml"){
             if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file}
         }
     }

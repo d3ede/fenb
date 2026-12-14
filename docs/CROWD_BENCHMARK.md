@@ -99,12 +99,18 @@ The script reads the saved setting, waits for the requested switch state,
 then allows 15 seconds to close the panel and settle. Follow its prompts for
 three A/B/B/A cycles of 60 seconds each. Leave the game focused. No input is
 sent to the game. Use a single client writing its INI throughout the test.
+For a separate pilot, use `-Sequence B` (on) or `-Sequence A` (off). Each
+requested change times out after five minutes. Keep pilot data separate.
 The recorded state is a request, so an unavailable switch or a native fallback
 invalidates the comparison. Discard runs with changed crowds, camera or combat.
 
-Each run writes Present start intervals and call durations plus a row in
-`runs.csv` under the selected output directory (default `artifacts/`). The CPU
-column measures the Present thread relative to one logical core. The 1% and
-0.1% lows use the slowest intervals as in the offline comparison. ETW traces
-can include events from other D3D9 programs. Only the target PID's metrics
+Each run uses the raw ETW performance counter and the trace header frequency
+to avoid local clock conversions. It writes Present start intervals and
+call durations plus a row in `runs.csv` under the selected output directory
+(default `artifacts/`). The CPU
+column measures the Present thread relative to one logical core. Per-run
+`*-threads.csv` files include CPU time percentages for threads measurable at
+both endpoints. These samples cannot identify individual animation tasks.
+The 1% and 0.1% lows use the slowest intervals as in the offline comparison.
+ETW traces can include events from other D3D9 programs. Only the target PID's metrics
 are exported, and temporary trace files are removed after decoding.
