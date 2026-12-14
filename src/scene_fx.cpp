@@ -145,9 +145,10 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
         riverCapture_ = true;
         dryFrames_ = 0;
     } else if (!backbufferClear && water) {
-        // A brief look above the shoreline can omit every water tile. Expire
-        // the height immediately, but allow a short gap in static submissions.
-        releaseRiver(++dryFrames_ >= 30);
+        // A brief tilt can omit every tile. Keep only the plane and geometry
+        // available for the return frame, never the previous mirror image.
+        ++dryFrames_;
+        if (dryFrames_ >= 6) releaseRiver(dryFrames_ >= 30);
     }
     riverCount_ = riverTriangles_ = bankCount_ = bankTriangles_ = 0;
     riverReady_ = riverFailed_ = levelWritten_ = riverSeen_ = false;
@@ -164,7 +165,7 @@ void SceneFX::invalidate() {
     characterFilter_.clear();
     releaseMirror();
     releaseRiver();
-    riverVS_.out(); riverPS_.out(); levelVS_.out(); levelPS_.out(); riverPlanePS_.out();
+    riverVS_.out(); riverPS_.out(); levelVS_.out(); levelPS_.out(); riverBlockPS_.out(); riverPlanePS_.out();
     riverLayerVS_.out();
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
@@ -281,7 +282,7 @@ size_t SceneFX::bytes() const {
     n += terrainCloudArtBytes_;
     if (surfaceMaskDepth_.p) n += size_t(surfaceMask_.width) * surfaceMask_.height * 4;
     n += riverSamples_.bytes() + (sampleDepth_.p ? riverSamples_.width * riverSamples_.height * 2 : 0);
-    n += riverLevel_.bytes() + riverColor_.bytes() * (riverDepth_.p ? 2 : 1);
+    n += riverLevel_.bytes() + riverBlocks_.bytes() + riverColor_.bytes() * (riverDepth_.p ? 2 : 1);
     return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes() +
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
@@ -1077,6 +1078,8 @@ void SceneFX::releaseRiver(bool discardScenery) {
         dryFrames_ = 0;
     }
     riverDraws_.clear();
+    riverLevelInitialized_ = false;
+    riverBlocks_.clear();
     riverLevel_.clear();
     riverSamples_.clear();
     sampleDepth_.out();
@@ -1086,7 +1089,7 @@ void SceneFX::releaseRiver(bool discardScenery) {
 }
 
 bool SceneFX::writeRiverLevel(const ParticleDraw &call, const D3DMATRIX (&matrices)[3], IDirect3DTexture9 *depth) {
-    constexpr UINT w = 16, h = 12;
+    constexpr UINT w = 64, h = 48;
     if (!call.primitives || !riverSamples_.make(device_, w, h, D3DFMT_A32B32G32R32F) ||
         (!sampleDepth_.p && FAILED(device_->CreateDepthStencilSurface(
             w, h, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, sampleDepth_.out(), nullptr))) ||
@@ -1105,7 +1108,9 @@ bool SceneFX::writeRiverLevel(const ParticleDraw &call, const D3DMATRIX (&matric
         params[1][1] = float(vp.Y) / info.Height;
         params[1][2] = float(vp.Width) / info.Width;
         params[1][3] = float(vp.Height) / info.Height;
-        params[2][0] = 1;
+        // Z() snaps to the depth buffer's pixel centres using Texel.xy.
+        params[2][0] = 1.f / info.Width;
+        params[2][1] = 1.f / info.Height;
     }
     PointSampler point(device_, 1);
     if (FAILED(device_->SetRenderTarget(0, riverSamples_.surface)) ||
@@ -1513,7 +1518,17 @@ bool SceneFX::replayMirror(bool river) {
         device_->SetVertexShader(nullptr);
         device_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
         PointSampler point(device_, 0);
-        if (!pass(level, planeShader, river ? riverSamples_.texture : surfaceMask_.texture)) return false;
+        if (river) {
+            // Reduce in parallel before voting on the single mirror plane.
+            // A missed grid discards its write, retaining just the elevation.
+            const float history[] = {riverLevelInitialized_ ? 1.f : 0.f, 0, 0, 0};
+            if ((!riverBlockPS_.p && FAILED(device_->CreatePixelShader(ShaderRiverBlockPS, riverBlockPS_.out()))) ||
+                !riverBlocks_.make(device_, 16, 12, D3DFMT_A32B32G32R32F) ||
+                FAILED(device_->SetPixelShaderConstantF(0, history, 1)) ||
+                !pass(riverBlocks_, riverBlockPS_, riverSamples_.texture) ||
+                !pass(level, planeShader, riverBlocks_.texture)) return false;
+            riverLevelInitialized_ = true;
+        } else if (!pass(level, planeShader, surfaceMask_.texture)) return false;
     }
     device_->SetDepthStencilSurface(nullptr);
     if (FAILED(device_->SetRenderTarget(0, color.surface)) ||

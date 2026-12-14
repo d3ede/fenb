@@ -170,12 +170,12 @@ class SceneFX {
     void clearRiverScenery();
     void rememberBank(const MirrorMesh &);
     void recoverBanks();
-    Target riverLevel_, riverSamples_, riverColor_;
+    Target riverLevel_, riverSamples_, riverBlocks_, riverColor_;
     Com<IDirect3DSurface9> riverDepth_, sampleDepth_;
-    Com<IDirect3DPixelShader9> levelPS_, riverPlanePS_, riverPS_;
+    Com<IDirect3DPixelShader9> levelPS_, riverBlockPS_, riverPlanePS_, riverPS_;
     Com<IDirect3DVertexShader9> levelVS_, riverVS_, riverLayerVS_;
     bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
-    bool riverReady_ = false, riverFailed_ = false;
+    bool riverReady_ = false, riverFailed_ = false, riverLevelInitialized_ = false;
     UINT riverCount_ = 0, riverTriangles_ = 0, bankCount_ = 0, bankTriangles_ = 0;
     void releaseRiver(bool discardScenery = true);
     bool writeRiverLevel(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);

@@ -994,8 +994,9 @@ float4 MirrorPS(MirrorOutput i,float2 pixel:VPOS):COLOR0 {
 }
 
 // Sample the visible water mesh, including indexed WRITEONLY buffers. DX9
-// raster centers are integers, so move the 16x12 grid half a sample inward.
-static const float2 RiverGrid = float2(16,12);
+// raster centers are integers, so move the 64x48 grid half a sample inward.
+static const float2 RiverBlocks = float2(16,12);
+static const float2 RiverGrid = 4*RiverBlocks;
 struct RiverSample { float4 position:POSITION; float2 levelZ:TEXCOORD0; };
 RiverSample RiverLevelVS(float3 position:POSITION) {
  RiverSample o;
@@ -1011,13 +1012,12 @@ float4 RiverLevelPS(RiverSample s,float2 pixel:VPOS):COLOR0 {
  clip(.04-fwidth(s.levelZ.x)); // exclude vertical skirts
  return float4(s.levelZ.x,0,0,1);
 }
-// As for paving, prefer a majority level. In a split view break ties by
-// proximity to the lower center of the image. Zero is a valid water height.
-float4 RiverPlanePS():COLOR0 {
- float candidate=0,central=0,best=-1;
- int votes=0,total=0;
- [loop]for(int i=0;i<192;++i) {
-  float2 uv=(float2(i%16,i/16)+.5)/RiverGrid;
+// Cancel opposing votes within each 4x4 block. Any absolute majority
+// survives cancellation, even when the river occupies only a few pixels.
+float4 RiverBlockPS(float2 pixel:VPOS):COLOR0 {
+ float candidate=0, votes=0, central=0, best=-1;
+ [loop]for(int i=0;i<16;++i) {
+  float2 uv=(4*pixel+float2(i%4,i/4)+.5)/RiverGrid;
   float4 m=tex2Dlod(Image,float4(uv,0,0));
   if(m.a<.5)continue;
   float2 offset=uv-float2(.5,.65);
@@ -1025,15 +1025,26 @@ float4 RiverPlanePS():COLOR0 {
   if(score>best){best=score;central=m.r;}
   if(votes==0)candidate=m.r;
   votes+=abs(m.r-candidate)<.04?1:-1;
-  ++total;
  }
- int count=0;
- [loop]for(int j=0;j<192;++j) {
-  float2 uv=(float2(j%16,j/16)+.5)/RiverGrid;
-  float4 m=tex2Dlod(Image,float4(uv,0,0));
-  if(m.a>.5 && abs(m.r-candidate)<.04)++count;
+ return float4(candidate,votes,central,best);
+}
+float4 RiverPlanePS():COLOR0 {
+ float candidate=0, votes=0, central=0, best=-1;
+ [loop]for(int i=0;i<192;++i) {
+  float2 uv=(float2(i%16,i/16)+.5)/RiverBlocks;
+  float4 block=tex2Dlod(Image,float4(uv,0,0));
+  if(block.w>best){best=block.w;central=block.z;}
+  if(block.y==0)continue;
+  if(abs(block.x-candidate)<.04)votes+=block.y;
+  else {
+   votes-=block.y;
+   if(votes<0){candidate=block.x;votes=-votes;}
+  }
  }
- return float4(total==0 ? -1e6 : count*2>total ? candidate : central,0,0,1);
+ // No valid sample this frame. Keep the last GPU height only when
+ // initialized. The receiver separately rejects other elevations.
+ if(best<0 && Camera.x>0)discard;
+ return float4(best<0 ? -1e6 : votes>0 ? candidate : central,0,0,1);
 }
 MirrorOutput RiverMirrorVS(float3 position:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0) {
  MirrorOutput o;

@@ -48,6 +48,17 @@ struct WaterFXFixture {
 };
 namespace {
 constexpr UINT Width = 640, Height = 400;
+float ReadRiverLevel(IDirect3DDevice9 *d, SceneFX &scene) {
+    Com<IDirect3DSurface9> plane, read;
+    D3DLOCKED_RECT data{};
+    if (!scene.riverPlane() || FAILED(scene.riverPlane()->GetSurfaceLevel(0,plane.out())) ||
+        FAILED(d->CreateOffscreenPlainSurface(1,1,D3DFMT_A32B32G32R32F,D3DPOOL_SYSTEMMEM,read.out(),nullptr)) ||
+        FAILED(d->GetRenderTargetData(plane,read)) || FAILED(read->LockRect(&data,nullptr,D3DLOCK_READONLY)))
+        return -1e7f;
+    float height = *static_cast<const float *>(data.pBits);
+    read->UnlockRect();
+    return height;
+}
 std::vector<DWORD> ReadFrame(IDirect3DDevice9 *d) {
     Com<IDirect3DSurface9> bb, resolved, read;
     d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, bb.out());
@@ -211,6 +222,7 @@ int main(int argc, char **argv) {
     bool cutoutFoliage = false;
     uint32_t waterWorld = 0;
     float level = 100;
+    int waterSlit = -1, slitWidth = 14;
     auto render = [&](float floorY, bool wall, bool replace) {
         water.beginFrame(!settings.iceWater, true, !settings.iceWater, settings.waterCaustics > 0, settings.iceWater, waterWorld);
         d->SetRenderState(D3DRS_ZENABLE, TRUE);
@@ -338,6 +350,12 @@ int main(int argc, char **argv) {
             bake(bank);
             d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, bank, sizeof(Floor));
         }
+        // Simulate a river glimpsed between two foreground banks. The centre
+        // column is occluded even though the distant water is visible on the right.
+        if (waterSlit >= 0) {
+            D3DRECT banks[] = {{0,0,waterSlit,Height},{waterSlit+slitWidth,0,Width,Height}};
+            if (FAILED(d->Clear(2,banks,D3DCLEAR_ZBUFFER,0,0,0))) return false;
+        }
         bool ok = true;
         if (replace) {
             if (sceneLight >= 0) {
@@ -453,9 +471,32 @@ int main(int argc, char **argv) {
         unsigned reflected=0;
         for (size_t i=0;i<first.size();++i) reflected+=Difference(first[i],second[i])>50;
         CHECK(reflected>100);
+        // At x=346..359 none of the old 16 columns sees the river.
+        // Change levels too so reusing the initial height cannot pass the test.
+        const auto savedView = view;
+        level += 3;
+        unsigned lost = 0;
+        for (int step=0; step<=16; ++step) {
+            waterSlit = step == 7 ? 328 : 346 + step*2;
+            slitWidth = step == 7 ? 3 : 14; // a gap even the denser grid misses
+            const float tilt = .32f + .004f*step;
+            view._22 = view._33 = std::cos(tilt);
+            view._32 = std::sin(tilt);
+            view._23 = -view._32;
+            view._41 = .025f*step;
+            view._42 = -4*view._22 + 8*view._32;
+            view._43 = -4*view._23 + 8*view._33;
+            CHECK(render(-2,false,true));
+            if (step && std::abs(ReadRiverLevel(d,scene)-level) > .005f) ++lost;
+        }
+        printf("Moving shore: %u/16 missed mirror levels\n",lost);
+        CHECK(!lost);
+        waterSlit = -1;
+        view = savedView;
+        level -= 3;
+        CHECK(render(-2,false,true) && render(-2,false,true));
         // Tilt down until the entire source mesh is above the native frustum.
         // Compare the recovered planar image to an actual draw at the new pitch.
-        CHECK(render(-2,false,true));
         const auto initialView=view;
         auto pitch=[&](float a) {
             view._22=view._33=std::cos(a); view._32=std::sin(a); view._23=-view._32;
@@ -495,11 +536,14 @@ int main(int argc, char **argv) {
         culled=false;
         view=initialView;
         CHECK(render(-2,false,true));
-        // A second Clear must not reuse a completed color image. A whole
-        // Present interval without water must also expire the height samples.
+        // A dry interval must not reuse a completed image. Rebuild on the
+        // first returning frame, but retire the plane after a longer absence.
         scene.beginFrame();
         scene.beginFrame(false, -1, 0, true);
         CHECK(!scene.riverReflection() && !scene.pendingSurfaces());
+        CHECK(render(-2,false,true) && scene.riverReflection());
+        CHECK(std::abs(ReadRiverLevel(d,scene)-level) < .005f);
+        for (int i=0; i<7; ++i) scene.beginFrame();
         CHECK(render(-2,false,true));
         CHECK(!scene.riverReflection());
         CHECK(render(-2,false,true));
@@ -545,7 +589,7 @@ int main(int argc, char **argv) {
         culled=true;
         scene.beginFrame(false,-1,0,false,waterWorld);
         scene.beginFrame(false,-1,0,false,waterWorld);
-        CHECK(render(-2,false,true) && !scene.riverReflection());
+        CHECK(render(-2,false,true) && scene.riverReflection());
         pitch(.78f);
         CHECK(render(-2,false,true) && scene.riverReflection());
         pitch(.74f);
