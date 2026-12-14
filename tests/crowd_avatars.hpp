@@ -87,7 +87,7 @@ template <class T> std::vector<T> array(std::ifstream &in, UINT n) {
         throw std::runtime_error("Truncated avatar fixture");
     return values;
 }
-enum class Mode { full, bulk, pose, none, solo };
+enum class Mode { full, bulk, pose, none, solo, reuse, jobs, jobsBulk };
 void loadTexture(IDirect3DDevice9 *device, const std::vector<BYTE> &image, D3DPOOL pool,
                  IDirect3DTexture9 **out) {
     using Load =
@@ -108,13 +108,19 @@ Mode parseMode(std::wstring_view name) {
         return Mode::full;
     if (name == L"bulk")
         return Mode::bulk;
+    if (name == L"reuse")
+        return Mode::reuse;
+    if (name == L"jobs")
+        return Mode::jobs;
+    if (name == L"jobs-bulk")
+        return Mode::jobsBulk;
     if (name == L"pose")
         return Mode::pose;
     if (name == L"none")
         return Mode::none;
     if (name == L"solo")
         return Mode::solo;
-    throw std::runtime_error("Expected full, bulk, pose, none or solo");
+    throw std::runtime_error("Expected full, bulk, pose, none, solo, reuse, jobs or jobs-bulk");
 }
 class Crowd {
     struct Player {
@@ -126,6 +132,7 @@ class Crowd {
     struct Visible {
         UINT index;
         float distance;
+        float phase{};
     };
     std::vector<Visible> worldList;
     bool useWorldList = false;
@@ -133,6 +140,12 @@ class Crowd {
     using TransposeOp = Matrix *(WINAPI *)(Matrix *, const Matrix *);
     MatrixOp multiply{};
     TransposeOp flip{};
+    using Slerp = float *(WINAPI *)(float *, const float *, const float *, float);
+    using Rotation = Matrix *(WINAPI *)(Matrix *, const float *);
+    using Translation = Matrix *(WINAPI *)(Matrix *, float, float, float);
+    Slerp slerp{};
+    Rotation rotation{};
+    Translation translation{};
     bool updated = false;
     int lastTick = -1;
     std::vector<Outfit> outfits;
@@ -143,7 +156,156 @@ class Crowd {
     Mode mode;
     UINT soloIndex{};
 
+    // Both passes consume the same animation phase. Camera, light and object
+    // transforms stay pass-specific, as do visibility, ordering and uploads.
+    struct Pose {
+        std::array<Matrix, 96> joints, skin;
+    };
+    std::vector<Pose> poses;
+    PTP_WORK work = nullptr;
+    std::atomic<size_t> cursor{};
+    std::fenv_t environment{};
+    unsigned mxcsr{};
+    bool pending = false;
+    const bool verify = std::getenv("FENB_BENCH_VERIFY_POSES") != nullptr;
+
+    // Non-blended Homesickness sampler. Preserve the client's D3DX operation
+    // order, including the separate rotation and translation matrix products.
+    Matrix localMatrix(const Bone &b, UINT first, UINT next, float fraction) const {
+        if (b.keys.empty())
+            return b.local;
+        const auto &a = b.keys[first], &z = b.keys[next];
+        if (!slerp)
+            return interpolate(a, z, fraction);
+        float q[4], t[3];
+        slerp(q, a.q, z.q, fraction);
+        for (int i = 0; i < 3; ++i)
+            t[i] = a.t[i] + (z.t[i] - a.t[i]) * fraction;
+        Matrix r, m;
+        translation(&m, t[0], t[1], t[2]);
+        rotation(&r, q);
+        multiply(&r, &r, &m);
+        return r;
+    }
+
+    void sample(const Outfit &o, float phase, Pose &pose) const {
+        const UINT first = UINT(phase), next = (first + 1) % o.frames;
+        for (size_t j = 0; j < o.bones.size(); ++j) {
+            const auto &b = o.bones[j];
+            auto local = localMatrix(b, first, next, phase - first);
+            if (b.parent) {
+                const auto &parent = pose.joints[b.parent - 1];
+                if (slerp)
+                    multiply(&local, &local, &parent);
+                else
+                    local = product(local, parent);
+            }
+            pose.joints[j] = local;
+        }
+    }
+
+    void calculate() {
+        for (;;) {
+            const size_t start = cursor.fetch_add(4, std::memory_order_relaxed);
+            if (start >= worldList.size())
+                return;
+            for (size_t i = start; i < std::min(start + 4, worldList.size()); ++i) {
+                const UINT index = worldList[i].index;
+                const auto &o = outfits[index % outfits.size()];
+                auto &pose = poses[i];
+                sample(o, worldList[i].phase, pose);
+                for (size_t j = 0; j < o.bones.size(); ++j) {
+                    Matrix temp;
+                    multiply(&temp, &o.bones[j].inverse, &pose.joints[j]);
+                    flip(&pose.skin[j], &temp);
+                }
+            }
+        }
+    }
+
+    static void CALLBACK worker(PTP_CALLBACK_INSTANCE, void *context, PTP_WORK) {
+        auto &crowd = *static_cast<Crowd *>(context);
+        // D3D9 can change x87 precision on the device thread. Match both
+        // floating point units, then restore the thread pool's environment.
+        std::fenv_t saved;
+        std::fegetenv(&saved);
+        const auto previous = _mm_getcsr();
+        std::fesetenv(&crowd.environment);
+        _mm_setcsr(crowd.mxcsr);
+        crowd.calculate();
+        std::fesetenv(&saved);
+        _mm_setcsr(previous);
+    }
+
+    void finish() {
+        if (pending) {
+            calculate();
+            WaitForThreadpoolWorkCallbacks(work, FALSE);
+            pending = false;
+        }
+    }
+
+    // Independent serial evaluation at the point where each pass would sample.
+    // Check both the rigid attachment transforms and every skinning register.
+    void verifyPose(const Outfit &o, float phase, const Pose &actual) const {
+        Pose reference;
+        sample(o, phase, reference);
+        if (std::memcmp(reference.joints.data(), actual.joints.data(), o.bones.size() * sizeof(Matrix)))
+            throw std::runtime_error("Joint transforms differ from serial evaluation");
+        for (size_t j = 0; j < o.bones.size(); ++j) {
+            Matrix temp, packed;
+            multiply(&temp, &o.bones[j].inverse, &reference.joints[j]);
+            flip(&packed, &temp);
+            if (std::memcmp(&packed, &actual.skin[j], sizeof(Matrix)))
+                throw std::runtime_error("Skin matrix differs from serial evaluation");
+        }
+    }
+
+    float phaseAt(UINT index, UINT tick) {
+        const auto &o = outfits[index % outfits.size()];
+        const float phase = updated ? native_animation::field<float>(players[index].model, 0xa0)
+                                    : std::fmod((tick + index * 17) * o.speed, float(o.frames));
+        if (!(phase >= 0 && phase < o.frames))
+            throw std::runtime_error("Invalid animation phase");
+        return phase;
+    }
+
   public:
+    ~Crowd() {
+        finish();
+        if (work)
+            CloseThreadpoolWork(work);
+    }
+    bool parallel() const { return mode == Mode::jobs || mode == Mode::jobsBulk; }
+    bool prepared() const { return mode == Mode::reuse || parallel(); }
+    void switchForCapture(Mode next) {
+        finish();
+        mode = next;
+    }
+
+    void prepare(UINT tick) {
+        if (!prepared())
+            return;
+        // Freeze per-actor scalars before submitting static shadow casters.
+        // Workers only read immutable clip data and write disjoint pose slots.
+        if (poses.size() < worldList.size())
+            poses.resize(worldList.size());
+        for (auto &item : worldList)
+            item.phase = phaseAt(item.index, tick);
+        cursor = 0;
+        if (parallel() && worldList.size() >= 8) {
+            if (!work)
+                work = CreateThreadpoolWork(worker, this, nullptr);
+            if (!work)
+                throw std::runtime_error("Cannot create pose work");
+            std::fegetenv(&environment);
+            mxcsr = _mm_getcsr();
+            pending = true;
+            for (int i = 0; i < 3; ++i)
+                SubmitThreadpoolWork(work);
+        } else
+            calculate();
+    }
     UINT updatedPlayers() const { return updated ? UINT(players.size()) : 0; }
     UINT drawn{}, calls{}, triangles{}, uploads{};
     double poseMs{};
@@ -290,6 +452,13 @@ class Crowd {
         const auto library = GetModuleHandleW(L"d3dx9_43.dll");
         multiply = reinterpret_cast<MatrixOp>(GetProcAddress(library, "D3DXMatrixMultiply"));
         flip = reinterpret_cast<TransposeOp>(GetProcAddress(library, "D3DXMatrixTranspose"));
+        if (std::getenv("FENB_BENCH_D3DX")) {
+            slerp = reinterpret_cast<Slerp>(GetProcAddress(library, "D3DXQuaternionSlerp"));
+            rotation = reinterpret_cast<Rotation>(GetProcAddress(library, "D3DXMatrixRotationQuaternion"));
+            translation = reinterpret_cast<Translation>(GetProcAddress(library, "D3DXMatrixTranslation"));
+            if (!slerp || !rotation || !translation || !multiply || !flip)
+                throw std::runtime_error("D3DX pose math unavailable");
+        }
     }
     // Test the corners against the six clip planes, retaining intersections, then sort far to near.
     // Enlarging the body's authored bounds by the weapon reach keeps attached geometry at the edge.
@@ -348,6 +517,7 @@ class Crowd {
         lastTick = int(tick);
     }
     void render(const Scene &scene, UINT tick, const Matrix *shadowVP = nullptr) {
+        finish();
         drawn = calls = triangles = uploads = 0;
         poseMs = 0;
         if (mode == Mode::none)
@@ -396,24 +566,26 @@ class Crowd {
             world._41 = actor.x;
             world._42 = actor.y;
             world._43 = actor.z;
-            std::array<Matrix, 96> pose, skin;
-            const float phase = updated ? native_animation::field<float>(players[index].model, 0xa0)
-                                        : std::fmod((tick + index * 17) * o.speed, float(o.frames));
-            const UINT first = UINT(phase), next = (first + 1) % o.frames;
-            const auto start = std::chrono::steady_clock::now();
-            for (size_t j = 0; j < o.bones.size(); ++j) {
-                const auto &b = o.bones[j];
-                const auto local =
-                    b.keys.empty() ? b.local : interpolate(b.keys[first], b.keys[next], phase - first);
-                pose[j] = b.parent ? product(local, pose[b.parent - 1]) : local;
+            Pose scratch;
+            auto &state = prepared() ? poses[jActor] : scratch;
+            auto &pose = state.joints;
+            auto &skin = state.skin;
+            if (prepared()) {
+                if (verify)
+                    verifyPose(o, phaseAt(index, tick), state);
+            } else {
+                const float phase = phaseAt(index, tick);
+                const auto start = std::chrono::steady_clock::now();
+                sample(o, phase, state);
                 if (!useWorldList)
-                    skin[j] = transpose(product(b.inverse, pose[j]));
+                    for (size_t j = 0; j < o.bones.size(); ++j)
+                        skin[j] = transpose(product(o.bones[j].inverse, pose[j]));
+                poseMs += std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - start).count();
             }
             // Make the pose-only control observable to the optimizer.
             if (!std::isfinite(pose[o.bones.size() - 1]._41))
                 throw std::runtime_error("Non-finite pose");
-            poseMs +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             if (mode == Mode::pose)
                 continue;
             const auto wvp = transpose(product(world, vp));
@@ -423,11 +595,12 @@ class Crowd {
                     check(d->SetVertexDeclaration(declaration), "skin declaration");
                     check(d->SetVertexShader(shader), "skin shader");
                     std::array<float, 28 * 12> batch;
+                    const bool bulk = mode == Mode::bulk || mode == Mode::jobsBulk;
                     for (UINT j = 0; j < p->palette.size(); ++j) {
                         const UINT bone = p->palette[j];
                         Matrix temp, packed;
                         const float *matrix;
-                        if (useWorldList) {
+                        if (useWorldList && !prepared()) {
                             // RenderSkin recomputes inverse-bind × pose and transposes for each palette
                             // entry.
                             multiply(&temp, &o.bones[bone].inverse, &pose[bone]);
@@ -435,14 +608,14 @@ class Crowd {
                             matrix = &packed._11;
                         } else
                             matrix = &skin[bone]._11;
-                        if (mode == Mode::bulk)
+                        if (bulk)
                             std::memcpy(batch.data() + j * 12, matrix, 12 * sizeof(float));
                         else {
                             check(d->SetVertexShaderConstantF(j * 3, matrix, 3), "bone matrix");
                             ++uploads;
                         }
                     }
-                    if (mode == Mode::bulk) {
+                    if (bulk && !p->palette.empty()) {
                         check(d->SetVertexShaderConstantF(0, batch.data(), UINT(p->palette.size() * 3)),
                               "bone palette");
                         ++uploads;

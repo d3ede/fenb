@@ -1,0 +1,87 @@
+# CPU preparation and D3D9 presentation experiments
+
+These are offline modes of the x86 `crowd-benchmark` target. They do not install
+hooks or change FENB defaults. The market snapshot has a fixed camera, stationary
+actors, recorded particle cards, shops and a light pass. It runs the FENB mover
+and animation updates, but lacks live AI, event traffic, collisions and the
+client's complete visibility and effect queues.
+
+## Running a comparison
+
+Build the CMake target separately. Use disposable local fixtures and a scratch
+directory for captures. Run each mode in a new process, keeping the driver,
+device, module, INI, fixture files and camera unchanged. For example, in
+PowerShell with the benchmark and inputs in the current scratch directory
+
+```powershell
+$env:FENB_BENCH_QUEUED = '1'
+$env:FENB_BENCH_FRAMES = '1200'
+$env:FENB_BENCH_D3DX = '1'
+foreach ($mode in 'full','reuse','jobs','bulk','jobs-bulk') {
+    $env:FENB_BENCH_TIMINGS = "$mode.csv"
+    ./crowd-benchmark.exe urban.bin FENB.dll 9 1 "$mode.bmp" players.bin $mode city.bin market
+    if ($LASTEXITCODE) { throw "Replay failed for $mode" }
+}
+```
+
+Rotate run order across repetitions. Keep the final GPU drain in throughput
+measurements. For equal length runs, divide 1000 by the mean of
+`meanMsIncludingDrain`. In queued mode `present_ms` measures successive Present
+returns, starting at the end of warmup. It includes preparation and queue stalls
+and does not measure scanout. Compute lows as 1000 divided by the average of
+the slowest 1% or 0.1% of these intervals, rounding the count up.
+
+| Mode | CPU work | Vertex shader palette uploads |
+| --- | --- | --- |
+| full | Evaluate each pass and pack each palette entry | One per entry |
+| bulk | Same as full | One per nonempty palette |
+| reuse | Evaluate and pack once per selected actor for this tick | One per entry |
+| jobs | Same as reuse, in blocks of four across three pool submissions and the owner | One per entry |
+| jobs-bulk | Same as jobs | One per nonempty palette |
+
+`FENB_BENCH_D3DX` selects the non-blended sampler using Slerp and separate
+rotation, translation and parent products. Use it for every arm of a comparison.
+The default interpolation is a different implementation. All boolean switches
+here are enabled by presence. Remove them to disable them.
+
+Workers consume frozen phases and immutable motion data. They write distinct
+slots, match the owner's x87 and SSE environment and finish before the first
+avatar draw. Static shadow draws can proceed in parallel. Each pass still has
+its own world, view and projection transforms. The cache expires every tick.
+In these modes `visibility_cpu_ms` includes preparation or dispatch, and the
+first consuming pass pays the wait. Zero `pose_ms` means no inline sampling.
+`cpu_ms` measures wall time from frame entry through EndScene, including any
+driver waits. It does not sum CPU time across threads.
+
+## Checking equivalence
+
+In a separate untimed run, set `FENB_BENCH_VERIFY_POSES=1` for the prepared
+modes. Both passes resample serially and compare every joint and packed matrix
+byte for byte. This validates the scheduler against the chosen sampler.
+An independent client implementation is not bundled.
+
+For image checks, also set `FENB_BENCH_CAPTURE_ONLY=1`,
+`FENB_BENCH_COMPARE=1` and `FENB_BENCH_PHOTO_TICK` (for example 73, 156 or
+223). Run `full` with the market inputs. The benchmark appends
+`.<mode>.bmp` to the output path for full, repeat, reuse, jobs and jobs-bulk.
+These draws share the device and a frozen simulation snapshot. Compare RGB
+against the full frame and report the repeat control. Matching matrices alone
+cannot establish pixel equivalence. Disable all verification and capture-only
+switches for timed runs.
+
+## Present control
+
+Use the queued market command with `native` in place of the DLL and `9` as
+the API. Keep the same pose mode for all three runs. Leave
+`FENB_BENCH_PRESENT` unset for the ordinary device, use `mt` for a multithreaded
+device with inline Present, then `worker` for a single outstanding Present on
+the same type of device. The owner overlaps the next CPU update, selection and
+pose preparation, then joins before touching D3D again. This shifts work
+outside `cpu_ms`, so compare throughput and intervals. The owner services
+synchronous messages while waiting. Device creation and release stay on it.
+
+This experiment excludes mod callbacks, fullscreen transitions, Reset and
+device recovery. A live implementation must preserve the window thread,
+overlay and input ownership, state capture and resource lifetimes. See
+[Direct3D 9 multithreading](https://learn.microsoft.com/en-us/windows/win32/direct3d9/multithreading-issues)
+and [device creation flags](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dcreate).

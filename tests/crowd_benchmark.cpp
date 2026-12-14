@@ -2,7 +2,9 @@
 #include "common.hpp"
 #include "native_mover.hpp"
 #include <array>
+#include <atomic>
 #include <bit>
+#include <cfenv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +13,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
+#include <xmmintrin.h>
 
 namespace {
 UINT Width = 1280, Height = 720;
@@ -212,22 +215,84 @@ void actors(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources)
 #include "crowd_avatars.hpp"
 #include "crowd_city.hpp"
 #include "crowd_passes.hpp"
+
+// Only the unwrapped, multithreaded D3D9 control may present off-thread.
+// The window owner still creates/destroys the device and issues every draw.
+// One outstanding Present, joined before the next device call, even on failure.
+class PresentWorker {
+    IDirect3DDevice9 *device;
+    HANDLE done{};
+    PTP_WORK work{};
+    HRESULT result{};
+    std::chrono::steady_clock::time_point returned;
+
+    static void CALLBACK present(PTP_CALLBACK_INSTANCE, void *context, PTP_WORK) {
+        auto &self = *static_cast<PresentWorker *>(context);
+        self.result = self.device->Present(nullptr, nullptr, nullptr, nullptr);
+        self.returned = std::chrono::steady_clock::now();
+        SetEvent(self.done);
+    }
+
+    void wait() {
+        while (MsgWaitForMultipleObjects(1, &done, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) {
+            MSG msg;
+            PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+        }
+        WaitForThreadpoolWorkCallbacks(work, FALSE);
+    }
+
+  public:
+    explicit PresentWorker(IDirect3DDevice9 *d) : device(d) {
+        done = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        if (done)
+            work = CreateThreadpoolWork(present, this, nullptr);
+        if (!work) {
+            if (done)
+                CloseHandle(done);
+            throw std::runtime_error("Cannot initialize Present worker");
+        }
+    }
+    PresentWorker(const PresentWorker &) = delete;
+    ~PresentWorker() {
+        wait();
+        CloseThreadpoolWork(work);
+        CloseHandle(done);
+    }
+    void start() {
+        ResetEvent(done);
+        SubmitThreadpoolWork(work);
+    }
+    auto join() {
+        wait();
+        check(result, "worker Present");
+        return returned;
+    }
+};
+
+void prepare(const Scene &scene, avatars::Crowd &crowd, UINT tick, CrowdPasses &passes) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    if (passes.moves)
+        crowd.update(tick);
+    const auto processed = Clock::now();
+    crowd.selectVisible(scene);
+    crowd.prepare(tick);
+    passes.updateMs = std::chrono::duration<double, std::milli>(processed - start).count();
+    passes.selectionMs = std::chrono::duration<double, std::milli>(Clock::now() - processed).count();
+}
+
 void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, UINT density,
-           avatars::Crowd *crowd, const city::Geometry *city, UINT tick, CrowdPasses *passes = nullptr) {
+           avatars::Crowd *crowd, const city::Geometry *city, UINT tick, CrowdPasses *passes,
+           bool ready = false) {
+    if (passes && !ready)
+        prepare(scene, *crowd, tick, *passes);
     check(d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff202c3b, 1, 0), "clear");
     check(d->BeginScene(), "begin scene");
     using Clock = std::chrono::steady_clock;
     if (passes) {
-        const auto start = Clock::now();
-        if (passes->moves)
-            crowd->update(tick);
-        const auto processed = Clock::now();
-        crowd->selectVisible(scene);
         const auto selected = Clock::now();
         if (passes->shadows)
             passes->drawShadow(d, scene, *city, *crowd, tick);
-        passes->updateMs = std::chrono::duration<double, std::milli>(processed - start).count();
-        passes->selectionMs = std::chrono::duration<double, std::milli>(selected - processed).count();
         passes->shadowMs = std::chrono::duration<double, std::milli>(Clock::now() - selected).count();
     }
     check(d->SetTransform(D3DTS_VIEW, &scene.view), "view");
@@ -355,7 +420,7 @@ IDirect3D9 *create9On12(HMODULE system) {
 int wmain(int argc, wchar_t **argv) try {
     if (argc != 6 && argc != 8 && argc != 9 && argc != 10)
         throw std::runtime_error("Usage: crowd-benchmark scene.bin native|module.dll 9|9ex|9on12|legacy9 "
-                                 "density output.bmp [avatars.bin full|bulk|pose|none|solo [city.bin "
+                                 "density output.bmp [avatars.bin full|bulk|pose|none|solo|reuse|jobs|jobs-bulk [city.bin "
                                  "[market|no-shadows|no-signs|no-update|single-sample]]]");
     const auto scene = loadScene(argv[1]);
     if (argc >= 8) {
@@ -391,6 +456,11 @@ int wmain(int argc, wchar_t **argv) try {
     pp.EnableAutoDepthStencil = TRUE;
     pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    const char *test = std::getenv("FENB_BENCH_PRESENT");
+    const bool worker = test && std::string_view(test) == "worker";
+    if (test && ((!worker && std::string_view(test) != "mt") || module ||
+                 std::wstring_view(argv[3]) != L"9" || !passes || !std::getenv("FENB_BENCH_QUEUED")))
+        throw std::runtime_error("mt/worker requires queued native D3D9 market replay");
     Com<IDirect3D9> root;
     Com<IDirect3D9Ex> rootEx;
     Com<IDirect3DDevice9> normal;
@@ -429,8 +499,8 @@ int wmain(int argc, wchar_t **argv) try {
                 throw std::runtime_error("Missing D3D9 mod callback");
             wrap(&root.p);
         }
-        check(root->CreateDevice(0, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp,
-                                 normal.out()),
+        const DWORD flags = D3DCREATE_HARDWARE_VERTEXPROCESSING | (test ? D3DCREATE_MULTITHREADED : 0);
+        check(root->CreateDevice(0, D3DDEVTYPE_HAL, window, flags, &pp, normal.out()),
               "create device");
         d = normal;
         if (on12 && !module) {
@@ -445,6 +515,8 @@ int wmain(int argc, wchar_t **argv) try {
     if (argc >= 8)
         crowd = std::make_unique<avatars::Crowd>(d, argv[6], avatars::parseMode(argv[7]),
                                                  extended.p != nullptr, scene);
+    if (crowd && crowd->prepared() && !passes)
+        throw std::runtime_error("Pose preparation requires the market workload");
     std::unique_ptr<city::Geometry> city;
     if (argc >= 9)
         city = std::make_unique<city::Geometry>(d, argv[8], extended.p != nullptr);
@@ -478,30 +550,40 @@ int wmain(int argc, wchar_t **argv) try {
     const unsigned long samples = requested ? std::stoul(requested) : 192;
     if (!samples || samples > 10000)
         throw std::runtime_error("Expected 1 to 10000 measured frames");
-    auto measurementStart = Clock::now();
+    auto presenter = worker ? std::make_unique<PresentWorker>(d) : nullptr;
+    auto measurementStart = Clock::now(), previousReturn = measurementStart;
+    bool ready = false;
     for (UINT i = 0; i < (photoOnly ? 8 : 32 + samples); i++) {
         if (i == 32 && queued) {
             resources.wait();
-            measurementStart = Clock::now();
+            previousReturn = measurementStart = Clock::now();
         }
         visualTime(UINT(i));
         const auto begin = Clock::now();
-        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i), passes.get());
+        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i), passes.get(), ready);
         const auto submitted = Clock::now();
         if (!queued && !photoOnly)
             resources.wait();
         const auto complete = Clock::now();
-        check(d->Present(nullptr, nullptr, nullptr, nullptr), "present");
-        const auto end = Clock::now();
+        if (passes && i >= 32)
+            stageTimes.push_back({passes->updateMs, passes->selectionMs, passes->shadowMs, passes->shopMs});
+        // Never carry prepared work over a warmup, drain or capture boundary.
+        ready = worker && !photoOnly && i != 31 && i + 1 < 32 + samples;
+        if (presenter) {
+            presenter->start();
+            if (ready)
+                prepare(scene, *crowd, i + 1, *passes);
+        } else
+            check(d->Present(nullptr, nullptr, nullptr, nullptr), "present");
+        const auto end = presenter ? presenter->join() : Clock::now();
         if (i >= 32) {
             cpu.push_back(std::chrono::duration<double, std::milli>(submitted - begin).count());
             if (!queued)
                 wall.push_back(std::chrono::duration<double, std::milli>(complete - begin).count());
             pose.push_back(crowd ? crowd->poseMs : 0);
-            presented.push_back(std::chrono::duration<double, std::milli>(end - begin).count());
-            if (passes)
-                stageTimes.push_back(
-                    {passes->updateMs, passes->selectionMs, passes->shadowMs, passes->shopMs});
+            presented.push_back(std::chrono::duration<double, std::milli>(
+                                    end - (queued ? previousReturn : begin)).count());
+            previousReturn = end;
         }
     }
     // Sample one deterministic pose outside timing so readback cannot distort a slow frame.
@@ -511,6 +593,18 @@ int wmain(int argc, wchar_t **argv) try {
     frame(d, scene, resources, density, crowd.get(), city.get(), photoTick, passes.get());
     resources.wait();
     capture(d, argv[5]);
+    if (photoOnly && passes && std::getenv("FENB_BENCH_COMPARE")) {
+        // Keep the device, textures and simulation snapshot identical. Include
+        // a second reference draw to measure any A/A variation on this GPU.
+        passes->moves = false;
+        for (auto name : {L"full", L"repeat", L"reuse", L"jobs", L"jobs-bulk"}) {
+            crowd->switchForCapture(std::wstring_view(name) == L"repeat" ? avatars::Mode::full
+                                                                        : avatars::parseMode(name));
+            frame(d, scene, resources, density, crowd.get(), city.get(), photoTick, passes.get());
+            resources.wait();
+            capture(d, std::wstring(argv[5]) + L"." + name + L".bmp");
+        }
+    }
     if (photoOnly)
         return 0;
     if (const auto *file = std::getenv("FENB_BENCH_TIMINGS")) {
