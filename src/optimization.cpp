@@ -395,6 +395,14 @@ void Optimization::finishAnimations() {
     auto &c=render_pose::control;
     if(!c.installed || c.owner!=GetCurrentThreadId())return;
     c.end();
+#ifdef FENB_POSE_PROFILE
+    if(c.available() && !c.validating) {
+        if(!c.profiled) {
+            c.profiled=true;
+            render_pose::profile.begin();
+        } else render_pose::profile.finishFrame();
+    }
+#endif
 #ifdef FENB_DIAGNOSTICS
     c.batch.stats.report();
 #endif

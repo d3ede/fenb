@@ -114,7 +114,7 @@ inline void run() {
     pack();
     assert(packed._14==6 && packed._11==1);
 #ifndef FENB_DIAGNOSTICS
-    assert(products==1);
+    assert(products==(interceptPalette?1u:2u));
 #endif
     r._41=9;
     pack();
@@ -128,6 +128,41 @@ inline void run() {
     batch.prepare(list,42,&table,sample);
     assert(!find(a.output));
     links[1].index=0;
+#ifdef FENB_POSE_PROFILE
+    wchar_t signalName[80]{};
+    std::swprintf(signalName,80,L"Local\\FENB.PoseProfile.%lu",GetCurrentProcessId());
+    HANDLE signal=CreateEventW(nullptr,TRUE,TRUE,signalName);
+    assert(signal && profileRequested());
+    CloseHandle(signal);
+    Sleep(510);
+    assert(!profileRequested());
+    // The W path may consume each result only once. Subsequent requests
+    // must miss so the caller re-enters the original solver.
+    for(char mode: {'N','C','W','P','F'}) {
+        profile.mode=mode;
+        profile.frame={};
+        batch.prepare(list,42,&table,sample);
+        const auto first=find(a.output);
+        const auto repeated=find(a.output);
+        assert(bool(first)==(mode!='N'));
+        assert(bool(repeated)==profile.reuse());
+        assert(profile.frame.jobs==(profile.workers()?3u:0u));
+        assert(profile.frame.repeats==unsigned(profile.reuse()));
+        products=0;
+        pack();
+        pack();
+        assert(products==(profile.palette()?1u:2u));
+        assert(profile.frame.paletteHits==unsigned(profile.palette()));
+        batch.clear();
+    }
+    profile.begin();
+    for(auto expected:std::string(Profile::order)) {
+        assert(profile.mode==expected);
+        profile.start-=24*profile.hz;
+        profile.finishFrame();
+    }
+    assert(!profile.running && profile.mode=='F');
+#endif
     put(a.model,0xe4,1);
     batch.prepare(list,42,&table,sample);
     assert(!find(a.output));

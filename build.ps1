@@ -1,5 +1,7 @@
-param([switch]$Tests,[switch]$Diagnostics,[string]$OutputDirectory,[string]$NativeTestImage,[string]$NativePresentationTestImage,[string]$Compiler)
+param([switch]$Tests,[switch]$Diagnostics,[string]$OutputDirectory,[string]$NativeTestImage,[string]$NativePresentationTestImage,[string]$Compiler,[switch]$PoseProfile)
 $ErrorActionPreference='Stop'
+if($PoseProfile -and $Diagnostics){throw 'Use either verification or pose profiling, never both.'}
+if($PoseProfile -and !$OutputDirectory){$OutputDirectory='artifacts/pose-profile'}
 Set-Location -LiteralPath $PSScriptRoot
 if($Compiler) { $cxx=$Compiler }
 else {
@@ -119,6 +121,7 @@ $sources=@('src/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/se
     "$imgui/imgui.cpp","$imgui/imgui_draw.cpp","$imgui/imgui_tables.cpp","$imgui/imgui_widgets.cpp","$imgui/backends/imgui_impl_win32.cpp","$imgui/backends/imgui_impl_dx9.cpp")
 $options=@('-std=c++20','-Os','-static','-shared','-fno-rtti','-ffunction-sections','-fdata-sections','-DIMGUI_DISABLE_DEMO_WINDOWS','-DIMGUI_DISABLE_DEBUG_TOOLS','-DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD','-DIMGUI_USE_BGRA_PACKED_COLOR',"-I$imgui",'-Isrc','-Wall','-Wextra','-Wno-unused-parameter')
 $options+=$nativeAsmOptions
+if($PoseProfile){$options+='-DFENB_POSE_PROFILE'}
 if($Diagnostics){$options+='-DFENB_DIAGNOSTICS';$sources+='src/pipeline_probe.cpp'}
 & $cxx @options @sources 'src/fenb.def' '-Wl,--gc-sections,--kill-at,--exclude-all-symbols' '-s' '-ld3d9' '-ldxguid' '-lcomctl32' '-ldwmapi' '-lgdi32' '-limm32' '-lbcrypt' '-lwinmm' '-o' "$outputDirectory/FENB.dll"
 if ($LASTEXITCODE) { throw 'FENB build failed' }
@@ -145,7 +148,9 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'Optimization test build failed'}
     & './build/optimization-test.exe'
     if($LASTEXITCODE){throw 'Optimization test failed'}
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' @nativeAsmOptions 'tests/actor_visibility_test.cpp' '-o' 'build/actor-visibility-test.exe'
+    $poseOptions=@()
+    if($PoseProfile){$poseOptions+='-DFENB_POSE_PROFILE'}
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' @nativeAsmOptions @poseOptions 'tests/actor_visibility_test.cpp' '-o' 'build/actor-visibility-test.exe'
     if($LASTEXITCODE){throw 'Actor visibility test build failed'}
     & './build/actor-visibility-test.exe'
     if($LASTEXITCODE){throw 'Actor visibility test failed'}
@@ -272,7 +277,7 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'MSAA sky detail tests failed'}
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/dx9_test.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-lgdi32' '-lgdiplus' '-lpsapi' '-lbcrypt' '-o' "$outputDirectory/FENB-preview.exe"
     if ($LASTEXITCODE) { throw 'DX9 test build failed' }
-    $updateTest=if($Diagnostics){'--diagnostic-update-contract'}else{'--update-contract'}
+    $updateTest=if($Diagnostics -or $PoseProfile){'--diagnostic-update-contract'}else{'--update-contract'}
     & (Join-Path $outputDirectory 'FENB-preview.exe') $updateTest
     if ($LASTEXITCODE) { throw 'Modloader update ABI tests failed' }
     & (Join-Path $outputDirectory 'FENB-preview.exe') '--aa-test'

@@ -118,3 +118,43 @@ both endpoints. These samples cannot identify individual animation tasks.
 The 1% and 0.1% lows use the slowest intervals as in the offline comparison.
 ETW traces can include events from other D3D9 programs. Only the target PID's metrics
 are exported, and temporary trace files are removed after decoding.
+
+### Separating worker and cache costs
+
+Build a separate instrumented DLL with `./build.ps1 -Tests -PoseProfile`
+under `artifacts/pose-profile/`. This option is mutually exclusive with
+`-Diagnostics`, which always returns native results. The profiling DLL
+disables automatic updates. Keep the regular DLL for ABBA measurements.
+
+With the switch initially off and the profile DLL already loaded, run
+`./tools/start-pose-profile.ps1 -ClientId <pid>` once in the target scene.
+A process-specific event activates a temporary override without writing the
+INI, synthesizing input or moving focus. The collector releases the signal
+on completion or timeout. After the usual 256 comparisons succeed, the profiling
+DLL runs N, C, W, P, F and the reverse order. Each block has three seconds
+of warmup and 20 seconds of recording. Keep the client in the foreground
+for the entire sequence. The temporary override clears within 500 ms of
+the signal ending while the game continues presenting frames.
+
+| Mode | Solver | Reuse a matching pose | Cache matrix products |
+|---|---|---|---|
+| N | Native with measurement hooks | No | No |
+| C | Serial preparation | Yes | Yes |
+| W | Worker batch, consume each pose once | No | No |
+| P | Worker batch | Yes | No |
+| F | Worker batch | Yes | Yes |
+
+Run `node tools/analyze-pose-profile.mjs <FENB.log> <output-directory>`.
+The parser extracts only the last sequence, rejects missing blocks, focus
+loss and invalid timestamps, and writes frame counters and a JSON summary.
+Rows are buffered on the owner thread (8,192 per block maximum). Log writes
+occur between blocks. Compare actor counts and coverage before interpreting
+changes in frame times.
+
+Owner timings separate list traversal and snapshot copies, task submission,
+owner sampling, the join wait, pose lookup and validation, result copies and
+native fallback. Worker and owner work overlaps. The join duration includes
+scheduler delays and time waiting for outstanding computations. Palette
+timings sample one call in 64 and include counter overhead. Hit counts cover
+all calls. Use P versus F to isolate matrix caching and W versus P for pose
+reuse. Profile timings are diagnostic and cannot replace regular ETW runs.

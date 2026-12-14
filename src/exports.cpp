@@ -23,7 +23,7 @@ extern "C" void WINAPI FlyffMod_WrapDirect3D9(IDirect3D9** result) {Adopt(result
 extern "C" void WINAPI FlyffMod_WrapDirect3D9Ex(IDirect3D9Ex** result) {Adopt(result,nullptr);}
 
 extern "C" BOOL WINAPI FlyffMod_GetUpdateInfo(mod_update::Info *info) noexcept {
-#ifdef FENB_DIAGNOSTICS
+#if defined(FENB_DIAGNOSTICS) || defined(FENB_POSE_PROFILE)
     // Keep diagnostic installations on their explicitly selected binary.
     (void)info;
     return FALSE;

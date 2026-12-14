@@ -368,8 +368,10 @@ environment and restore their own. They never touch game objects or D3D.
 A draw rechecks the input values, skeleton, destination and source data.
 Blending, changed inputs, unsupported models and overflow use native sampling.
 The first consumer joins outstanding work. Results can be reused by matching
-draws until another list, Present or Reset. Matrix products and transposes
-use a separate bounded cache with byte comparisons of both operands. All
+draws until another list, Present or Reset. Regular builds leave the client's
+matrix multiplication and transposition calls unchanged. A bounded cache
+with byte comparisons of both operands remains available in validation and
+profiling builds for cost comparisons. All
 shader uploads retain their original order. World updates, visibility rules,
 attachment events, sound and attack timing stay on the original path.
 

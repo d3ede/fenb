@@ -5,10 +5,20 @@
 #include <cfenv>
 #include <cstdio>
 #include <xmmintrin.h>
+#ifdef FENB_POSE_PROFILE
+#include "pose_profile.hpp"
+#endif
 
 // Render-only acceleration. The world update, hand/weapon queries and D3D
 // device remain on their original thread, including all animation events.
 namespace render_pose {
+// Comparing two matrices and copying two outputs costs more than D3DX on
+// the measured client. Leave those two native call sites alone in release.
+#if defined(FENB_DIAGNOSTICS) || defined(FENB_POSE_PROFILE)
+inline constexpr bool interceptPalette=true;
+#else
+inline constexpr bool interceptPalette=false;
+#endif
 using Matrix = D3DMATRIX;
 using Multiply = Matrix *(WINAPI *)(Matrix *, const Matrix *, const Matrix *);
 using Transpose = Matrix *(WINAPI *)(Matrix *, const Matrix *);
@@ -207,7 +217,7 @@ class Batch {
     }
   public:
     Diagnostics stats;
-#ifdef FENB_DIAGNOSTICS
+#if defined(FENB_DIAGNOSTICS) || defined(FENB_POSE_PROFILE)
     std::array<bool,limit> used{};
 #endif
     Batch()=default;
@@ -215,12 +225,22 @@ class Batch {
     ~Batch() { stop(); }
     void finish() {
         if(!pending)return;
+#ifdef FENB_POSE_PROFILE
+        const auto start=Profile::now();
+#endif
         calculate();
+#ifdef FENB_POSE_PROFILE
+        auto joined=Profile::now();
+        profile.frame.owner+=joined-start;
+#endif
 #ifdef FENB_DIAGNOSTICS
         LARGE_INTEGER a{},b{};
         QueryPerformanceCounter(&a);
 #endif
         WaitForThreadpoolWorkCallbacks(work,FALSE);
+#ifdef FENB_POSE_PROFILE
+        profile.frame.wait+=Profile::now()-joined;
+#endif
 #ifdef FENB_DIAGNOSTICS
         QueryPerformanceCounter(&b);
         stats.wait+=b.QuadPart-a.QuadPart;
@@ -244,10 +264,16 @@ class Batch {
     void prepare(void **objects,size_t size,void *modelTable,Sampler sampler) noexcept {
         clear();
         if(!objects || !size || size>5000 || !modelTable || !sampler)return;
+#ifdef FENB_POSE_PROFILE
+        profile.frame.objects+=size;
+        if(profile.mode=='N')return;
+        used.fill(false);
+        const auto snapshot=Profile::now();
+#endif
         sample=sampler;
         table=modelTable;
         try {
-            if(cache.empty())cache.resize(4096);
+            if constexpr(interceptPalette)if(cache.empty())cache.resize(4096);
             if(poses.empty())poses.resize(limit);
             for(size_t i=0;i<size && count<limit;++i) {
                 const auto actor=objects[i];
@@ -260,6 +286,10 @@ class Batch {
                 if(!index[slot] && poses[count].snapshot(k))index[slot]=++count;
             }
         } catch(...) { clear();return; }
+#ifdef FENB_POSE_PROFILE
+        profile.frame.snapshot+=Profile::now()-snapshot;
+        profile.frame.queued+=count;
+#endif
         if(!count)return;
 #ifdef FENB_DIAGNOSTICS
         stats.queued+=count;
@@ -275,14 +305,27 @@ class Batch {
             cursor=1;
             primed=true;
         }
-        if(count>=8 && !std::fegetenv(&environment)) {
+        if(count>=8
+#ifdef FENB_POSE_PROFILE
+           && profile.workers()
+#endif
+           && !std::fegetenv(&environment)) {
+#ifdef FENB_POSE_PROFILE
+            Timed timing{profile.frame.submit};
+#endif
             if(!work)work=CreateThreadpoolWork(worker,this,nullptr);
             if(work) {
                 pending=true;
+#ifdef FENB_POSE_PROFILE
+                profile.frame.jobs+=3;
+#endif
                 for(int n=0;n<3;++n)SubmitThreadpoolWork(work);
                 return;
             }
         }
+#ifdef FENB_POSE_PROFILE
+        Timed timing{profile.frame.owner};
+#endif
         calculate();
     }
     const Pose *lookup(void *model,float phase,void *motion,void *out,void *old,int next,
@@ -297,6 +340,15 @@ class Batch {
                    next!=k.next || anchor!=k.anchor || std::bit_cast<unsigned>(phase)!=k.phase ||
                    std::bit_cast<unsigned>(blend)!=k.blend || !p.unchanged(k))return nullptr;
                 finish();
+#ifdef FENB_POSE_PROFILE
+                const auto n=index[slot]-1;
+                if(used[n]) {
+                    if(!profile.reuse())return nullptr;
+                    ++profile.frame.repeats;
+                }
+                used[n]=true;
+                ++profile.frame.hits;
+#endif
 #ifdef FENB_DIAGNOSTICS
                 if(used[index[slot]-1])++stats.repeated;
                 used[index[slot]-1]=true;
@@ -308,13 +360,30 @@ class Batch {
         return nullptr;
     }
     void pack(Matrix *temp,Matrix *packed,const Matrix *a,const Matrix *b,Multiply multiply,Transpose flip) {
-        Palette *p=count && compatible() ? &cache[((uintptr_t(b)>>6)^(uintptr_t(a)>>4))&4095] : nullptr;
+#ifdef FENB_POSE_PROFILE
+        // Sample one in 64 operations. A QPC pair per bone skews the cache test.
+        const bool measure=(++profile.sequence&63)==0;
+        const auto start=measure ? Profile::now() : 0;
+        auto &f=profile.frame;
+        if(!profile.palette()) {
+            multiply(temp,a,b);
+            *packed=*temp;
+            flip(packed,packed);
+            if(measure){f.paletteDirect+=Profile::now()-start;++f.directSamples;}
+            return;
+        }
+#endif
+        Palette *p=interceptPalette && count && compatible() ? &cache[((uintptr_t(b)>>6)^(uintptr_t(a)>>4))&4095] : nullptr;
         const bool hit=p && p->epoch==epoch && !std::memcmp(&p->inverse,a,sizeof(Matrix)) &&
                        !std::memcmp(&p->pose,b,sizeof(Matrix));
 #ifndef FENB_DIAGNOSTICS
         if(hit) {
             *temp=p->product;
             *packed=p->packed;
+#ifdef FENB_POSE_PROFILE
+            ++f.paletteHits;
+            if(measure){f.paletteHit+=Profile::now()-start;++f.hitSamples;}
+#endif
             return;
         }
 #endif
@@ -329,6 +398,10 @@ class Batch {
         } else ++stats.packedMisses;
 #endif
         if(p && !hit) *p={epoch,*a,*b,*temp,*packed};
+#ifdef FENB_POSE_PROFILE
+        ++f.paletteMisses;
+        if(measure){f.paletteMiss+=Profile::now()-start;++f.missSamples;}
+#endif
     }
 };
 
@@ -405,6 +478,9 @@ struct Controller {
     DWORD owner{};
     bool installed{}, rendering{}, rejected{}, validating{};
     unsigned checks{};
+#ifdef FENB_POSE_PROFILE
+    bool profiled{};
+#endif
     bool available() const { return installed && owner==GetCurrentThreadId() && !rejected; }
     bool active() const { return available() && rendering; }
     void end() {
@@ -424,7 +500,18 @@ inline Controller control;
 inline void __stdcall dispatch(void *model,float phase,void *motion,void *out,void *old,int next,
                                int anchor,int blending,float blend) {
     auto &c=control;
+#ifdef FENB_POSE_PROFILE
+    if(!c.available()) {
+        sampleNative(motion,phase,out,old,next,anchor,blending,blend);
+        return;
+    }
+    auto &f=profile.frame;
+    const auto lookup=Profile::now()-f.owner-f.wait;
+#endif
     const auto *p=c.available() ? c.batch.lookup(model,phase,motion,out,old,next,anchor,blending,blend) : nullptr;
+#ifdef FENB_POSE_PROFILE
+    f.lookup+=Profile::now()-f.owner-f.wait-lookup;
+#endif
 #ifdef FENB_DIAGNOSTICS
     // Always return the original result, even if a discrepancy is detected.
     sampleNative(motion,phase,out,old,next,anchor,blending,blend);
@@ -438,6 +525,10 @@ inline void __stdcall dispatch(void *model,float phase,void *motion,void *out,vo
     }
 #else
     if(!p || c.validating) {
+#ifdef FENB_POSE_PROFILE
+        if(p)++f.checked;else ++f.fallback;
+        Timed timing{f.native};
+#endif
         sampleNative(motion,phase,out,old,next,anchor,blending,blend);
         if(p) {
             if(std::memcmp(out,p->joints.data(),sizeof(Matrix)*p->input.count)) {
@@ -445,7 +536,13 @@ inline void __stdcall dispatch(void *model,float phase,void *motion,void *out,vo
                 Log("Animation optimization: pose verification failed, restoring native path.");
             } else if(++c.checks>=256)c.validating=false;
         }
-    } else std::memcpy(out,p->joints.data(),sizeof(Matrix)*p->input.count);
+    } else {
+#ifdef FENB_POSE_PROFILE
+        f.copiedBytes+=sizeof(Matrix)*p->input.count;
+        Timed timing{f.copy};
+#endif
+        std::memcpy(out,p->joints.data(),sizeof(Matrix)*p->input.count);
+    }
 #endif
 }
 // Insert model, phase and motion ahead of the six original stack arguments.
@@ -506,13 +603,18 @@ inline bool Controller::enable() {
         replacement[6]=45;
         if(!patches.call(binding.calls[i],binding.calls[i],
                          reinterpret_cast<void *>(i?attachmentRender:modelRender)) ||
-           !patches.add(site,site,replacement,sizeof replacement)) {
+           (interceptPalette && !patches.add(site,site,replacement,sizeof replacement))) {
             patches.clear();
             return false;
         }
     }
     if(!patches.apply()) {patches.clear();return false;}
     checks=0;
+#ifdef FENB_POSE_PROFILE
+    profiled=false;
+    profile.running=false;
+    profile.mode='F';
+#endif
 #ifndef FENB_DIAGNOSTICS
     validating=true;
 #endif

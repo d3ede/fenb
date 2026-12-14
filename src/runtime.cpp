@@ -1,4 +1,7 @@
 #include "runtime.hpp"
+#ifdef FENB_POSE_PROFILE
+#include "pose_profile.hpp"
+#endif
 #include "visual_camera.hpp"
 #include "native_hybrid.hpp"
 #include "backends/imgui_impl_dx9.h"
@@ -256,6 +259,13 @@ void Runtime::afterPresent(HRESULT result) {
     optimization_.finishAnimations();
     std::lock_guard lock(mutex_);
     environment_.update(settings, compare);
+#ifdef FENB_POSE_PROFILE
+    if(!settings.multithreadedAnimation && render_pose::profileRequested()) {
+        auto temporary=settings;
+        temporary.multithreadedAnimation=true;
+        optimization_.update(temporary);
+    } else
+#endif
     optimization_.update(settings);
     resetFrame();
     if (result == D3DERR_DEVICELOST || result == D3DERR_DEVICEHUNG || result == D3DERR_DEVICEREMOVED) {
