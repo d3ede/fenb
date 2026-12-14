@@ -101,6 +101,10 @@ three A/B/B/A cycles of 60 seconds each. Leave the game focused. No input is
 sent to the game. Use a single client writing its INI throughout the test.
 For a separate pilot, use `-Sequence B` (on) or `-Sequence A` (off). Each
 requested change times out after five minutes. Keep pilot data separate.
+The collector checks whether the client's main window is in the foreground
+about every 100 ms. Keep only runs with `unfocused=0` and a nonzero
+`focus_samples` count. Repeat a contaminated block to preserve ordering.
+Shorter interruptions can fall between samples.
 The recorded state is a request, so an unavailable switch or a native fallback
 invalidates the comparison. Discard runs with changed crowds, camera or combat.
 

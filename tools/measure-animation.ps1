@@ -86,6 +86,18 @@ function Get-FenbState([string]$Ini) {
 $clients=@(Get-Process -Name Neuz | Where-Object {!$ClientId -or $_.Id -eq $ClientId})
 if($clients.Count -ne 1){throw 'Specify a single running client via -ClientId'}
 $client=$clients[0]
+# Sample only the foreground window handle. Never activate or send input to it.
+if(-not ('FenbCaptureFocus' -as [type])){
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FenbCaptureFocus {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+'@
+}
+$window=$client.MainWindowHandle
+if($window -eq [IntPtr]::Zero){throw 'No visible client window'}
 $root=Split-Path $client.Path
 $ini=Join-Path $root 'FENB.ini'
 $dll=Join-Path $root 'mods\FENB.dll'
@@ -120,7 +132,13 @@ foreach($mode in $Sequence.ToUpperInvariant().ToCharArray()){
             $started=[datetime]::UtcNow
             foreach($th in $client.Threads){try{$cpu[$th.Id]=$th.TotalProcessorTime.TotalMilliseconds}catch{}}
             $timer=[Diagnostics.Stopwatch]::StartNew()
-            Start-Sleep -Seconds $Seconds
+            $samples=0
+            $unfocused=0
+            do {
+                if([FenbCaptureFocus]::GetForegroundWindow() -ne $window){++$unfocused}
+                ++$samples
+                Start-Sleep -Milliseconds 100
+            } while($timer.Elapsed.TotalSeconds -lt $Seconds)
             $client.Refresh()
             $timer.Stop()
             $usage=@{}
@@ -133,11 +151,14 @@ foreach($mode in $Sequence.ToUpperInvariant().ToCharArray()){
         if($data.seconds -lt $Seconds*.95){throw 'Incomplete trace'}
         $data | Add-Member -NotePropertyName mode -NotePropertyValue ([string]$mode)
         $data | Add-Member -NotePropertyName main_cpu_percent -NotePropertyValue $usage[$data.tid]
+        $data | Add-Member -NotePropertyName focus_samples -NotePropertyValue $samples
+        $data | Add-Member -NotePropertyName unfocused -NotePropertyValue $unfocused
         $data | Export-Csv -LiteralPath (Join-Path $folder 'runs.csv') -NoTypeInformation -Encoding UTF8 -Append
         $usage.GetEnumerator() | ForEach-Object {
             [pscustomobject]@{utc=$started.ToString('o'); tid=$_.Key; cpu_percent=$_.Value; present_thread=($_.Key -eq $data.tid)}
         } | Export-Csv -LiteralPath (Join-Path $folder "$index-$mode-threads.csv") -NoTypeInformation -Encoding UTF8
         Write-Host "Completed $index/$($Sequence.Length). FPS $($data.fps)"
+        if($unfocused){Write-Warning "Discard this run: client was in the background for $unfocused of $samples samples."}
     } finally {
         foreach($file in "$temp.etl","$temp.xml"){
             if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file}
