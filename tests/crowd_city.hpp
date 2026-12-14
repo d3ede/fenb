@@ -26,7 +26,14 @@ class Geometry {
         bool base;
         Com<IDirect3DTexture9> color, mask;
         std::array<UINT, 256> enabled{};
+        UINT start{}, triangles{};
     };
+    bool batchLand = std::getenv("FENB_BENCH_TERRAIN_BATCH") != nullptr;
+    bool simdLand = std::getenv("FENB_BENCH_TERRAIN_SIMD") != nullptr;
+    std::vector<WORD> tileIndices;
+    mutable Com<IDirect3DIndexBuffer9> grouped;
+    mutable std::array<bool,256> lastVisible{};
+    mutable UINT patchDraws{}, layerDraws{};
     Com<IDirect3DVertexBuffer9> land;
     Com<IDirect3DIndexBuffer9> topology;
     std::array<Patch, 256> patches{};
@@ -68,6 +75,7 @@ class Geometry {
                 indices.insert(indices.end(), {a, c, b, b, c, e});
             }
         const UINT bytes = UINT(vertices.size() * sizeof(Vertex));
+        tileIndices=indices;
         check(d->CreateVertexBuffer(bytes, D3DUSAGE_WRITEONLY, 0x212, pool, land.out(), nullptr), "land VB");
         upload(land.p, vertices.data(), bytes);
         const UINT ib = UINT(indices.size() * 2);
@@ -93,6 +101,29 @@ class Geometry {
             layers.push_back(std::move(layer));
         }
     }
+    // Static geometry, immutable layer masks. Rebuild only on a visibility
+    // transition. Keep the original layer, patch, triangle and vertex order.
+    void groupTerrain(IDirect3DDevice9 *d, const std::array<bool,256> &visible) const {
+        if(visible==lastVisible)return;
+        std::vector<WORD> indices;
+        patchDraws=layerDraws=0;
+        for(const auto &layer:layers) {
+            layer->start=UINT(indices.size());
+            for(UINT i=0;i<256;++i)if(visible[i] && layer->enabled[i]) {
+                ++patchDraws;
+                for(WORD k:tileIndices)indices.push_back(WORD(i*81+k));
+            }
+            layer->triangles=UINT(indices.size()-layer->start)/3;
+            if(layer->triangles)++layerDraws;
+        }
+        if(!indices.empty()) {
+            const auto bytes=UINT(indices.size()*sizeof(WORD));
+            check(d->CreateIndexBuffer(bytes,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,
+                                       grouped.out(),nullptr),"grouped terrain indices");
+            upload(grouped.p,indices.data(),bytes);
+        }
+        lastVisible=visible;
+    }
     void terrain(IDirect3DDevice9 *d, const Scene &scene) const {
         if (layers.empty())
             return;
@@ -105,7 +136,13 @@ class Geometry {
                 const float v[] = {corner & 1 ? p.high.x : p.low.x, corner & 2 ? p.high.y : p.low.y,
                                    corner & 4 ? p.high.z : p.low.z, 1};
                 float clip[4]{};
-                for (int j = 0; j < 4; ++j)
+                if(simdLand) {
+                    // Four clip coordinates, same separate mul/add sequence.
+                    __m128 xyzw=_mm_setzero_ps();
+                    for(int k=0;k<4;++k)
+                        xyzw=_mm_add_ps(xyzw,_mm_mul_ps(_mm_set1_ps(v[k]),_mm_loadu_ps(vp.m[k])));
+                    _mm_storeu_ps(clip,xyzw);
+                } else for (int j = 0; j < 4; ++j)
                     for (int k = 0; k < 4; ++k)
                         clip[j] += v[k] * vp.m[k][j];
                 const auto [x, y, z, w] = clip;
@@ -118,7 +155,8 @@ class Geometry {
         check(d->SetTransform(D3DTS_WORLD, &world), "land world");
         check(d->SetFVF(0x212), "land FVF");
         check(d->SetStreamSource(0, land, 0, 40), "land vertices");
-        check(d->SetIndices(topology), "land indices");
+        if(batchLand)groupTerrain(d,visible);
+        check(d->SetIndices(batchLand && layerDraws ? grouped.p : topology.p), "land indices");
         check(d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE), "land depth");
         check(d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE), "land blend");
         check(d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA), "land source blend");
@@ -134,11 +172,18 @@ class Geometry {
             check(d->SetRenderState(D3DRS_ALPHABLENDENABLE, !layer->base), "terrain layer blend");
             check(d->SetTexture(0, layer->color), "land texture");
             check(d->SetTexture(1, layer->mask), "land mask texture");
+            if(batchLand) {
+                if(layer->triangles)
+                    check(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,256*81,layer->start,
+                                                  layer->triangles),"grouped land layer");
+                continue;
+            }
             for (UINT i = 0; i < 256; ++i)
                 if (visible[i] && layer->enabled[i])
                     check(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, INT(i * 81), 0, 81, 0, 32),
                           "land patch");
         }
+        if(batchLand)check(d->SetIndices(topology),"restore land indices");
         check(d->SetTexture(1, nullptr), "end land mask");
         check(d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE), "end land stage");
         check(d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE), "end land alpha");
@@ -147,6 +192,9 @@ class Geometry {
   public:
     D3DMATRIX lightView{}, lightProjection{};
     UINT signCount{};
+    void terrainForCapture(bool batch, bool simd) { batchLand=batch;simdLand=simd; }
+    UINT originalLandDraws() const { return patchDraws; }
+    UINT groupedLandDraws() const { return layerDraws; }
     std::array<Com<IDirect3DTexture9>, 3> signTextures;
     UINT casterCount() const { return UINT(casters.size()); }
     Geometry(IDirect3DDevice9 *d, const std::filesystem::path &file, bool ex) {

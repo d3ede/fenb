@@ -158,3 +158,32 @@ scheduler delays and time waiting for outstanding computations. Palette
 timings sample one call in 64 and include counter overhead. Hit counts cover
 all calls. Use P versus F to isolate matrix caching and W versus P for pose
 reuse. Profile timings are diagnostic and cannot replace regular ETW runs.
+
+### Rendering experiments
+
+These options affect only the offline benchmark. Set the desired variables
+to 1 in the benchmark process and unset them for the control. Use the same
+market inputs, density, sample count, camera and DLL for both variants.
+
+* `FENB_BENCH_INSTANCES` groups adjacent particle fans with matching
+  texture, blending and fog into D3D9 stream instances. Requires VS 3.0,
+  stream offsets and the system D3DCompiler 47. The fixture uploads its
+  static instance array every frame. Native particle simulation and the
+  cost of constructing a changing array are outside this experiment.
+* `FENB_BENCH_TERRAIN_BATCH` builds an ordered index buffer for each
+  visibility change and draws one range per nonempty terrain layer.
+  `FENB_BENCH_TERRAIN_SIMD` independently tests SSE clip coordinates.
+* With `FENB_BENCH_CAPTURE_ONLY`, instancing also saves four same-device
+  images in ABBA order. `FENB_BENCH_COMPARE_TERRAIN` saves two references
+  (4 and 0), batching (1), SIMD (2) and both (3). Check reference variation
+  before interpreting RGB differences. Keep mismatched paths out of FENB.
+
+To isolate command submission, run
+`node tools/prepare-terrain-submission.mjs frame.jsonl runs.txt 0` and set
+`FENB_BENCH_TERRAIN_TRACE` to the absolute path of runs.txt. The benchmark
+uses the image argument as an output prefix for four BMPs and a per-frame
+CSV. Standard output contains block times including the final GPU drain.
+Each of three ABBA cycles uses 20 warmup and 180 measured frames per block.
+Only recorded state runs and triangle counts are retained. The geometry
+and materials are substitutes. The capture cannot establish native buffer
+identity, safe batch boundaries or an in-game performance gain.

@@ -1,6 +1,7 @@
 // Offline comparison through the production modloader ABI or system D3D9.
 #include "common.hpp"
 #include "native_mover.hpp"
+#include <d3dcompiler.h>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <xmmintrin.h>
@@ -215,6 +217,7 @@ void actors(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources)
 #include "crowd_avatars.hpp"
 #include "crowd_city.hpp"
 #include "crowd_passes.hpp"
+#include "crowd_instances.hpp"
 
 // Only the unwrapped, multithreaded D3D9 control may present off-thread.
 // The window owner still creates/destroys the device and issues every draw.
@@ -283,7 +286,7 @@ void prepare(const Scene &scene, avatars::Crowd &crowd, UINT tick, CrowdPasses &
 
 void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, UINT density,
            avatars::Crowd *crowd, const city::Geometry *city, UINT tick, CrowdPasses *passes,
-           bool ready = false) {
+           bool ready = false, const ParticleInstances *instances = nullptr) {
     if (passes && !ready)
         prepare(scene, *crowd, tick, *passes);
     check(d->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff202c3b, 1, 0), "clear");
@@ -323,7 +326,8 @@ void frame(IDirect3DDevice9 *d, const Scene &scene, const Resources &resources, 
     check(d->SetRenderState(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR), "fog mode");
     check(d->SetRenderState(D3DRS_FOGSTART, std::bit_cast<DWORD>(48.f)), "fog start");
     check(d->SetRenderState(D3DRS_FOGEND, std::bit_cast<DWORD>(160.f)), "fog end");
-    for (UINT layer = 0; layer < density; layer++)
+    if(instances)instances->render(d,scene,resources);
+    else for (UINT layer = 0; layer < density; layer++)
         for (size_t i = 0; i < scene.fans.size(); i++) {
             const auto &fan = scene.fans[i];
             auto world = fan.world;
@@ -416,6 +420,7 @@ IDirect3D9 *create9On12(HMODULE system) {
     const auto create = reinterpret_cast<Create>(GetProcAddress(system, "Direct3DCreate9On12"));
     return create ? create(D3D_SDK_VERSION, &options, 1) : nullptr;
 }
+#include "crowd_submission.hpp"
 } // namespace
 int wmain(int argc, wchar_t **argv) try {
     if (argc != 6 && argc != 8 && argc != 9 && argc != 10)
@@ -529,6 +534,10 @@ int wmain(int argc, wchar_t **argv) try {
             throw std::runtime_error("Market MSAA differs from requested sample count");
         passes->initialize(d, scene, *city);
     }
+    if(const char *file=std::getenv("FENB_BENCH_TERRAIN_TRACE")) {
+        submission::replay(d,resources,file,argv[5]);
+        return 0;
+    }
     using Clock = std::chrono::steady_clock;
     std::vector<double> cpu, wall, pose, presented;
     std::vector<std::array<double, 4>> stageTimes;
@@ -550,6 +559,9 @@ int wmain(int argc, wchar_t **argv) try {
     const unsigned long samples = requested ? std::stoul(requested) : 192;
     if (!samples || samples > 10000)
         throw std::runtime_error("Expected 1 to 10000 measured frames");
+    std::unique_ptr<ParticleInstances> instances;
+    if(density && std::getenv("FENB_BENCH_INSTANCES"))
+        instances=std::make_unique<ParticleInstances>(d,scene,density);
     auto presenter = worker ? std::make_unique<PresentWorker>(d) : nullptr;
     auto measurementStart = Clock::now(), previousReturn = measurementStart;
     bool ready = false;
@@ -560,7 +572,7 @@ int wmain(int argc, wchar_t **argv) try {
         }
         visualTime(UINT(i));
         const auto begin = Clock::now();
-        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i), passes.get(), ready);
+        frame(d, scene, resources, density, crowd.get(), city.get(), UINT(i), passes.get(), ready, instances.get());
         const auto submitted = Clock::now();
         if (!queued && !photoOnly)
             resources.wait();
@@ -590,9 +602,28 @@ int wmain(int argc, wchar_t **argv) try {
     resources.wait();
     const double measuredMs = std::chrono::duration<double, std::milli>(Clock::now() - measurementStart).count();
     visualTime(224);
-    frame(d, scene, resources, density, crowd.get(), city.get(), photoTick, passes.get());
+    frame(d, scene, resources, density, crowd.get(), city.get(), photoTick, passes.get(),false,instances.get());
     resources.wait();
     capture(d, argv[5]);
+    if(photoOnly && passes && instances) {
+        passes->moves=false;
+        for(int variant=0;variant<4;++variant){
+            const bool grouped=variant==1 || variant==2;
+            frame(d,scene,resources,density,crowd.get(),city.get(),photoTick,passes.get(),false,
+                  grouped?instances.get():nullptr);
+            resources.wait();
+            capture(d,std::wstring(argv[5])+L".fans"+std::to_wstring(variant)+L".bmp");
+        }
+    }
+    if(photoOnly && passes && city && std::getenv("FENB_BENCH_COMPARE_TERRAIN")) {
+        passes->moves=false;
+        for(int variant : {4,0,1,2,3}) {
+            city->terrainForCapture(variant&1,variant&2);
+            frame(d,scene,resources,density,crowd.get(),city.get(),photoTick,passes.get());
+            resources.wait();
+            capture(d,std::wstring(argv[5])+L".land"+std::to_wstring(variant)+L".bmp");
+        }
+    }
     if (photoOnly && passes && std::getenv("FENB_BENCH_COMPARE")) {
         // Keep the device, textures and simulation snapshot identical. Include
         // a second reference draw to measure any A/A variation on this GPU.
@@ -628,9 +659,11 @@ int wmain(int argc, wchar_t **argv) try {
     }
     if (queued) {
         printf("{\"samples\":%zu,\"meanMsIncludingDrain\":%.4f,\"present50\":%.4f,\"present99\":%.4f,"
-               "\"maxMs\":%.4f,\"animatedPlayers\":%u,\"updatedPlayers\":%u,\"shadowDraws\":%u,\"shopSigns\":%u}\n",
+               "\"maxMs\":%.4f,\"fanDraws\":%u,\"landPatches\":%u,\"landBatches\":%u,\"animatedPlayers\":%u,\"updatedPlayers\":%u,\"shadowDraws\":%u,\"shopSigns\":%u}\n",
                presented.size(), measuredMs / presented.size(), percentile(presented, .5),
-               percentile(presented, .99), percentile(presented, 1), crowd ? crowd->drawn : 0,
+               percentile(presented, .99), percentile(presented, 1),
+               instances ? instances->calls() : UINT(density*scene.fans.size()), city ? city->originalLandDraws() : 0,
+               city ? city->groupedLandDraws() : 0, crowd ? crowd->drawn : 0,
                crowd ? crowd->updatedPlayers() : 0, passes ? passes->shadowDraws : 0, passes ? passes->renderedSigns : 0);
         return 0;
     }
