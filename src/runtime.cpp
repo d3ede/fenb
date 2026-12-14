@@ -324,6 +324,7 @@ void Runtime::resetFrame(bool backbufferClear) {
     Drop(sceneBackbuffer_);
     drawTarget_ = nullptr;
     sawWorld_ = hudStarted_ = sawScreenSpace_ = false;
+    effectsSeen_ = settings.enabled;
     invalidateDrawState();
 }
 bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle) {
@@ -519,6 +520,7 @@ void Runtime::surfaceBarrier() {
     if(ownScene)device_->EndScene();
 }
 void Runtime::beforeDraw(UINT primitives, UINT vertices) {
+    if(settings.enabled)effectsSeen_=true;
     // Cache setters: do not query every DX9 state on thousands of world draws.
     if (hudStarted_ || lost_)
         return;

@@ -434,6 +434,17 @@ int main() {
         first.visible=second.visible=false;
         first.settings.enabled=true;first.settings.unlockFps=false;first.settings.backgroundActivity=false;
         second.settings.enabled=false;second.settings.unlockFps=true;second.settings.backgroundActivity=true;second.settings.multithreadedAnimation=true;
+        second.afterPresent(D3D_OK);
+#ifndef FENB_DIAGNOSTICS
+        CHECK(second.bypassDrawEffects());
+#else
+        CHECK(!second.bypassDrawEffects());
+#endif
+        second.settings.enabled=true;
+        CHECK(!second.bypassDrawEffects());
+        second.beforeDraw(2,4);
+        second.settings.enabled=false;
+        CHECK(!second.bypassDrawEffects());
         first.settings.exposure=.35f;first.save();
         Sleep(520);second.beforePresent(nullptr);
         CHECK(!second.settings.enabled && second.settings.unlockFps && second.settings.backgroundActivity && second.settings.multithreadedAnimation);

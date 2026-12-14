@@ -78,6 +78,10 @@ for (const [,type,parent,body] of definitions) {
         const data = up?names[name==='DrawPrimitiveUP'?2:6]:'nullptr';
         const first = name==='DrawPrimitive'?names[1]:'0';
         before+=`if (${count}) runtime_->beforeDraw(${count},${vertices}); `;
+        // Keep the existing system-memory particle upload and stream restore.
+        const direct=name==='DrawPrimitive'?
+          `(${names[0]}==D3DPT_TRIANGLEFAN && ${names[1]}==0 && ${count}==2 && runtime_->canStreamParticleFan() ? particle_buffer::drawSystemFan(real_) : ${call})`:call;
+        before+=`if (runtime_->bypassDrawEffects()) return ${direct}; `;
         if(name==='DrawPrimitive') before+=`if (${count}) runtime_->environmentDraw(${names[0]},${names[1]},${count});`;
         before=before.trimEnd()+`\n#ifdef FENB_DIAGNOSTICS\n        runtime_->captureDraw("${name}",${names[0]},${count},${vertices},${stride},${data},${first});\n#endif\n        `;
         const geometry=name==='DrawPrimitive'?`{${names[0]},${names[1]},${count}}`:
@@ -88,9 +92,7 @@ for (const [,type,parent,body] of definitions) {
           `,{${names[0]},${count},nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,${geometry}}`;
         before+=`const bool fenbSkip = ${count} && runtime_->beforeWaterDraw(${stride},[&](){return ${call};}${particle}); `;
         after+=`runtime_->afterWaterDraw(${up},${up&&indexed}); `;
-        if(name==='DrawPrimitive')
-          call=`(${names[0]}==D3DPT_TRIANGLEFAN && ${names[1]}==0 && ${count}==2 && runtime_->canStreamParticleFan() ? particle_buffer::drawSystemFan(real_) : ${call})`;
-        call=`fenbSkip ? D3D_OK : ${call}`;
+        call=`fenbSkip ? D3D_OK : ${direct}`;
       }
       if(type==='IDirect3DTexture9'&&name==='UnlockRect')after+='if(SUCCEEDED(hr)) InvalidateWaterTag(real_); ';
       if(['Lock','LockRect','LockBox'].includes(name) && !device && !root && !swap)

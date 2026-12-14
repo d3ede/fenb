@@ -101,7 +101,7 @@ if($window -eq [IntPtr]::Zero){throw 'No visible client window'}
 $root=Split-Path $client.Path
 $ini=Join-Path $root 'FENB.ini'
 $dll=Join-Path $root 'mods\FENB.dll'
-if((Get-FileHash -LiteralPath $dll).Hash -ne (Get-FileHash -LiteralPath $ReferenceDll).Hash){throw 'Expected the normal FENB 2.1g build'}
+if((Get-FileHash -LiteralPath $dll).Hash -ne (Get-FileHash -LiteralPath $ReferenceDll).Hash){throw 'Expected the selected reference DLL'}
 if(!($client.Modules | Where-Object {$_.FileName -eq $dll})){throw 'FENB is not loaded in this process'}
 if((Get-Item -LiteralPath $dll).LastWriteTime -gt $client.StartTime){throw 'Restart the game with the new DLL first'}
 $folder=Join-Path $OutputDirectory ('live-'+(Get-Date -Format yyyyMMdd-HHmmss))

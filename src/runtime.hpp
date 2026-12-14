@@ -101,6 +101,16 @@ class Runtime {
     bool understoryUnavailable() const;
     float environmentMinutes() const { return environment_.minutes(settings); }
     void beforeDraw(UINT primitives = 0, UINT vertices = 0);
+    // Keep tracking world/HUD boundaries even with the master switch off.
+    // A hotkey can change the switch inside a frame. Once an effect could
+    // have started, retain all normal teardown paths until the next reset.
+    bool bypassDrawEffects() const {
+#ifdef FENB_DIAGNOSTICS
+        return false;
+#else
+        return !settings.enabled && !effectsSeen_;
+#endif
+    }
     void targetCleared(DWORD flags, DWORD rectangles);
     void environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count);
     bool beforeWaterDraw(UINT upStride, DrawCall,ParticleDraw={});
@@ -188,6 +198,7 @@ class Runtime {
     DWORD drawFVF_ = 0;
     bool fvfKnown_ = false, shaderKnown_ = false, targetKnown_ = false, vertexShaderActive_ = false;
     bool sawWorld_ = false, hudStarted_ = false, sawScreenSpace_ = false;
+    bool effectsSeen_ = true;
     bool flaris_ = false;
 };
 void DrawPanel(Runtime &runtime);
