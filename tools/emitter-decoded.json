@@ -308,5 +308,15 @@
     "file": "Model/Texture/Obj_MaDaPrLightSmall-02.dds",
     "rawHash": "e892cc56ea3f6b5786f1a1d4766a96c995f2e88b8392d70914663a8380b0dd65",
     "sha256": "e41ddd61da8aa81f0eecb862de401c96430e51d86c7a262b900be3609247b40d"
+  },
+  {
+    "file": "Model/Texture/Obj_MaFIPrLa02-01.dds",
+    "rawHash": "008da966d09cde5afae71d26e31ee12e1467990c5c5b3e041b522bef798e3554",
+    "sha256": "ad218aa6223cff7d5429771725b3f6fb1f56b395016e8e9c147d838a0b4fe07c"
+  },
+  {
+    "file": "Model/Texture/Obj_MaFlPrLa03-01.dds",
+    "rawHash": "a544f8964ae12723ffec03b30e1a23243a049d9a7bd99125a0d652b52aa43366",
+    "sha256": "ca90640af852903bf2981f51c9f2b29cf9a8819cc667b71a2505fe121f006f86"
   }
 ]

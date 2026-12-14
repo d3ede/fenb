@@ -120,8 +120,8 @@ void GrassFX::invalidate(){
     plantCellCount_=0;understoryFrame_=plantProgramsFailed_=false;
     resolution_=0;bufferBytes_=0;builtQuality_=-1;initialized_=started_=rendered_=false;clear_=true;failed_=false;checked_=false;
 }
-void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris,bool equipmentEnabled){
-    equipmentEnabled_=equipmentEnabled;
+void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris,bool localLightingEnabled){
+    localLightingEnabled_=localLightingEnabled;
     coverageReady_=false;
     flaris_=flaris;
     if(!flaris){snowPressureSurface_.out();snowPressure_.out();}
@@ -984,8 +984,8 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
             device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,7);
-            const bool equipmentLight=equipmentEnabled_&&s.localLighting&&s.characterLights&&s.sfx&&s.sfxAura>0&&s.localStrength>0;
-            bool mask=dense&&(s.fog||equipmentLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
+            const bool localLight=localLightingEnabled_&&s.localLighting&&s.localStrength>0;
+            bool mask=dense&&(s.fog||localLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
             const GrassView frustum(view_,projection_);
             if(dense)for(auto &b:bands_){if(!b.count)continue;
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);

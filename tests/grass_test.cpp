@@ -1076,9 +1076,14 @@ int main(int argc,char **argv){
     // Equipment alone needs coverage even when SSAO and shadows are off.
     settings.localLighting=settings.sfx=settings.characterLights=true;
     CHECK(render(true).size()==on.size() && grass.coverage());
-    settings.characterLights=false;
+    // World lighting needs the same mask even with all equipment effects disabled.
+    settings.characterLights=settings.sfx=false;
+    for(float style:{0.f,1.f}){
+        settings.grassStyle=style;
+        CHECK(render(true).size()==on.size() && grass.coverage());
+    }
+    settings.localLighting=false;
     CHECK(render(true).size()==on.size() && !grass.coverage());
-    settings.localLighting=settings.sfx=false;
     // Fog composition must recognize grass at sky edges even without SSAO or shadows.
     settings.sky=settings.fog=true;
     for(float style:{0.f,1.f}){

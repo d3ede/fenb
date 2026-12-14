@@ -159,25 +159,31 @@ float4 SceneRays(float2 uv:TEXCOORD0):COLOR0 {
     return float4(SunColor.rgb*sum*(SunPosition.w*.12*24/samples),1);
 }
 
-// AO and native lighting share the same field size and depth weights.
+// Keep strict AO edges but allow local light to cross gaps inside one tuft.
 float4 BilateralFields(float2 uv,float z) {
     float2 stepUV=Enabled.x>.5?Resolution.xy:Resolution.zw;
     float2 cell=uv/stepUV-.5,base=floor(cell),f=frac(cell);
     float2 visibility=0;
     float3 light=0;
-    float weights=0;
+    float weights=0,lightWeights=0;
+    float grass=Texel.w*tex2Dlod(GrassCoverage,float4(uv,0,0)).r;
     [loop]for(int i=0;i<4;++i){
         float2 corner=float2(fmod(i,2),floor(i*.5));
         float2 q=(base+corner+.5)*stepUV;
         float2 bilinear=lerp(1-f,f,corner);
-        float w=bilinear.x*bilinear.y*exp(-abs(Z(q)-z)/max(.1,z*.01));
+        float dz=abs(Z(q)-z);
+        float w=bilinear.x*bilinear.y*exp(-dz/max(.1,z*.01));
         if(Enabled.x>.5)visibility+=tex2Dlod(AO,float4(q,0,0)).rg*w;
-        if(Local.w>.5)light+=tex2Dlod(LocalField,float4(q,0,0)).rgb*w;
+        if(Local.w>.5){
+            float4 field=tex2Dlod(LocalField,float4(q,0,0));
+            float lw=lerp(w,bilinear.x*bilinear.y*saturate(1.5-.6*dz),max(grass,-field.a));
+            light+=field.rgb*lw;
+            lightWeights+=lw;
+        }
         weights+=w;
     }
-    float grass=Texel.w*tex2Dlod(GrassCoverage,float4(uv,0,0)).r;
     // A barely matching background texel must not become a full-strength foreground light.
-    return float4(light,lerp(visibility.x,visibility.y,grass)+.03)/(weights+.03);
+    return float4(light/(lightWeights+.03),(lerp(visibility.x,visibility.y,grass)+.03)/(weights+.03));
 }
 float CircleOfConfusion(float z) {
  return saturate((abs(z-Lens.x)-Lens.y)/max(1,Lens.y))*(z<Lens.x?Lens.w:1);
@@ -225,22 +231,33 @@ float SkylineCoverage(float2 uv,float3 source,float3 sky) {
  return max(blade,saturate(contrast/max(.00001,max(contrast,max(max(neighbors.x,neighbors.y),max(neighbors.z,neighbors.w))))));
 }
 
-float3 EquipmentLight(float2 uv,float3 p,float3 reflectance) {
+float3 GrassReceiver(float2 uv,float3 p,out float coverage, bool field) {
+    coverage=0;
     // Share depth across blades and small gaps in the same tuft. Keep the
     // original ray and reject distant surfaces on either side of an edge.
     [branch]if(Texel.w>.5) {
         float2 center=DepthUV(uv);
         float grass=tex2Dlod(GrassCoverage,float4(center,0,0)).r;
         float sum=p.z,weight=1;
-        [loop]for(int i=0;i<4;++i) {
-            float2 q=center+(float2(fmod(i,2),floor(i*.5))*2-1)*Texel.xy;
+        // A blade at a normal tap can disturb an otherwise clear patch of ground.
+        [loop]for(int i=0;i<(field?8:4);++i) {
+            float2 offset=(float2(fmod(i,2),floor(i*.5))*2-1)*Texel.xy;
+            if(field && i>=4)offset=(i<6?float2(Quality.z,0):float2(0,Quality.w))*(fmod(i,2)*2-1);
+            float2 q=center+offset;
             float z=LinearZ(tex2Dlod(Depth,float4(q,0,0)).r);
             float w=1-smoothstep(.55,1.1,abs(z-p.z));
             grass+=tex2Dlod(GrassCoverage,float4(q,0,0)).r*w;
-            sum+=z*w;weight+=w;
+            if(i<4){sum+=z*w;weight+=w;}
         }
-        p*=lerp(1,sum/(weight*p.z),smoothstep(.05,.70,grass));
+        coverage=smoothstep(.05,.70,grass);
+        p*=lerp(1,sum/(weight*p.z),coverage);
     }
+    return p;
+}
+
+float3 EquipmentLight(float2 uv,float3 p,float3 reflectance) {
+    float coverage;
+    p=GrassReceiver(uv,p,coverage,false);
     float3 glow=0;
     [loop]for(int g=0;g<8;++g) {
         if(g>=GlowBounds.x)break;
@@ -792,6 +809,10 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
         if(receiver.a>.0001 && planeZ>0) {p=Point(uv,planeZ);n=planeNormal;}
     }
     if(raw>=.999999)return float4(0,0,0,saturate(n.z*.5+.5));
+    // Cutout edges do not describe the surface under a tuft.
+    float grass;
+    p=GrassReceiver(uv,p,grass,true);
+    n=lerp(n,View[1].xyz,grass);
     float3 light=0;
     [loop]for(int j=0;j<8;++j){
         if(j>=Local.x)break;
@@ -831,8 +852,8 @@ float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
             }
         }
     }
-    // Keep receiver derivatives outside the sparse-source branch; alpha also records the receiver.
-    return float4(min(3,light*Local.y),saturate(n.z*.5+.5));
+    // Negative alpha carries tuft coverage to gaps, positive alpha records the rigid receiver.
+    return float4(min(3,light*Local.y),grass>0?-grass:saturate(n.z*.5+.5));
 }
 float Luma(float3 rgb){return dot(rgb,float3(.299,.587,.114));}
 float4 FXAA(float2 uv:TEXCOORD0):COLOR0 {

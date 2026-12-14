@@ -212,11 +212,13 @@ class SceneFX {
     };
     SourceSlot sources_[32]{};
     bool emitterDirty_ = false;
-    // Each recognized Darkon post supplies three fixed bulb positions independently
-    // of the camera-facing cone pass. The first 32 entries remain available to the atlas.
-    D3DMATRIX posts_[8]{};
-    unsigned postCount_ = 0;
-    void rememberPost(const D3DMATRIX &);
+    // Keep world-space bulbs across camera turns, independently of the UV atlas.
+    struct Bulb { float position[3], radius; };
+    static constexpr unsigned MaxCachedBulbs=96;
+    Bulb bulbs_[MaxCachedBulbs]{};
+    unsigned cachedBulbs_ = 0, bulbCount_ = 0;
+    void rememberBulb(const D3DMATRIX &, float x, float y, float z, float radius);
+    void selectBulbs(float range);
     float lampWeight_ = 1;
     float activeSources_[32][4]{}, postBulbs_[24][4]{};
     unsigned activeCount_ = 0;

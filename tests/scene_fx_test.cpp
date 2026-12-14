@@ -51,6 +51,8 @@ struct SceneFXFixture {
     static void ageSources(SceneFX &fx, ULONGLONG milliseconds) {
         for(auto &source:fx.sources_) if(source.key) source.seen-=milliseconds;
     }
+    static unsigned bulbs(const SceneFX &fx) { return fx.bulbCount_; }
+    static void exhaustAtlasBudget(SceneFX &fx) { fx.emitterDraws_=96; }
     static unsigned sourceCount(const SceneFX &fx) {
         unsigned count=0;for(const auto &source:fx.sources_)count+=source.key!=0;return count;
     }
@@ -300,7 +302,14 @@ int main(int argc, char **argv) {
     emitter->SetPrivateData(EmitterTag, &tag, 4, 0); // Synthetic recognized source.
     bool character = false, fullNativeLights = false, glowDetail = false;
     Com<IDirect3DTexture9> darkonPost;
-    bool showPost=false;
+    bool showPost=false, busyAtlas=false;
+    unsigned postTriangles=582, placements=1;
+    Com<IDirect3DTexture9> streetPost;
+    auto fixtureMaterial=[&](DWORD type) {
+        if(FAILED(d->CreateTexture(2,2,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,streetPost.out(),nullptr)))return false;
+        DWORD fixture=257|(type<<16);
+        return SUCCEEDED(streetPost->SetPrivateData(EmitterTag,&fixture,4,0));
+    };
     float clockMinutes=-1;
     bool alphaWindow = false;
     bool emit = false, nativePoint = true, occluded = false, foreground = false;
@@ -848,25 +857,34 @@ int main(int argc, char **argv) {
             }
         }
         if (showPost) {
-            // The two native 0x112 submeshes share a placement. Neither is the beam.
+            // Native 0x112 opaque submeshes, without any translucent beam or halo.
             StateGuard state(d);
             d->SetFVF(0x112);
-            d->SetTexture(0,darkonPost);
+            d->SetTexture(0,streetPost.p?streetPost.p:darkonPost.p);
             d->SetRenderState(D3DRS_ZENABLE,TRUE);
             d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
             d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
-            auto world=sceneWorld;world._43+=9;
-            d->SetTransform(D3DTS_WORLD,&world);
+            if(busyAtlas)SceneFXFixture::exhaustAtlasBudget(fx.sceneFX());
             bool replayed=false;
-            for(unsigned triangles:{582u,76u})
+            auto capture=[&](unsigned triangles) {
                 fx.sceneFX().captureEmitter(settings,[&](){replayed=true;return E_FAIL;},triangles);
+            };
+            for(unsigned i=0;i<placements;++i) {
+                auto world=sceneWorld;
+                world._43+=(glowDetail?2:9)+6.f*(i/7);
+                world._41+=6.f*(int((i+3)%7)-3);
+                if(postTriangles==69)world._42+=2.6f;
+                d->SetTransform(D3DTS_WORLD,&world);
+                capture(postTriangles);
+                if(postTriangles==582)capture(76);
+            }
             if(replayed)return false;
         }
         if (emit) {
             struct E {
                 float x, y, z, u, v;
             };
-            float z = occluded ? 24.f : 9.f;
+            float z = glowDetail ? 2.f : occluded ? 24.f : 9.f;
             E quad[] = {
                 {-.6f, 2.5f, z, 0, 1}, {-.6f, 3.5f, z, 0, 0}, {.6f, 2.5f, z, 1, 1}, {.6f, 3.5f, z, 1, 0}};
             d->SetFVF(D3DFVF_XYZ | D3DFVF_TEX1);
@@ -1034,6 +1052,15 @@ int main(int argc, char **argv) {
         emit=true;nativePoint=false;
         const bool daytime=argc>2 && !strcmp(argv[2],"--day");
         clockMinutes=daytime?720.f:0.f;
+        if(argc>2 && !strcmp(argv[2],"--street")) {
+            CHECK(fixtureMaterial(2));
+            showPost=true;postTriangles=182;placements=48;
+            // Worst-case coverage on every receiver, plus the synthetic atlas workload.
+            CHECK(SUCCEEDED(d->CreateTexture(1,1,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,grassMask.out(),nullptr)));
+            CHECK(SUCCEEDED(grassMask->LockRect(0,&lock,nullptr,0)));
+            *static_cast<DWORD *>(lock.pBits)=0xffffffff;
+            grassMask->UnlockRect(0);
+        }
         Com<IDirect3DQuery9> fence;CHECK(SUCCEEDED(d->CreateQuery(D3DQUERYTYPE_EVENT,fence.out())));
         auto flush=[&] {
             if(FAILED(fence->Issue(D3DISSUE_END)))return false;
@@ -1051,6 +1078,7 @@ int main(int argc, char **argv) {
             for(int i=0;i<12;i++)CHECK(render());
             CHECK(flush());
             if(enabled)CHECK(SceneFXFixture::sourceCount(fx.sceneFX())==(daytime?0u:sources));
+            if(showPost && enabled)CHECK(SceneFXFixture::bulbs(fx.sceneFX())==24);
             LARGE_INTEGER start{},end{};QueryPerformanceCounter(&start);
             for(int i=0;i<120;i++){cameraYaw=.28f*std::sin(.051f*i);CHECK(render());}
             CHECK(flush());QueryPerformanceCounter(&end);
@@ -1517,6 +1545,41 @@ int main(int argc, char **argv) {
     CHECK(baseline>1000 && noise<baseline && gain>10000);
     CHECK((filtered[230*W+260]&0xffffff)==0x484848);
     CHECK((filtered[186*W+252]&255)<100); // no hot spot inside the aura
+    // Isolate the rigid lamp and the window atlas independently with equipment disabled.
+    character=settings.characterLights=settings.sfx=false;
+    CHECK(fixtureMaterial(2));
+    postTriangles=182;showPost=true;
+    settings.localRange=1;
+    for(bool window:{false,true})for(bool high:{false,true}) {
+        if(window && !high) {
+            settings.localLighting=false;CHECK(render());settings.localLighting=true;
+            DWORD windowTag=257|32768;
+            emitter->SetPrivateData(EmitterTag,&windowTag,4,0);
+            showPost=false;emit=alphaWindow=true;
+            settings.localRange=.64f;
+        }
+        settings.sceneQuality=high;
+        auto variation=[&](const auto &pixels) {
+            int sum=0;
+            for(int y=216;y<258;++y)for(int x=206;x<254;++x) {
+                unsigned i=y*W+x;
+                sum+=std::abs(2*int((pixels[i]>>16)&255)-int((pixels[i-1]>>16)&255)-int((pixels[i+1]>>16)&255));
+            }
+            return sum;
+        };
+        CHECK(render());const auto covered=Read(d);
+        CHECK((covered[230*W+260]&0xffffff)==0x484848);
+        Com<IDirect3DTexture9> savedMask;
+        std::swap(savedMask.p,grassMask.p);
+        CHECK(render());const auto plain=Read(d);
+        std::swap(savedMask.p,grassMask.p);
+        printf("World blade variation window=%d high=%d: %d -> %d, red=%lu\n",window,high,variation(plain),variation(covered),(covered[230*W+240]>>16)&255);
+        CHECK(variation(covered)<variation(plain) && ((covered[230*W+240]>>16)&255)>80);
+    }
+    settings.localLighting=false;CHECK(render());
+    settings.localLighting=true;settings.localRange=beforeCharacter.localRange;
+    emit=alphaWindow=false;emitter->SetPrivateData(EmitterTag,&tag,4,0);
+    streetPost.out();showPost=false;postTriangles=582;
     grassMask.out();
     glowDetail=false;
     settings.sceneQuality=beforeCharacter.sceneQuality;
@@ -1604,10 +1667,23 @@ int main(int argc, char **argv) {
                             L"Model/Texture/Obj_MaFlReq-light.dds",L"Model/Texture/Obj_MaFlHo01-light.dds",
                             L"Model/Texture/Obj_MaFlAr01-light.dds",L"Model/Texture/Obj_MaSaHo01-light.dds",
                             L"Model/Texture/Obj_MaDaPrLightSmall-light.dds",L"Model/Texture/Obj_MaDaPrLightBig-light.dds",
+                            L"Model/Texture/Obj_MaFIPrLa02-01.dds",L"Model/Texture/Obj_MaFlPrLa03-01.dds",
                             L"Model/Texture/Obj_MaDaPrLightSmall-02.dds"}) {
         auto path=std::wstring(L"X:/Games/Homesickness/")+name;
         if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
         settings.localLighting=false;CHECK(render());
+        if (wcsstr(name,L"PrLa")) {
+            showPost=true;emit=false;
+            postTriangles=wcsstr(name,L"PrLa02")?182:69;
+            for(auto format:{D3DFMT_DXT1,D3DFMT_A8R8G8B8}) {
+                CHECK(LoadMaterial(d,path.c_str(),streetPost,format));
+                settings.localLighting=true;CHECK(render());
+                CHECK(SceneFXFixture::bulbs(fx.sceneFX())==(postTriangles==182?2u:1u));
+                settings.localLighting=false;CHECK(render());
+            }
+            showPost=false;emit=true;postTriangles=582;streetPost.out();
+            continue;
+        }
         if (wcsstr(name,L"LightSmall-02.dds")) {
             CHECK(LoadMaterial(d,path.c_str(),darkonPost));
             continue;
@@ -1753,6 +1829,34 @@ int main(int argc, char **argv) {
     showPost=false;cameraYaw=.45f;CHECK(render());cameraYaw=0;CHECK(render());
     CHECK(Difference(postLit,Read(d))<W*H/100);
     clockMinutes=720;CHECK(render() && !fx.sceneFX().hasLightSource());
+    for(unsigned triangles:{490u,442u,102u,182u,69u}) {
+        const unsigned kind=triangles>=442?1:triangles==69?3:2;
+        const unsigned count=kind==1?3:triangles==182?2:1;
+        CHECK(fixtureMaterial(kind));
+        postTriangles=triangles;
+        showPost=busyAtlas=cameraOrbit=true;
+        clockMinutes=0;cameraRadius=38;
+        CHECK(render() && SceneFXFixture::bulbs(fx.sceneFX())==count);
+        const auto first=Read(d);
+        CHECK(SceneFXFixture::lightMaximum(fx.sceneFX(),d)>.01f);
+        showPost=busyAtlas=false;
+        for(float yaw:{-.75f,.2f,.9f,2.7f}) {
+            cameraYaw=yaw;cameraRadius=12;
+            CHECK(render() && SceneFXFixture::bulbs(fx.sceneFX())==count);
+        }
+        if (triangles==182) {
+            // Both shades now lie behind the eye, within range of the visible ground.
+            cameraYaw=3.14159265f;cameraHeight=1;cameraRadius=1;
+            CHECK(render() && SceneFXFixture::bulbs(fx.sceneFX())==2);
+            CHECK(SceneFXFixture::lightMaximum(fx.sceneFX(),d)>.01f);
+            cameraHeight=4;
+        }
+        cameraRadius=38;cameraYaw=0;CHECK(render());
+        CHECK(Difference(first,Read(d))<W*H/100);
+        clockMinutes=720;CHECK(render() && !fx.sceneFX().hasLightSource());
+        CHECK(Difference(first,Read(d))>100);
+    }
+    streetPost.out();postTriangles=582;cameraRadius=12;cameraOrbit=false;
     clockMinutes=-1;
     }
     darkScene = false;
