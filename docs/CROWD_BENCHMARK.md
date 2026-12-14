@@ -240,3 +240,32 @@ summary. To repeat analysis, use
 For the earlier ETW collector, `interval_ms[i]` runs from the start of
 Present i−1 to the start of Present i. Subtract `present_ms[i−1]` only
 within a single capture. Discard its first interval when aligning the two.
+
+### Correlating the driver queue
+
+Run `./tools/start-frame-profile.ps1 -ClientId <pid> -WithQueue` for a
+five-second D3D9 and DxgKrnl Base ETW sample inside the internal capture.
+Pass `-ReferenceDll <path>` for a matching build from another revision.
+ETW may require elevation. The collector starts a separate session and
+decodes it after frame recording. Temporary system-wide ETL and XML files
+can include other applications. Keep them local. The collector removes
+them after analysis and saves only client-specific data. If ETW cannot
+start, use the internal profile alone.
+
+* `queue-cpu.csv` gives approximate CPU time per surviving client thread
+  over the sampling window. Compare submission thread IDs in
+  `queue-summary.json` with the Present thread. Concurrent CPU times overlap.
+* `queue-packets.csv` pairs submissions and completions by context,
+  sequence and packet identity. Timestamps are raw QPC ticks. Incomplete
+  packets are counted separately and excluded from latency measurements.
+  The parser rejects lost events, device resets and multiple Present threads.
+* `queue-intervals.csv` covers each ETW Present start up to the next start.
+  `profileIndex` identifies the valid FENB row containing the first Present,
+  checked by PID, thread, QPC frequency and both call boundaries. Packet
+  counts in this interval can include work from another frame. Offsets
+  use the sole Present packet in the interval when available. Submission
+  is relative to Present entry and completion is relative to return.
+  `workInFlightMs` measures the union of observed type-0 work packet
+  lifetimes within the interval. This includes scheduling and queue delays.
+  It cannot establish GPU busy time or CPU cost per draw. Keep these
+  overlapping metrics separate from the exclusive FENB stage breakdown.
