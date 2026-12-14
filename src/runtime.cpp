@@ -73,6 +73,9 @@ Runtime::Runtime(IDirect3DDevice9 *device)
 #endif
 }
 Runtime::~Runtime() {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::release(this);
+#endif
     std::lock_guard lock(mutex_);
     publishPanel(false);
     updateCursor(false);
@@ -586,6 +589,9 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
     finishWorld();
 }
 void Runtime::finishWorld() {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::hud();
+#endif
     hudStarted_ = true;
 #ifdef FENB_DIAGNOSTICS
     probe_->waterEnd(*water_);

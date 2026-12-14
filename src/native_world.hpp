@@ -1,5 +1,8 @@
 #pragma once
 #include "common.hpp"
+#ifdef FENB_FRAME_PROFILE
+#include "frame_profile.hpp"
+#endif
 #include "native_binding.hpp"
 #include "native_sfx_time.hpp"
 #include "native_patch.hpp"
@@ -146,6 +149,10 @@ inline void __fastcall dispatchHook(void *object,void *) {
     auto process=reinterpret_cast<Process>(field<void **>(object,0)[6]);
     if(!worldStage()) { process(object);return; }
     const DWORD type=field<DWORD>(object,0x170);
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope objectTime(type==5?frame_profile::Movers:type==3?frame_profile::UpdateSfx:
+                                    type==4?frame_profile::Items:frame_profile::OtherUpdate);
+#endif
     if(type!=3) {
         const WORD alpha=field<WORD>(object,0x2bc);
         if(type==4 && process==originalItem && baseObjectProcess) itemStep(object);else process(object);
@@ -169,6 +176,9 @@ inline void __fastcall dispatchHook(void *object,void *) {
     if(sfxRefresh) followerQueue.push_back(object);
 }
 inline void flushFollowers() {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope time(frame_profile::Followers);
+#endif
     if(sfxRefresh) for(void *object:followerQueue)
         if(!(field<DWORD>(object,4)&1u) && field<void *>(object,0x16c)==observedWorld) sfxRefresh(object);
     followerQueue.clear();
@@ -184,6 +194,9 @@ inline void __fastcall legacyWorldHook(void *world,void *) {
     originalWorld(world);
 }
 inline void continuousWorld() {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope time(frame_profile::World);
+#endif
     if(!onThread() || !originalWorld || !worldSlot || !playerSlot) return;
     followerQueue.clear();
     void *world=*worldSlot,*player=*playerSlot;

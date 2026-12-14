@@ -78,6 +78,9 @@ template<class Move,class Continue> HRESULT run(void *application,float *elapsed
     HRESULT result=S_OK;
     native_app::updateClocks();native_app::receiveAll();
     for(unsigned i=0;i<frame.legacy && alive();++i) {
+#ifdef FENB_FRAME_PROFILE
+        frame_profile::Scope time(frame_profile::Legacy);
+#endif
         hybrid_time::Scope legacy(hybrid_time::Stage::Legacy,1.f,1);
         *elapsed=.016f;result=move(application);
         if(FAILED(result)) break;

@@ -67,6 +67,9 @@ std::atomic<fps_detail::State *> hookedState = nullptr;
 std::atomic<fps_detail::FrameMove> fallbackMove = nullptr;
 
 HRESULT __fastcall MoveHook(void *application, void *) {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope time(frame_profile::Move);
+#endif
     auto *s = hookedState.load();
     auto original = fallbackMove.load();
     unsigned steps = 1;

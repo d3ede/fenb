@@ -2,6 +2,9 @@
 #include "native_binding.hpp"
 #include "actor_visibility.hpp"
 #include "render_pose.hpp"
+#ifdef FENB_FRAME_PROFILE
+#include "frame_profile.hpp"
+#endif
 #include <map>
 #include <sstream>
 
@@ -133,6 +136,9 @@ struct OwnerScope {
     ~OwnerScope(){effectContext=previous;}
 };
 void __fastcall sfxRenderHook(void *effect,void *,void *device) {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope time(frame_profile::Effects);
+#endif
     if(effectContext && hideSfx(effectContext->binding,effectContext->settings,effect,effectContext->player,effectContext->actors,effectContext->ranges,effectContext->quality))return;
     auto *table=field<void **>(effect,0);
     reinterpret_cast<Render>(table[9])(effect,device);
@@ -258,6 +264,9 @@ struct State {
     std::map<const Optimization *,Settings> owners;
     DWORD thread=0;
     bool installed=false,rendering=false,effectsInstalled=false,effectsRendering=false,filtersInstalled=false;
+#ifdef FENB_FRAME_PROFILE
+    bool tracing=false;
+#endif
 };
 State &state() { static State value;return value; }
 Settings combined(const std::map<const Optimization *,Settings> &owners) {
@@ -336,7 +345,13 @@ void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare comp
         count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player,effectContext->ranges,effectContext->quality);
         *binding.size=int(count);
     }
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::sorted(count);
+    { frame_profile::Scope time(frame_profile::Sort);
+      binding.sort(objects,count,stride,compare); }
+#else
     binding.sort(objects,count,stride,compare);
+#endif
 #if FENB_NATIVE_X86_ASM
     auto &poses=render_pose::control;
     if(poses.active() && objects==binding.data && stride==sizeof(void *) && count<=5000 &&
@@ -345,6 +360,9 @@ void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare comp
 #endif
 }
 void __fastcall renderHook(void *dialog,void *,void *render2D) {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope time(frame_profile::Signs);
+#endif
     auto &shared=state();
     Settings settings;
     bool filter=false;
@@ -361,6 +379,9 @@ void __fastcall renderHook(void *dialog,void *,void *render2D) {
     } else shared.binding.render(dialog,render2D);
 }
 void __fastcall effectsHook(void *world,void *,void *font) {
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Scope time(frame_profile::Gather);
+#endif
     auto &shared=state();Settings settings;bool apply=false;
     {
         std::lock_guard lock(shared.mutex);
@@ -385,7 +406,12 @@ void __fastcall effectsHook(void *world,void *,void *font) {
     }
 }
 }
-Optimization::~Optimization() { Settings disabled;update(disabled); }
+Optimization::~Optimization() {
+#ifdef FENB_FRAME_PROFILE
+    profiling=false;
+#endif
+    Settings disabled;update(disabled);
+}
 bool Optimization::supported() { return bool(optimization_detail::state().binding); }
 bool Optimization::animationSupported() {
     auto &s=optimization_detail::state();
@@ -420,15 +446,24 @@ void Optimization::update(const Settings &settings) {
     else s.owners.erase(this);
     const auto merged=optimization_detail::combined(s.owners);
     const bool models=s.actors&&actor_visibility::changed(merged);
-    const bool shops=merged.limitShopSigns||models;
+#ifdef FENB_FRAME_PROFILE
+    const bool trace=profiling && frame_profile::active;
+#else
+    constexpr bool trace=false;
+#endif
+    const bool shops=merged.limitShopSigns||models||trace;
     auto &poses=render_pose::control;
     const bool animation=merged.multithreadedAnimation&&animationSupported();
     if(!animation)poses.disable();
     const bool filters=merged.hideDecorativeEffects||merged.hideSkillEffects||merged.hidePetEffects||models;
-    const bool effects=animation||filters;
+    const bool effects=animation||filters||trace;
     // Animation alone needs the existing sort and world boundaries, but
     // must not redirect either the culling comparison or SFX dispatch.
-    if(s.effectsInstalled && filters!=s.filtersInstalled && !s.effectsRendering && !poses.rendering) {
+    bool refresh=filters!=s.filtersInstalled;
+#ifdef FENB_FRAME_PROFILE
+    refresh|=s.tracing!=trace;
+#endif
+    if(s.effectsInstalled && refresh && !s.effectsRendering && !poses.rendering) {
         s.effectPatches.clear();
         s.effectsInstalled=false;
     }
@@ -451,7 +486,7 @@ void Optimization::update(const Settings &settings) {
             valid=valid&&expected[0]==0xe8&&reinterpret_cast<uintptr_t>(call)+5+displacement==reinterpret_cast<uintptr_t>(s.effects.render);
             if(!valid||!s.effectPatches.call(call,expected,reinterpret_cast<void *>(&optimization_detail::effectsHook))){valid=false;break;}
         }
-        if(valid&&filters&&s.effects.owners()) {
+        if(valid&&(filters||trace)&&s.effects.owners()) {
             const unsigned char expected[5]={0x8b,0x06,0xff,0x50,0x24};
             valid=s.effectPatches.call(s.effects.sfxCall,expected,reinterpret_cast<void *>(&optimization_detail::sfxRenderHook));
         }
@@ -462,7 +497,12 @@ void Optimization::update(const Settings &settings) {
                 s.effectPatches.call(s.actors.sortCall,expected,reinterpret_cast<void *>(&optimization_detail::actorSortHook))&&
                 (!filters||optimization_detail::patchActorDistance(s.effectPatches,s.actors));
         }
-        if(valid&&s.effectPatches.apply()){s.effectsInstalled=true;s.filtersInstalled=filters;s.thread=GetCurrentThreadId();}
+        if(valid&&s.effectPatches.apply()){
+            s.effectsInstalled=true;s.filtersInstalled=filters;s.thread=GetCurrentThreadId();
+#ifdef FENB_FRAME_PROFILE
+            s.tracing=trace;
+#endif
+        }
         else s.effectPatches.clear();
     }
     if(animation && (!s.effectsInstalled || (!poses.installed && !poses.enable()))) {

@@ -1,7 +1,9 @@
-param([switch]$Tests,[switch]$Diagnostics,[string]$OutputDirectory,[string]$NativeTestImage,[string]$NativePresentationTestImage,[string]$Compiler,[switch]$PoseProfile)
+param([switch]$Tests,[switch]$Diagnostics,[string]$OutputDirectory,[string]$NativeTestImage,[string]$NativePresentationTestImage,[string]$Compiler,[switch]$PoseProfile,[switch]$FrameProfile)
 $ErrorActionPreference='Stop'
 if($PoseProfile -and $Diagnostics){throw 'Use either verification or pose profiling, never both.'}
 if($PoseProfile -and !$OutputDirectory){$OutputDirectory='artifacts/pose-profile'}
+if($FrameProfile -and ($Diagnostics -or $PoseProfile)){throw 'Build each profiler separately.'}
+if($FrameProfile -and !$OutputDirectory){$OutputDirectory='artifacts/frame-profile'}
 Set-Location -LiteralPath $PSScriptRoot
 if($Compiler) { $cxx=$Compiler }
 else {
@@ -122,6 +124,13 @@ $sources=@('src/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/se
 $options=@('-std=c++20','-Os','-static','-shared','-fno-rtti','-ffunction-sections','-fdata-sections','-DIMGUI_DISABLE_DEMO_WINDOWS','-DIMGUI_DISABLE_DEBUG_TOOLS','-DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD','-DIMGUI_USE_BGRA_PACKED_COLOR',"-I$imgui",'-Isrc','-Wall','-Wextra','-Wno-unused-parameter')
 $options+=$nativeAsmOptions
 if($PoseProfile){$options+='-DFENB_POSE_PROFILE'}
+if($FrameProfile){
+    $header=Join-Path (Split-Path (Split-Path $cxx)) 'include/d3d9.h'
+    node tools/generate-proxies.mjs $header --frame-profile
+    if($LASTEXITCODE){throw 'Frame proxy generation failed'}
+    $sources=$sources.Replace('src/generated/proxies.cpp','build/frame-proxies.cpp')
+    $options+='-DFENB_FRAME_PROFILE'
+}
 if($Diagnostics){$options+='-DFENB_DIAGNOSTICS';$sources+='src/pipeline_probe.cpp'}
 & $cxx @options @sources 'src/fenb.def' '-Wl,--gc-sections,--kill-at,--exclude-all-symbols' '-s' '-ld3d9' '-ldxguid' '-lcomctl32' '-ldwmapi' '-lgdi32' '-limm32' '-lbcrypt' '-lwinmm' '-o' "$outputDirectory/FENB.dll"
 if ($LASTEXITCODE) { throw 'FENB build failed' }
@@ -154,8 +163,26 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'Actor visibility test build failed'}
     & './build/actor-visibility-test.exe'
     if($LASTEXITCODE){throw 'Actor visibility test failed'}
+    $frameOptions=@()
+    if($FrameProfile){
+        $frameOptions+='-DFENB_FRAME_PROFILE'
+        & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/frame_profile_test.cpp' '-luser32' '-o' 'build/frame-profile-test.exe'
+        if($LASTEXITCODE){throw 'Frame profile test build failed'}
+        $scratch=Join-Path 'build' ('frame-test-'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $scratch | Out-Null
+        Push-Location $scratch
+        try {
+            & '../frame-profile-test.exe'
+            if($LASTEXITCODE){throw 'Frame profile timing test failed'}
+            $capture=Get-ChildItem -Filter 'FENB-frame-*.csv' -File
+            node ../../tests/frame_profile_test.mjs $capture.FullName
+            if($LASTEXITCODE){throw 'Frame profile analysis test failed'}
+            Remove-Item -LiteralPath $capture.FullName
+        } finally {Pop-Location}
+        Remove-Item -LiteralPath $scratch
+    }
     if($NativeTestImage) {
-        & $cxx '-std=c++20' '-O2' '-static' '-municode' '-Isrc' @nativeAsmOptions 'tests/optimization_binding_test.cpp' '-lwinmm' '-luser32' '-o' 'build/optimization-binding-test.exe'
+        & $cxx '-std=c++20' '-O2' '-static' '-municode' '-Isrc' @nativeAsmOptions @frameOptions 'tests/optimization_binding_test.cpp' '-lwinmm' '-luser32' '-o' 'build/optimization-binding-test.exe'
         if($LASTEXITCODE){throw 'Optimization binding test build failed'}
         & './build/optimization-binding-test.exe' $NativeTestImage
         if($LASTEXITCODE){throw 'Optimization binding test failed'}
@@ -277,7 +304,7 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'MSAA sky detail tests failed'}
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/dx9_test.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-lgdi32' '-lgdiplus' '-lpsapi' '-lbcrypt' '-o' "$outputDirectory/FENB-preview.exe"
     if ($LASTEXITCODE) { throw 'DX9 test build failed' }
-    $updateTest=if($Diagnostics -or $PoseProfile){'--diagnostic-update-contract'}else{'--update-contract'}
+    $updateTest=if($Diagnostics -or $PoseProfile -or $FrameProfile){'--diagnostic-update-contract'}else{'--update-contract'}
     & (Join-Path $outputDirectory 'FENB-preview.exe') $updateTest
     if ($LASTEXITCODE) { throw 'Modloader update ABI tests failed' }
     & (Join-Path $outputDirectory 'FENB-preview.exe') '--aa-test'

@@ -106,6 +106,23 @@ int wmain(int argc,wchar_t **argv) {
     bool coexist=hybrid&&background&&alongside.owners()&&bool(optimization_detail::discoverActors(alongside));
     if(coexist) {
         Optimization option;Settings pets;pets.hidePetEffects=true;option.update(pets);
+#ifdef FENB_FRAME_PROFILE
+        frame_profile::Recorder recording;
+        recording.begin(frame_profile::now(),false);
+        frame_profile::active=&recording;
+        option.update(pets);
+        auto &profileState=optimization_detail::state();
+        coexist=coexist&&profileState.tracing&&profileState.installed&&profileState.effectsInstalled;
+        option.update(Settings{});
+        coexist=coexist&&profileState.tracing&&!profileState.filtersInstalled&&
+            profileState.effectsInstalled&&profileState.installed&&
+            !std::memcmp(distanceCompare.data(),actors.distanceCompare,8);
+        frame_profile::active=nullptr;
+        option.update(Settings{});
+        coexist=coexist&&!profileState.installed&&!profileState.effectsInstalled&&
+            !std::memcmp(sortCall,actors.sortCall,5);
+        option.update(pets);
+#endif
         coexist=coexist&&option.actorDistanceMaximum()==actors.maximum();
         coexist=coexist&&optimization_detail::state().effectsInstalled&&native_hybrid::installed&&native_background::installed;
         pets.hidePetEffects=false;option.update(pets);

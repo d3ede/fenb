@@ -187,3 +187,56 @@ Each of three ABBA cycles uses 20 warmup and 180 measured frames per block.
 Only recorded state runs and triangle counts are retained. The geometry
 and materials are substitutes. The capture cannot establish native buffer
 identity, safe batch boundaries or an in-game performance gain.
+
+### Profiling a live frame
+
+Build `./build.ps1 -Tests -FrameProfile` for the separate x86 DLL in
+`artifacts/frame-profile`. This mode disables automatic updates and is
+exclusive with the pipeline and pose profilers. Only the profiling build
+generates the timed COM methods under `build/`. The collector never installs
+the DLL. Use an authorized launch with the profiling DLL already loaded.
+
+Run `./tools/start-frame-profile.ps1 -ClientId <pid>` once in the target
+scene. It verifies the loaded module path, timestamp and hash, then holds
+a process-specific local event. No keyboard, pointer, focus or INI changes
+are required. The DLL skips two seconds, then records up to 30 seconds or
+4,096 frames. It writes one CSV to the FENB data directory after sampling.
+The collector copies the CSV to the output directory and generates a JSON
+summary. To repeat analysis, use
+`node tools/analyze-frame-profile.mjs frames.csv summary.json`.
+
+* Each row covers the interval between consecutive FENB Present boundaries
+  on the presenting thread. The stage times are exclusive QPC ticks and must
+  sum to the interval. The cycle counters apply to this thread only. They
+  do not measure GPU time, instructions retired or time spent off CPU.
+* `gap` includes the application loop and unmarked time before BeginScene.
+  `move` covers the existing FPS adapter, with legacy ticks, world updates,
+  movers, SFX updates, items, other objects and followers reported separately.
+  Without that adapter the corresponding times stay in the enclosing stage.
+* `scene` covers remaining scene work. The verified RenderObject call is
+  split into pre-sort work (`gather`), sorting, post-sort work (`objects`)
+  and effect dispatch. `objectCount` sums sorted list lengths across passes.
+  The dialog renderer and the detected HUD phase are separate. Missing
+  boundaries leave time in the parent stage. Never interpret a missing count
+  as proof that the engine performed no work.
+* `fenb` measures wrapper work around Present. `present` measures the
+  downstream call, which may include additional mods. Time spent in the
+  other FENB wrappers remains in the calling stage. Every eleventh frame
+  measures those wrapper intervals, including downstream driver calls,
+  by API group and enclosing stage. They overlap the stage totals. COM
+  identity methods are excluded. Compare regular and detailed frames
+  separately and check object and draw counts before estimating overhead.
+  Detail rows also count resource cache hits and misses. Lookup time includes
+  the miss path. The miss-only time up to mutex acquisition includes the
+  initial cache probe. Forward time covers direct downstream draw calls,
+  excluding particle upload replacements. These are nested timings, never
+  additional frame costs.
+* The analyzer separates focus, effects, animation and FPS unlock states,
+  rejects invalid timelines and excludes panel, reset and failed frames.
+  It reports the slowest 1% of regular frames and each stage's excess time.
+  Compare multiple captures before attributing rare stalls to one function.
+  An uninstrumented ETW recording remains necessary for baseline FPS.
+
+For the earlier ETW collector, `interval_ms[i]` runs from the start of
+Present i−1 to the start of Present i. Subtract `present_ms[i−1]` only
+within a single capture. Discard its first interval when aligning the two.

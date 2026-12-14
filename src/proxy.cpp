@@ -1,5 +1,8 @@
 #include "proxy.hpp"
 #include "resource_lookup_cache.hpp"
+#ifdef FENB_FRAME_PROFILE
+#include "frame_profile.hpp"
+#endif
 
 namespace {
 std::recursive_mutex registryMutex;
@@ -44,8 +47,19 @@ HRESULT ProxyLife::query(REFIID iid, void** out) {
 IUnknown* UnwrapUnknown(IUnknown* object) {
     if (!object) return nullptr;
     IUnknown *real=nullptr;
-    if(resourceCache.find(object,registryGeneration.load(std::memory_order_acquire),real))return real;
+#ifdef FENB_FRAME_PROFILE
+    frame_profile::Lookup sample;
+#endif
+    if(resourceCache.find(object,registryGeneration.load(std::memory_order_acquire),real)){
+#ifdef FENB_FRAME_PROFILE
+        sample.hit();
+#endif
+        return real;
+    }
     std::lock_guard lock(registryMutex);
+#ifdef FENB_FRAME_PROFILE
+    sample.locked();
+#endif
     auto it = byWrapper.find(object);
     real=it == byWrapper.end() ? object : it->second->realBase_;
     resourceCache.remember(object,registryGeneration.load(std::memory_order_relaxed),real);

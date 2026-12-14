@@ -2,6 +2,9 @@
 #include "settings.hpp"
 
 class Optimization {
+#ifdef FENB_FRAME_PROFILE
+    bool profiling=true;
+#endif
   public:
     ~Optimization();
     bool supported();
