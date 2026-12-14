@@ -2665,8 +2665,10 @@ int main(int argc, char **argv) {
             d->SetFVF(0x142);
             if (improve)
                 ok = fx.sceneFX().beginSky(s, skyTag, separateStars, cube);
-            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
+            if (!fx.sceneFX().skyCovered())
+                d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
             fx.sceneFX().endSky();
+            if (fx.sceneFX().skyCovered()) return false;
         } else {
             struct V {
                 float x, y, z, nx, ny, nz, u, v;
@@ -2781,6 +2783,50 @@ int main(int argc, char **argv) {
         CHECK(clearSky > W * H / 4);
         CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false, true, true));
         CHECK(Difference(environment, Read(d)) == 0);
+    }
+    // Look straight up with a wide lens and a native dome that misses the
+    // viewport. Verify stars at the pole and the two reflection paths.
+    {
+        const auto lens = projection;
+        projection._22 = 1.f / std::tan(101.f * 3.14159265f / 360.f);
+        projection._11 = projection._22 * H / W;
+        skyView._22 = skyView._33 = 0;
+        skyView._23 = 1;
+        skyView._32 = -1;
+        skyWorld._41 = 100;
+        CHECK(timedSky(0));
+        const auto zenith = Read(d);
+        CHECK(materialFrame(true, true, true, false, false, false, false, sky_cycle::Night, nullptr, 0, 0, false));
+        const auto unlit = Read(d);
+        auto centerChanges = [&](const auto &a, const auto &b) {
+            if (a.size()!=W*H || b.size()!=W*H) return 0u;
+            unsigned changed = 0;
+            for (UINT y = H/3; y < 2*H/3; ++y)
+                for (UINT x = W/3; x < 2*W/3; ++x)
+                    changed += ((a[y*W+x]^b[y*W+x]) & 0x00ffffff) != 0;
+            return changed;
+        };
+        CHECK(centerChanges(zenith, unlit) > 10);
+        CHECK(timedSky(720));
+        const auto dayPole = Read(d);
+        CHECK(centerChanges(zenith, dayPole) > W*H/12);
+        // Same upward direction after mirroring a downward view about Y.
+        skyView._32 = 1;
+        CHECK(materialFrame(true, true, true, false, false, false, false, 3, nullptr, 720, 0, true, true));
+        const auto mirror = Read(d);
+        CHECK(centerChanges(zenith, mirror) > W*H/12);
+        // Pixel centres are integral in D3D9. Row zero has no mirror
+        // inside the viewport. Allow for derivative rounding at cloud edges.
+        auto expected = mirror;
+        for (UINT y=1; y<H; ++y)
+            std::copy_n(dayPole.begin()+(H-y)*W, W, expected.begin()+y*W);
+        CHECK(ColorDifference(expected, mirror) < W*H/100);
+        CHECK(ColorDifference(dayPole, mirror) > W*H/20);
+        skyView._32 = -1;
+        CHECK(materialFrame(true, true, true, false, false, false, false, 3, nullptr, 720, 0, true, true, true));
+        CHECK(ColorDifference(dayPole, Read(d)) == 0);
+        skyView = skyWorld = id;
+        projection = lens;
     }
     // Face +X at solar noon, even with the native light pointing along Z.
     skyView._11 = skyView._33 = skyWorld._11 = skyWorld._33 = 0;

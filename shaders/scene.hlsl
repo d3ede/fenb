@@ -374,6 +374,13 @@ struct SkyOutput{float4 position:POSITION;float4 color:COLOR0;float2 uv:TEXCOORD
 SkyOutput SkyVS(SkyInput input){
     SkyOutput o;float4 w=mul(float4(input.position,1),SkyWorld);
     o.position=mul(mul(w,SkyView),SkyProjection);o.direction=w.xyz;
+    // The native panorama mesh need not extend to the zenith. For the timed
+    // sky reconstruct each world ray from clip space, including reflected views.
+    if(SkyLayout.y>.5){
+        o.position=float4(input.position,1);
+        float2 ray=(input.position.xy-SkyProjection._31_32)/SkyProjection._11_22;
+        o.direction=mul((float3x3)SkyView,float3(ray,1));
+    }
     o.color=input.color;o.uv=SkyLayout.x>.5?mul(float4(input.uv,1,0),SkyUV).xy:input.uv;return o;
 }
 float4 SkyColorStage:register(c20);
@@ -475,7 +482,8 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float moonDist=length(d-moon);
     float aa=max(.00065,fwidth(moonDist)*.65);
     float moonDisc=1-smoothstep(.017-aa,.017+aa,moonDist);
-    float elevation=saturate(d.y*1.52);
+    float altitude=saturate(d.y);
+    float elevation=saturate(altitude*(1.52-.52*altitude));
     float ramp=1-pow(1-elevation,1.15+1.9*(1-Camera.y));
     float3 solar=normalize(Eye.xyz+float3(0,.000001,0));
     float facing=saturate(dot(d,solar));
@@ -513,7 +521,7 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float2 high=slope*.19+float2(t,.39);
     float veil=.76*tex2D(CloudNoise,high).r+.24*tex2D(CloudNoise,high*3).r;
     float flecks=tex2Dbias(CloudNoise,float4(high*10+float2(0,t),0,.87)).r-.5;
-    float streak=smoothstep(.54,.77,veil+.11*flecks*SkyTexture.z)*(1-smoothstep(.36,.83,h));
+    float streak=smoothstep(.54,.77,veil+.11*flecks*SkyTexture.z)*(1-.5*smoothstep(.36,.86,h));
     float thin=streak*smoothstep(.02,.21,d.y)*lerp(.38,.17,warmth);
     float3 mist=lerp(CloudShade.rgb,CloudRim.rgb,.12+.38*(1-UpperLight.w)+1.4*thin*(1-thin));
     sky=lerp(sky,mist+backlight*float3(.26,.35,.51),thin);
@@ -530,7 +538,7 @@ float4 SkyCyclePS(float2 uv:TEXCOORD0,float3 direction:TEXCOORD1,float4 color:CO
     float trans=1, scattering=0;
     float layer=smoothstep(.015,.14,d.y);
     float solarLight=pow(facing,22)*sunlight;
-    float threshold=.496+.103*smoothstep(.11,.48,h)+.048*night-.018*warmth+.07*dawn+.068*backlight+.07*solarLight;
+    float threshold=.496+.103*smoothstep(.11,.48,h)-.045*smoothstep(.55,1,h)+.048*night-.018*warmth+.07*dawn+.068*backlight+.07*solarLight;
     float2 grainUV=slope*2.7+float2(20*t,-t);
     // Soften the fine breakup before it cuts into the cloud silhouette.
     // Filter the density and shadow samples at matching scales below.

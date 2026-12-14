@@ -266,7 +266,7 @@ class SceneFX {
     float skyMinutes_ = -1, skyCycleBlend_ = 0, cloudPhase_ = 0;
     Com<IDirect3DTexture9> cirrus_;
     Com<IDirect3DPixelShader9> skyCyclePS_;
-    bool cirrusFailed_ = false, dynamicSky_ = false;
+    bool cirrusFailed_ = false, dynamicSky_ = false, skyCovered_ = false;
     bool prepareCirrus();
     bool programs();
     bool emissive(IDirect3DTexture9 *);
@@ -320,7 +320,9 @@ class SceneFX {
         if (texture) texture->AddRef();
     }
     void beginFlare(const Settings &);
+    bool skyCovered() const { return skyCovered_; }
     void endSky() {
+        skyCovered_ = false;
         skyState_.reset();
     }
     void beginFoliage(const Settings &, IDirect3DTexture9 *nativeTexture=nullptr);

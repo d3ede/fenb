@@ -303,6 +303,7 @@ void Runtime::resetFrame(bool backbufferClear) {
     invalidateDrawState();
 }
 bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle) {
+    if (effects_->sceneFX().skyCovered()) return true;
     if (!lost_ && !hudStarted_ && settings.enabled &&
         (settings.sky || settings.fog || settings.terrainClouds) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && drawFVF_ == 0x152 && !particle.data &&

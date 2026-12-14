@@ -2387,6 +2387,27 @@ bool SceneFX::beginSky(const Settings &s, DWORD tag, bool separateStars, bool cu
         device_->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
     }
     device_->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    if (dynamicSky_ && sky_cycle::panorama(tag) &&
+        std::abs(m[2]._11) > .0001f && std::abs(m[2]._22) > .0001f) {
+        // The procedural panoramas have identical RGB during a crossfade.
+        // Cover the viewport once per draw without depending on the native
+        // mesh or its alpha. The guard restores the stream cleared by UP.
+        struct Vertex { float x, y, z; DWORD color; float u, v; };
+        // D3D9 centres the first pixel at (0,0). Extend past the top
+        // and left boundaries to cover all MSAA subsamples as well.
+        constexpr Vertex triangle[] = {{-2, 2, .5f, ~0u, 0, 0}, {4, 2, .5f, ~0u, 0, 0},
+                                       {-2, -4, .5f, ~0u, 0, 0}};
+        layout[1] = 1;
+        if (FAILED(device_->SetVertexShaderConstantF(16, layout, 1)) ||
+            FAILED(device_->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, FALSE)) ||
+            FAILED(device_->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE)) ||
+            FAILED(device_->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE)) ||
+            FAILED(device_->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE)) ||
+            FAILED(device_->SetRenderState(D3DRS_CLIPPLANEENABLE, 0)) ||
+            FAILED(device_->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, triangle, sizeof(Vertex))))
+            return false;
+        skyCovered_ = true;
+    }
     skyState_ = std::move(state);
     skyApplied_ = true;
     return true;

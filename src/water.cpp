@@ -344,7 +344,7 @@ bool WaterFX::captureRiverSky(D3DPRIMITIVETYPE type, UINT start, UINT count, D3D
         riverStars_ = styled && sky->timedSky();
     else if (!styled)
         riverStars_ = false;
-    const HRESULT draw = device_->DrawPrimitive(type, start, count);
+    const HRESULT draw = sky && sky->skyCovered() ? D3D_OK : device_->DrawPrimitive(type, start, count);
     if (styled)
         sky->endSky();
     return SUCCEEDED(draw);
@@ -430,7 +430,7 @@ void WaterFX::captureEnvironment(D3DPRIMITIVETYPE type, UINT start, UINT count, 
         }
         if (sky && settings)
             sky->beginSky(*settings, tag, true, true);
-        const HRESULT draw = device_->DrawPrimitive(type, start, count);
+        const HRESULT draw = sky && sky->skyCovered() ? D3D_OK : device_->DrawPrimitive(type, start, count);
         if (sky)
             sky->endSky();
         if (FAILED(draw)) {
