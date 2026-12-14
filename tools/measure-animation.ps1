@@ -1,0 +1,127 @@
+# Windows PowerShell or pwsh. Reads a running client's events only.
+# Use the regular DLL, never the diagnostics build. Switch only when prompted.
+param([int]$ClientId=0,[ValidateRange(1,60)][int]$Seconds=60,
+    [string]$ReferenceDll=(Join-Path $PSScriptRoot '..\dist\FENB.dll'),
+    [string]$OutputDirectory=(Join-Path $PSScriptRoot '..\artifacts'))
+$ErrorActionPreference='Stop'
+function Measure-FenbIntervals([string]$XmlPath,[int]$Client,[string]$Csv,[switch]$Preview) {
+    $culture=[Globalization.CultureInfo]::InvariantCulture
+    $starts=@{}
+    $intervals=[Collections.Generic.List[object]]::new()
+    $previous=$null
+    $begin=$null
+    $thread=$null
+    $reader=[Xml.XmlReader]::Create($XmlPath)
+    try {
+        while($reader.ReadToFollowing('Event','http://schemas.microsoft.com/win/2004/08/events/event')) {
+            $fragment=$reader.ReadSubtree()
+            $eventDoc=[xml]::new()
+            try { $eventDoc.Load($fragment) } finally { $fragment.Close() }
+            $s=$eventDoc.Event.System
+            if($s.Provider.Name -ne 'Microsoft-Windows-D3D9' -or [int]$s.Execution.ProcessID -ne $Client){continue}
+            if($s.Task -eq '2' -and !$Preview){throw 'Device reset during capture'}
+            if($s.Task -ne '1'){continue}
+            $tid=[int]$s.Execution.ThreadID
+            $time=[datetimeoffset]::Parse([string]$s.TimeCreated.SystemTime,$culture).UtcTicks
+            if($s.Opcode -eq '1'){
+                if($starts.ContainsKey($tid)){throw 'Missing Present stop'}
+                $starts[$tid]=$time
+                continue
+            }
+            if($s.Opcode -ne '2' -or !$starts.ContainsKey($tid)){continue}
+            if($null -eq $thread){$thread=$tid}
+            if($tid -ne $thread){throw 'Multiple Present threads'}
+            $start=$starts[$tid]
+            $starts.Remove($tid)
+            if($null -eq $begin){$begin=$start}
+            if($null -ne $previous){
+                if($start -le $previous){throw 'Unordered events'}
+                $intervals.Add([pscustomobject]@{
+                    elapsed_ms=(($start-$begin)/10000.0).ToString('F4',$culture)
+                    interval_ms=(($start-$previous)/10000.0).ToString('F4',$culture)
+                    present_ms=(($time-$start)/10000.0).ToString('F4',$culture)
+                })
+            }
+            $previous=$start
+        }
+    } finally { $reader.Close() }
+    if(!$intervals.Count){throw 'No complete D3D9 Present intervals'}
+    $intervals | Export-Csv -LiteralPath $Csv -NoTypeInformation -Encoding UTF8
+    $x=@($intervals | ForEach-Object {[double]::Parse($_.interval_ms,$culture)} | Sort-Object)
+    $n=$x.Count
+    [pscustomobject]@{
+        count=$n
+        seconds=($previous-$begin)/10000000.0
+        fps=10000000.0*$n/($previous-$begin)
+        mean_ms=($previous-$begin)/10000.0/$n
+        low1=1000.0/($x | Select-Object -Last ([int][math]::Ceiling(.01*$n)) | Measure-Object -Average).Average
+        low01=1000.0/($x | Select-Object -Last ([int][math]::Ceiling(.001*$n)) | Measure-Object -Average).Average
+        p95_ms=$x[[math]::Ceiling($n*.95)-1]
+        p99_ms=$x[[math]::Ceiling($n*.99)-1]
+        tid=$thread
+    }
+}
+function Get-FenbState([string]$Ini) {
+    $v=Get-Content -LiteralPath $Ini | Where-Object {$_ -match '^multithreaded_animation=([01])$'} | Select-Object -First 1
+    if($v -eq 'multithreaded_animation=1'){return 'B'}
+    if($v -eq 'multithreaded_animation=0'){return 'A'}
+    throw 'Open the panel and save the current settings first.'
+}
+$clients=@(Get-Process -Name Neuz | Where-Object {!$ClientId -or $_.Id -eq $ClientId})
+if($clients.Count -ne 1){throw 'Specify a single running client via -ClientId'}
+$client=$clients[0]
+$root=Split-Path $client.Path
+$ini=Join-Path $root 'FENB.ini'
+$dll=Join-Path $root 'mods\FENB.dll'
+if((Get-FileHash -LiteralPath $dll).Hash -ne (Get-FileHash -LiteralPath $ReferenceDll).Hash){throw 'Expected the normal FENB 2.1g build'}
+if(!($client.Modules | Where-Object {$_.FileName -eq $dll})){throw 'FENB is not loaded in this process'}
+if((Get-Item -LiteralPath $dll).LastWriteTime -gt $client.StartTime){throw 'Restart the game with the new DLL first'}
+$folder=Join-Path $OutputDirectory ('live-'+(Get-Date -Format yyyyMMdd-HHmmss))
+New-Item -ItemType Directory -Path $folder | Out-Null
+$initial=(Get-Content -LiteralPath $ini | Where-Object {$_ -notmatch '^(multithreaded_animation|panel_page|open_on_start)='}) -join [Environment]::NewLine
+$index=0
+foreach($mode in ('ABBAABBAABBA').ToCharArray()){
+    ++$index
+    $desired=if($mode -ceq 'A'){'OFF'}else{'ON'}
+    Write-Host "Step $index/12. Set Multithreading $desired, close panel, keep camera still. Waiting for saved setting."
+    while((Get-FenbState $ini) -ne [string]$mode){
+        if($client.HasExited){throw 'Client closed'}
+        Start-Sleep -Milliseconds 500
+    }
+    Start-Sleep -Seconds 15
+    $stamp=(Get-FileHash -LiteralPath $ini).Hash
+    if((Get-FenbState $ini) -ne [string]$mode -or $initial -ne ((Get-Content -LiteralPath $ini | Where-Object {$_ -notmatch '^(multithreaded_animation|panel_page|open_on_start)='}) -join [Environment]::NewLine)){throw 'Other settings changed'}
+    $temp=Join-Path $folder ([guid]::NewGuid().ToString('N'))
+    $session="FENB21g_$PID"
+    & logman start $session -p Microsoft-Windows-D3D9 0xffffffffffffffff 5 -bs 64 -nb 16 80 -max 128 -f bincirc -o "$temp.etl" -ets | Out-Null
+    if($LASTEXITCODE){throw 'Cannot start ETW. Check Windows tracing permissions.'}
+    try {
+        try {
+            $cpu=@{}
+            $client.Refresh()
+            foreach($th in $client.Threads){try{$cpu[$th.Id]=$th.TotalProcessorTime.TotalMilliseconds}catch{}}
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            Start-Sleep -Seconds $Seconds
+            $client.Refresh()
+            $timer.Stop()
+            $usage=@{}
+            foreach($th in $client.Threads){if($cpu.ContainsKey($th.Id)){try{$usage[$th.Id]=100*($th.TotalProcessorTime.TotalMilliseconds-$cpu[$th.Id])/$timer.Elapsed.TotalMilliseconds}catch{}}}
+        } finally { & logman stop $session -ets | Out-Null }
+        if($client.HasExited -or (Get-FileHash -LiteralPath $ini).Hash -ne $stamp){throw 'Client or settings changed during capture'}
+        & tracerpt "$temp.etl" -of XML -o "$temp.xml" -summary "$temp.txt" -y | Out-Null
+        if($LASTEXITCODE){throw 'Cannot decode ETW'}
+        $loss=Select-String -LiteralPath "$temp.txt" -Pattern 'Events\s+Lost\s+(\d+)'
+        if(!$loss -or [int]$loss[0].Matches[0].Groups[1].Value -ne 0){throw 'ETW loss check failed'}
+        $data=Measure-FenbIntervals "$temp.xml" $client.Id (Join-Path $folder "$index-$mode.csv")
+        if($data.seconds -lt $Seconds*.95){throw 'Incomplete trace'}
+        $data | Add-Member -NotePropertyName mode -NotePropertyValue ([string]$mode)
+        $data | Add-Member -NotePropertyName main_cpu_percent -NotePropertyValue $usage[$data.tid]
+        $data | Export-Csv -LiteralPath (Join-Path $folder 'runs.csv') -NoTypeInformation -Encoding UTF8 -Append
+        Write-Host "Completed $index/12. FPS $($data.fps)"
+    } finally {
+        foreach($file in "$temp.etl","$temp.xml","$temp.txt"){
+            if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file}
+        }
+    }
+}
+Write-Host "Completed. Raw intervals and summary in $folder"

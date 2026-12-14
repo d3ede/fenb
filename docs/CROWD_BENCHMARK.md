@@ -85,3 +85,26 @@ device recovery. A live implementation must preserve the window thread,
 overlay and input ownership, state capture and resource lifetimes. See
 [Direct3D 9 multithreading](https://learn.microsoft.com/en-us/windows/win32/direct3d9/multithreading-issues)
 and [device creation flags](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dcreate).
+
+## Live animation comparison
+
+Use the ordinary build with a verified client after checking the diagnostics
+log for pose mismatches and actual hits. Confirm the footer switch is
+available. Save settings once, keep the same scene and camera, and start
+`./tools/measure-animation.ps1 -ReferenceDll <path-to-normal-build>` in
+PowerShell with permission to trace Windows events. Supply `-ClientId` when
+multiple clients are open. The default reference is the normal dist DLL.
+
+The script reads the saved setting, waits for the requested switch state,
+then allows 15 seconds to close the panel and settle. Follow its prompts for
+three A/B/B/A cycles of 60 seconds each. Leave the game focused. No input is
+sent to the game. Use a single client writing its INI throughout the test.
+The recorded state is a request, so an unavailable switch or a native fallback
+invalidates the comparison. Discard runs with changed crowds, camera or combat.
+
+Each run writes Present start intervals and call durations plus a row in
+`runs.csv` under the selected output directory (default `artifacts/`). The CPU
+column measures the Present thread relative to one logical core. The 1% and
+0.1% lows use the slowest intervals as in the offline comparison. ETW traces
+can include events from other D3D9 programs. Only the target PID's metrics
+are exported, and temporary trace files are removed after decoding.
