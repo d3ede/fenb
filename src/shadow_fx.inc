@@ -8,7 +8,7 @@ void SceneFX::resetShadows(bool release) {
         map.commands.clear();
         map.draws = map.triangles = 0;
         map.ready = false;
-        if (release) { map.target.clear(); map.depth.out(); }
+        if (release) { map.target.clear(); map.depth.out(); map.phaseValid=false; }
     }
     if (!release) return;
     nativeShadowMap_.out();
@@ -16,6 +16,8 @@ void SceneFX::resetShadows(bool release) {
     clearShadowScenery();
     shadowOutput_.clear();
     shadowMask_.clear();
+    previousMask_.clear();
+    shadowHistory_ = {};
     shadowRigidVS_.out();
     shadowSkinVS_.out();
     shadowCastPS_.out();
@@ -122,7 +124,11 @@ void SceneFX::setupShadows(const Settings &s) {
         const UINT size = i ? (s.shadowDetailed ? 1536 : 1024) : (s.shadowDetailed ? 2048 : 1536);
         if (size != map.size) map.depth.out();
         map.size = size;
-        map.pitch = 2*radius/size;
+        const float pitch = 2*radius/size;
+        bool continuous = map.phaseValid && map.pitch==pitch;
+        for (int k=0; k<3; ++k)
+            continuous &= std::abs(eye_[k]-map.lastEye[k]) < radius;
+        map.pitch = pitch;
         const float length = i ? actorLength : worldLength;
         const float vertical = 1/std::sqrt(1 + length*length), horizontal = length*vertical;
         const float axes[3][3] = {{azZ,0,-azX}, {-azX*vertical,horizontal,-azZ*vertical},
@@ -133,19 +139,30 @@ void SceneFX::setupShadows(const Settings &s) {
             for (int k=0; k<3; ++k)
                 row[k] = (axes[a][0]*view_.m[0][k] + axes[a][1]*view_.m[1][k] +
                           axes[a][2]*view_.m[2][k])*scale;
-            // Snap the light-space origin, not individual moving casters.
+            // Rotate the sampling grid about the local scene. Snapping the
+            // absolute projection makes a one-second sun step sweep several
+            // texels at Madrigal coordinates. Only eye travel advances the
+            // fractional texel phase, preserving world lock during an orbit.
             auto &world = map.worldRows[a];
-            double origin = 0;
+            double origin = 0, travel = 0;
             for (int k=0; k<3; ++k) {
                 origin += double(axes[a][k])*eye_[k];
+                travel += double(axes[a][k])*(double(eye_[k])-map.lastEye[k]);
                 world[k] = double(axes[a][k])*scale;
             }
-            const double focus = origin + row[2]/scale * s.shadowDistance * .34f;
-            const double anchor = a==2 ? std::round(origin) : std::round(focus/map.pitch)*map.pitch;
+            double anchor = std::round(origin);
+            if (a<2) {
+                auto &phase = map.phase[a];
+                phase = continuous ? std::remainder(phase+travel,double(pitch)) : 0.;
+                const double focus = row[2]/scale * s.shadowDistance * .34f;
+                anchor = origin-phase + std::round((focus+phase)/pitch)*pitch;
+            }
             const double offset = a==2 ? .5 : (a ? -1. : 1.)/size;
             world[3] = offset-anchor*scale;
             row[3] = float(offset+(origin-anchor)*scale);
         }
+        std::copy_n(eye_,3,map.lastEye);
+        map.phaseValid = true;
     }
     shadowFrame_ = true;
 }
@@ -495,7 +512,27 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
     auto &actors = shadows_[1];
     if (!s.shadowsActive() || shadowFailed_ || !shadowFrame_ || (!world.ready && !actors.ready)) return input;
     const UINT w = output_.width, h = output_.height, scale = s.shadowDetailed ? 1 : 2;
-    if (!shadowMask_.make(device_,(w+scale-1)/scale,(h+scale-1)/scale,D3DFMT_A16B16G16R16F) ||
+    // Keep only visibility at a stationary viewpoint. Reusing the last
+    // completed mask costs one extra target, without an extra draw or copy.
+    const auto now = GetTickCount64();
+    auto &prev = shadowHistory_;
+    const bool record = world.ready && skyMinutes_>=0 && !nativeShadowKept_ &&
+                        s.shadowStrength>0 && !(s.timeOverride && s.freezeTime);
+    const UINT mw=(w+scale-1)/scale, mh=(h+scale-1)/scale;
+    float history = 0;
+    if (record && prev.minute>=0 && prev.frame+1==sceneryFrame_ && now-prev.tick<120 &&
+        prev.pitch==world.pitch && prev.softness==s.shadowSoftness && prev.length==s.shadowWorldLength &&
+        std::abs(skyMinutes_-prev.minute)<.15f &&
+        (sky_cycle::sun(prev.minute).y>0)==(sky_cycle::sun(skyMinutes_).y>0) &&
+        !memcmp(&view_,&prev.view,sizeof(view_)) && !memcmp(&projection_,&prev.projection,sizeof(projection_)) &&
+        !memcmp(&viewport_,&prev.viewport,sizeof(viewport_)) &&
+        shadowMask_.width==mw && shadowMask_.height==mh &&
+        previousMask_.make(device_,mw,mh,D3DFMT_A16B16G16R16F)) {
+        previousMask_.swap(shadowMask_);
+        history = std::min(.92f,std::exp(-float(now-prev.tick)/145.f));
+    }
+    prev.minute=-1;
+    if (!shadowMask_.make(device_,mw,mh,D3DFMT_A16B16G16R16F) ||
         !shadowOutput_.make(device_,w,h) ||
         (!shadowVisibilityPS_.p && FAILED(device_->CreatePixelShader(ShaderShadowVisibilityPS,shadowVisibilityPS_.out()))) ||
         (!shadowResolvePS_.p && FAILED(device_->CreatePixelShader(ShaderShadowResolvePS,shadowResolvePS_.out())))) return input;
@@ -511,7 +548,8 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
         {nativeShadowKept_ ? 0.f : s.shadowStrength,s.shadowSoftness,s.shadowLighting,shadowWarmth_},
         {shadowNight_,depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
         {1.f/w,1.f/h,1.f/shadowMask_.width,1.f/shadowMask_.height},
-        {view_._21,view_._22,view_._23,s.shadowLighting>0 ? s.shadowLightDistance : 0.f}
+        {view_._21,view_._22,view_._23,s.shadowLighting>0 ? s.shadowLightDistance : 0.f},
+        {history,.5f*world.size*world.pitch,.5f*actors.size*actors.pitch,0}
     };
     device_->SetPixelShaderConstantF(90,world.rows[0],3);
     device_->SetPixelShaderConstantF(93,actors.rows[0],3);
@@ -520,6 +558,8 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
     if (!pass(shadowMask_,shadowVisibilityPS_,world.ready ? world.target.texture.p : nullptr,
               depth_.texture(),actors.ready ? actors.target.texture.p : nullptr) ||
         !pass(shadowOutput_,shadowResolvePS_,input,depth_.texture(),shadowMask_.texture)) return input;
+    if (record)
+        prev = {view_,projection_,viewport_,sceneryFrame_,skyMinutes_,world.pitch,s.shadowSoftness,s.shadowWorldLength,now};
     shadowApplied_ = true;
     return shadowOutput_.texture;
 }

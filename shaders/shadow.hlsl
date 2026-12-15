@@ -40,6 +40,7 @@ float4 ShadowCastPS(Caster i):COLOR0 {
 
 sampler2D ZBuffer : register(s1);
 sampler2D Extra : register(s2);
+sampler2D PreviousMask : register(s4);
 sampler2D GrassCoverage : register(s8);
 float4 GrassSettings : register(c2); // same mask flag as the scene composite
 float4 WorldRows[3] : register(c90);
@@ -51,6 +52,7 @@ float4 Control : register(c99); // density, softness, sky tint, warmth
 float4 Lights : register(c100); // night blend, depth quantization, world ready, actor ready
 float4 Texels : register(c101); // screen texel, mask texel
 float4 Vertical : register(c102); // view-space up, lighting distance
+float4 History : register(c103); // history weight, world and actor radii
 float DepthAt(float2 uv) {
     float z=tex2Dlod(ZBuffer,float4(uv,0,0)).r;
     return z>=1 ? 2048 : Camera.w/min(-.000001,z-Camera.z);
@@ -83,15 +85,16 @@ float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
     float edge=max(abs(q.x),abs(q.y));
     if(edge>=.99 || q.z<=0 || q.z>=1)return 0;
     // DX9 rasterizes on integer pixel centers. Texture taps use half-integers.
-    float scale=.5*length(x.xyz);
-    float2 center=.5+float2(.5,-.5)*q.xy+.5*pitch*scale;
-    float2 slope=float2(dot(normal,normalize(x.xyz)),-dot(normal,normalize(y.xyz)));
+    float radius=actor ? History.z : History.y;
+    float texel=.5*pitch/radius;
+    float2 center=.5+float2(.5,-.5)*q.xy+.5*texel;
+    float2 slope=float2(dot(normal,x.xyz),-dot(normal,y.xyz))*radius;
     float incidence=-dot(normal,z.xyz)*512;
     // Clamping the denominator to .2 leaves half the slope uncompensated
     // on a receiver with N.L=.1. Use the true plane up to near-parallel light.
     slope*=sign(incidence)/max(.01,abs(incidence));
     float bias=pitch*(.55+.28*length(slope))+.004+min(.06,Lights.y*p.z*p.z);
-    float2 grid=center/(pitch*scale);
+    float2 grid=center/texel;
     // At a displaced tap the receiver moves away from the light by slope*delta.
     // Compensate on the receiver side or the plane casts periodic stripes on itself.
     // Evaluate the same texel centres as the receiver moves. A sliding
@@ -101,9 +104,10 @@ float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
     float shadow=0;
     float grazing=smoothstep(.01,.055,abs(incidence));
     [loop]for(int j=0;j<16;j++) {
-        float2 tap=origin+float2(j%4,j/4);
+        float row=floor(float(j)*.25);
+        float2 tap=origin+float2(float(j)-4*row,row);
         float2 delta=tap-grid;
-        float d=tex2Dlod(map,float4(tap*pitch*scale,0,0)).r;
+        float d=tex2Dlod(map,float4(tap*texel,0,0)).r;
         // Terrain already rejects close contacts. At a crease the reconstructed
         // normal can cross grazing incidence, but a distant blocker still casts.
         float separation=(q.z-abs(d))*512;
@@ -119,6 +123,7 @@ float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
     return shadow*(1-smoothstep(.80,.99,edge));
 }
 float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
+    float2 maskUV=uv;
     // A half-resolution mask straddles four depth texels. Reconstruct the ray
     // through the actual point sample for both the position and the tangents.
     uv=(floor(uv/Texels.xy+.001)+.5)*Texels.xy;
@@ -148,7 +153,15 @@ float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     [branch]if(inShadowRange && Lights.w>.5)
         actors=FilterMap(Extra,p,normal,ActorRows[0],ActorRows[1],ActorRows[2],Coverage.y,Control.y*.85,true);
     float facing=smoothstep(-.46,.65,-512*dot(normal,WorldRows[2].xyz));
-    return float4(max(world,actors),facing,saturate(dot(normal,Vertical.xyz)),p.z);
+    // Use the sign of depth to mark animated coverage. Never accumulate
+    // an actor, its previous footprint or a newly revealed receiver.
+    [branch]if(History.x>0 && actors==0 && inShadowRange) {
+        float4 prior=tex2Dlod(PreviousMask,float4(maskUV,0,0));
+        // Some DX9 devices truncate rather than round the FP16 depth.
+        if(abs(prior.w-p.z)<max(.003,p.z*.0011))
+            world=lerp(world,prior.x,History.x);
+    }
+    return float4(max(world,actors),facing,saturate(dot(normal,Vertical.xyz)),actors>0 ? -p.z : p.z);
 }
 float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     float4 base=tex2Dlod(Source,float4(uv,0,0));
@@ -179,7 +192,7 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
         float f=i/12.;
         float2 delta=Texels.zw*rot*radius*f;
         float4 tap=tex2Dlod(Extra,float4(uv+delta,0,0));
-        float3 w=exp2(-abs(p.z-tap.w)*rejection*float3(8,5,5)-float3(10,1.8,1.8)*f*f);
+        float3 w=exp2(-abs(p.z-abs(tap.w))*rejection*float3(8,5,5)-float3(10,1.8,1.8)*f*f);
         sum+=w*tap.xyz;weight+=w;
         rot=float2(-.73736888*rot.x-.67549029*rot.y,.67549029*rot.x-.73736888*rot.y);
     }

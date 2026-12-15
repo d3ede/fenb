@@ -2265,6 +2265,71 @@ int main(int argc, char **argv) {
             cameraYaw=shadowSlope=0;
             surfaceVerticesReady=false;
             selfShadow=false;
+            // A thin post at Flaris coordinates, viewed from a fixed camera.
+            // Advance one game second at a time around 18:06. Tiny changes
+            // in sun direction must not resample the whole silhouette.
+            {
+                const auto initial=settings;
+                const float post[][8]={{1.8f,0,1,0,0,-1,0,0},{2.2f,0,1,0,0,-1,1,0},{1.8f,3,1,0,0,-1,0,1},
+                                      {1.8f,3,1,0,0,-1,0,1},{2.2f,0,1,0,0,-1,1,0},{2.2f,3,1,0,0,-1,1,1}};
+                Com<IDirect3DVertexBuffer9> pole;
+                CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(post),D3DUSAGE_WRITEONLY,0x112,D3DPOOL_MANAGED,pole.out(),nullptr)));
+                CHECK(SUCCEEDED(pole->Lock(0,0,&vertices,0)));
+                memcpy(vertices,post,sizeof(post));
+                pole->Unlock();
+                std::swap(mirrorWall.p,pole.p);
+                sceneOffset={6994,100,3263};
+                cameraOrbit=true;
+                settings.timeOverride=false;
+                settings.shadowDistance=60;
+                settings.shadowSoftness=.78f;
+                settings.shadowStrength=.95f;
+                settings.shadowLighting=0;
+                for(bool detailed:{false,true}) {
+                    settings.shadowDetailed=detailed;
+                    clockMinutes=1086;
+                    settings.shadowFX=false;
+                    CHECK(render());const auto plain=Read(d);
+                    settings.shadowFX=true;
+                    CHECK(render());auto prev=Read(d);
+                    CHECK(plain.size()==W*H && prev.size()==plain.size());
+                    // An attached mesh must enter and leave immediately,
+                    // even while the scenery mask has a valid history.
+                    attachmentCaster=true;
+                    CHECK(render() && SceneFXFixture::actorReady(fx.sceneFX()));
+                    CHECK(ColorDifference(prev,Read(d))>10);
+                    attachmentCaster=false;
+                    CHECK(render() && ColorDifference(prev,Read(d))==0);
+                    unsigned covered=0,jumps=0,total=0,peak=0;
+                    for(UINT i=0;i<W*H;++i)covered+=Luma(plain[i])-Luma(prev[i])>12;
+                    for(int step=1;step<=48;++step) {
+                        clockMinutes=1086+step/60.f;
+                        CHECK(render());auto frame=Read(d);
+                        CHECK(frame.size()==prev.size());
+                        for(UINT i=0;i<W*H;++i) {
+                            const unsigned change=std::abs(Luma(frame[i])-Luma(prev[i]));
+                            jumps+=change>8;
+                            peak=std::max(peak,change);
+                            total+=change;
+                        }
+                        prev.swap(frame);
+                    }
+                    printf("ShadowFX moving sun: detailed=%d coverage=%u jumps=%u total=%u peak=%u\n",
+                           int(detailed),covered,jumps,total,peak);
+                    CHECK(covered>100 && jumps<covered && total<covered*55);
+                    cameraYaw=.14f;
+                    CHECK(render());const auto turned=Read(d);
+                    settings.timeOverride=settings.freezeTime=true;
+                    CHECK(render() && ColorDifference(turned,Read(d))==0);
+                    settings.timeOverride=false;
+                    cameraYaw=0;
+                }
+                std::swap(mirrorWall.p,pole.p);
+                sceneOffset={};
+                cameraOrbit=false;
+                clockMinutes=-1;
+                settings=initial;
+            }
             planeOnly=false;
             settings=saved;
         }

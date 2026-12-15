@@ -112,6 +112,8 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     if (worldKey != sceneryWorld_ || flaris != flaris_ || (!backbufferClear && !shadowFrame_))
         clearShadowScenery();
     if (worldKey != sceneryWorld_) {
+        for (auto &map : shadows_) map.phaseValid = false;
+        shadowHistory_ = {};
         cachedBulbs_ = 0;
         memset(sources_, 0, sizeof(sources_));
         sourceOriginValid_ = false;
@@ -282,7 +284,7 @@ size_t SceneFX::bytes() const {
         n += t.bytes();
     for (auto &t : emitterPosition_)
         n += t.bytes();
-    n += shadowMask_.bytes() + shadowOutput_.bytes();
+    n += shadowMask_.bytes() + shadowOutput_.bytes() + previousMask_.bytes();
     for (const auto &map : shadows_) n += map.target.bytes() + (map.depth.p ? size_t(map.size)*map.size*4 : 0);
     n += terrainCloudArtBytes_;
     if (surfaceMaskDepth_.p) n += size_t(surfaceMask_.width) * surfaceMask_.height * 4;
@@ -528,6 +530,8 @@ bool SceneFX::pass(Target &t, IDirect3DPixelShader9 *ps, IDirect3DTexture9 *imag
         FAILED(device_->SetPixelShader(ps)) || FAILED(device_->SetTexture(0, image)) ||
         FAILED(device_->SetTexture(1, depth)) || FAILED(device_->SetTexture(2, mask)))
         return false;
+    if (ps == shadowVisibilityPS_.p && previousMask_.texture.p &&
+        FAILED(device_->SetTexture(4, previousMask_.texture))) return false;
     if (ps == surfacePS_.p && mirrorReady_ &&
         (FAILED(device_->SetTexture(3, mirrorColor_.texture)) ||
          FAILED(device_->SetTexture(4, mirrorPlane_.texture)))) return false;

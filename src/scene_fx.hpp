@@ -68,6 +68,9 @@ class SceneFX {
         Com<IDirect3DSurface9> depth;
         float rows[3][4]{};
         double worldRows[3][4]{};
+        double phase[2]{};
+        float lastEye[3]{};
+        bool phaseValid = false;
         float pitch = 0;
         UINT size = 0, draws = 0, triangles = 0;
         bool ready = false;
@@ -83,7 +86,14 @@ class SceneFX {
     void finishShadowGroup();
     void recoverShadowCasters();
     ShadowMap shadows_[2]; // scenery and animated meshes
-    Target shadowMask_, shadowOutput_;
+    Target shadowMask_, shadowOutput_, previousMask_;
+    struct ShadowHistory {
+        D3DMATRIX view{}, projection{};
+        D3DVIEWPORT9 viewport{};
+        unsigned frame = 0;
+        float minute = -1, pitch = 0, softness = 0, length = 0;
+        ULONGLONG tick = 0;
+    } shadowHistory_;
     Com<IDirect3DVertexShader9> shadowRigidVS_, shadowSkinVS_;
     Com<IDirect3DPixelShader9> shadowCastPS_, shadowVisibilityPS_, shadowResolvePS_;
     bool shadowFrame_ = false, shadowFailed_ = false;
