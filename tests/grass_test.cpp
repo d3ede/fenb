@@ -1146,6 +1146,15 @@ int main(int argc,char **argv){
         GrassFXFixture::swapSnowProgram(grass,probe);std::swap(art.p,brown.p);
         size_t samples=0,changed=0;
         for(size_t i=0;i<mask.size();++i)if((mask[i]&0xffffff)==0xff00ff){
+            // MSAA can resolve a different mix of overlapping banks at the
+            // silhouette. Require a fully covered 3x3 interior in that mode.
+            if(msaa){
+                if(i<Width||i+Width>=mask.size()||i%Width==0||i%Width==Width-1)continue;
+                bool interior=true;
+                for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
+                    interior&=(mask[i+y*int(Width)+x]&0xffffff)==0xff00ff;
+                if(!interior)continue;
+            }
             ++samples;unsigned difference=0;
             for(unsigned shift:{0u,8u,16u})difference=std::max(difference,unsigned(std::abs(int((overBrown[i]>>shift)&255)-int((repeatedDrifts[i]>>shift)&255))));
             changed+=difference>6;
@@ -1237,8 +1246,8 @@ int main(int argc,char **argv){
                 clip(shape.x-.16);
                 float2 uv=.5+(world.xz-Map.xy)*float2(1,-1)/(2*Map.z);
                 float4 surface=tex2D(Ground,uv);clip(surface.b-.8);
-                float error=abs(world.y-shape.x-.018-surface.r);
-                return error>.4?float4(1,0,1,1):float4(0,1,0,1);
+                float error=abs(world.y-shape.x-surface.r);
+                return error>.18||shape.w<.9999||abs(world.x)<1.8?float4(1,0,1,1):float4(0,1,0,1);
             })";
         const auto compiler=LoadLibraryExW(L"d3dcompiler_47.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);CHECK(compiler);
         const auto compile=reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(compiler,"D3DCompile"));CHECK(compile);
@@ -1248,6 +1257,9 @@ int main(int argc,char **argv){
         CHECK(SUCCEEDED(d->CreatePixelShader(static_cast<const DWORD *>(code->GetBufferPointer()),probe.out())));
         code.out();errors.out();FreeLibrary(compiler);
         GrassFXFixture::swapSnowProgram(grass,probe);
+        // The road spans x = +/-1.5. Thick snow must taper before the
+        // paving boundary even when the pixel shader does no masking.
+        road=paving=maskOnly=true;
         for(float tilt:{.45f,-.45f}){
             Tilt=tilt;
             for(auto &v:vertices){v.y=Ground(v.x,v.z);const float nx=-.45f*.19f*std::cos(v.x*.19f)-Tilt,nz=.25f*.23f*std::sin(v.z*.23f);
@@ -1258,12 +1270,11 @@ int main(int argc,char **argv){
             for(DWORD px:measured){const auto r=(px>>16)&255,g=(px>>8)&255,b=px&255;
                 valid+=g>200&&r<30&&b<30;floating+=r>200&&b>200&&g<30;}
             printf("Broad snow hillside: tilt=%.2f grounded=%zu floating=%zu\n",tilt,valid,floating);
-            // The finite test field's outer triangle edge can interpolate across
-            // a cleared texel. Keep that fringe below 0.05% of the image.
-            if(floating>=measured.size()/2000)CHECK(Save(measured,L"artifacts/adaptive-snow/hillside-probe.png"));
-            CHECK(valid>1000&&floating<measured.size()/2000);
+            if(floating)CHECK(Save(measured,L"artifacts/adaptive-snow/hillside-probe.png"));
+            CHECK(valid>1000&&floating==0);
         }
         GrassFXFixture::swapSnowProgram(grass,probe);
+        road=paving=maskOnly=false;
         Tilt=0;for(auto &v:vertices){v.y=Ground(v.x,v.z);const float nx=-.45f*.19f*std::cos(v.x*.19f),nz=.25f*.23f*std::sin(v.z*.23f);
             const float length=std::sqrt(nx*nx+nz*nz+1);v.nx=nx/length;v.ny=1/length;v.nz=nz/length;}
         CHECK(SUCCEEDED(vb->Lock(0,0,&data,0)));memcpy(data,vertices.data(),vertices.size()*sizeof(Vertex));CHECK(SUCCEEDED(vb->Unlock()));

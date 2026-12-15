@@ -262,7 +262,7 @@ struct DriftInput {
 struct DriftOutput {
     float4 position:POSITION;
     float3 world:TEXCOORD0;
-    float4 shape:TEXCOORD1; // height, distance fade, fog factor, compression
+    float4 shape:TEXCOORD1; // height, distance fade, fog factor, terrain validity
     float3 normal:TEXCOORD2;
 };
 
@@ -308,10 +308,31 @@ float DriftReceiver(float4 surface,float contact,float depth) {
     return coverage*smoothstep(depth+.08,depth+.38,height);
 }
 
-float DriftReach(float2 world,float depth) {
-    float2 uv=DriftUV(world);
-    float4 surface=tex2Dlod(Ground,float4(uv,0,0));
-    return lerp(.58,1,DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth));
+// Roll the bank down over several mesh cells before reaching a cut in
+// the terrain. Compare heights locally so a long continuous hill still fits.
+float DriftSupport(float2 uv,float height,float depth) {
+    // Measure to fixed sample centers. Moving a ring of point samples
+    // with the vertex would snap the entire rim by one cell at a time.
+    float texel=2*Map.z/Map.w;
+    float stride=max(1,floor(.68/texel+.5));
+    float2 p=uv*Map.w-.5;
+    float2 offset=round(Map.xy*float2(1,-1)/texel);
+    float2 base=floor((p+offset)/stride+.5)*stride-offset;
+    float nearest=6.25;
+    [loop] for(int j=0;j<25;++j){
+        float row=floor(j*.2);
+        float2 samplePoint=base+(float2(j-5*row,row)-2)*stride;
+        float2 delta=(samplePoint-p)/stride;
+        float d2=dot(delta,delta);
+        float2 at=(samplePoint+.5)/Map.w;
+        float4 ground=tex2Dlod(Ground,float4(at,0,0));
+        float receive=DriftReceiver(ground,tex2Dlod(Contacts,float4(at,0,0)).r,depth);
+        float distance=max(texel,sqrt(d2)*stride*texel);
+        receive*=step(abs(ground.r-height),distance);
+        nearest=min(nearest,d2+6.25*receive);
+    }
+    // Leave the full bilinear footprint clear of the last supported vertex.
+    return smoothstep(max(1,1.45/stride),2.5,sqrt(nearest));
 }
 
 float4 DriftSurface(float2 uv,out float2 terrainSlope) {
@@ -319,15 +340,12 @@ float4 DriftSurface(float2 uv,out float2 terrainSlope) {
     float4 v0=tex2Dlod(Ground,float4(a,0,0)),v1=tex2Dlod(Ground,float4(a+float2(b.x,0),0,0));
     float4 v2=tex2Dlod(Ground,float4(a+float2(0,b.y),0,0)),v3=tex2Dlod(Ground,float4(a+b,0,0));
     float4 value=lerp(lerp(v0,v1,f.x),lerp(v2,v3,f.x),f.y);
-    float4 valid=step(.76,float4(v0.b,v1.b,v2.b,v3.b));
-    float4 weights=float4(1-f.x,f.x,1-f.x,f.x)*float4(1-f.y,1-f.y,f.y,f.y)*valid;
-    value.r=dot(float4(v0.r,v1.r,v2.r,v3.r),weights)/max(.0001,dot(weights,1));
     value.g=min(min(v0.g,v1.g),min(v2.g,v3.g));
     // Let boundary vertices return to the ground before the pixel mask cuts
     // missing terrain. The four height samples also supply its real slope.
     value.b=min(min(v0.b,v1.b),min(v2.b,v3.b));
     float high=max(max(v0.r,v1.r),max(v2.r,v3.r)),low=min(min(v0.r,v1.r),min(v2.r,v3.r));
-    if(high-low>max(.4,16*Map.z/Map.w))value.b=0;
+    if(high-low>3*Map.z/Map.w)value.b=0;
     terrainSlope=float2(lerp(v1.r-v0.r,v3.r-v2.r,f.y),lerp(v0.r-v2.r,v1.r-v3.r,f.x))*Map.w/(2*Map.z);
     terrainSlope=clamp(terrainSlope,-2,2);
     return value;
@@ -352,9 +370,7 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float2 axes=lerp(float2(1.7+2.25*size,1.0+1.45*Hash(cell+6.7)),
                      float2(6.5+7.5*size,4.5+6.0*Hash(cell+6.7)),GroundControl.y);
     float2 width=axes.x*float2(cs,sn),lengthwise=axes.y*float2(-sn,cs);
-    float2 reach=float2(DriftReach(origin+width*sign(i.position.x)*.79,.18),
-                        DriftReach(origin+lengthwise*sign(i.position.y)*.79,.18));
-    float2 local=i.position*reach;
+    float2 local=i.position;
     float2 world=origin+local.x*width+local.y*lengthwise;
     float2 uv=DriftUV(world);
     float2 terrainSlope;
@@ -365,7 +381,10 @@ DriftOutput SnowDriftVS(DriftInput i) {
     float fade=1-smoothstep(DriftGrid.y*.78,DriftGrid.y,distance);
     float3 profile=DriftProfile(i.position,seed);
     float depth=peak*profile.x*fade;
-    depth*=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
+    float support=DriftReceiver(surface,tex2Dlod(Contacts,float4(uv,0,0)).r,depth);
+    [branch] if(depth*support>0)support=min(support,DriftSupport(uv,surface.r,depth));
+    support*=1-smoothstep(.94,1.15,max(abs(local.x),abs(local.y)));
+    depth*=support;
     float2 pressureSlope;
     float pressure=DriftPressure(world,pressureSlope);
     float unpressedDepth=depth;
@@ -374,11 +393,11 @@ DriftOutput SnowDriftVS(DriftInput i) {
     // Local sample continuity above, rather than distance from the origin's
     // height, decides whether the terrain is usable.
     float floorY=surface.r;
-    o.world=float3(world.x,floorY+.018+depth,world.y);
+    o.world=float3(world.x,floorY+depth,world.y);
     o.position=mul(float4(o.world,1),ViewProjection);
-    o.shape=float4(depth,fade,FogFactor(o.world),pressure);
+    o.shape=float4(depth,fade,FogFactor(o.world),step(.76,surface.b));
 
-    float2 gradient=peak*profile.yz/axes;
+    float2 gradient=peak*profile.yz*fade*support/axes;
     float2 bankSlope=float2(gradient.x*cs-gradient.y*sn,gradient.x*sn+gradient.y*cs);
     float2 slope=terrainSlope+bankSlope*(1-SnowPressure.w*pressure)-unpressedDepth*SnowPressure.w*pressureSlope;
     o.normal=float3(-slope.x,1,-slope.y);
@@ -391,10 +410,11 @@ float4 SnowDriftPS(DriftOutput i):COLOR0 {
     float depth=i.shape.x;
     clip(min(uv,1-uv));
     // Discard fragments which interpolate across a discontinuity in the terrain map.
-    clip(max(.32,3*Map.z/Map.w)-abs(surface.r-(i.world.y-depth-.018)));
+    clip(i.shape.w-.9999);
+    float error=abs(surface.r-(i.world.y-depth));
     float receiver=DriftReceiver(surface,tex2D(Contacts,uv).r,depth);
-    float alpha=smoothstep(.018,.155,depth)*receiver*i.shape.y;
-    clip(alpha-.055);
+    float alpha=smoothstep(0,.14,depth)*receiver*i.shape.y*(1-smoothstep(.035,.12,error));
+    clip(alpha-.01);
     float grains=Hash(floor(i.world.xz*14))-.5;
     float softness=Hash(floor(i.world.xz*3.4))-.5;
     float grainFade=1-saturate(max(length(ddx(i.world.xz)),length(ddy(i.world.xz)))*12);
