@@ -165,12 +165,35 @@ static bool finish(IDirect3DDevice9 *device) {
     saved->Apply();
     return ok;
 }
+
+// An RHW draw is not a permanent end-of-world marker. Only resume for
+// geometry from the flight camera, never a portrait or inventory preview.
+static bool resumesScene(IDirect3DDevice9 *device,IDirect3DSurface9 *back,const flycam::Flight &flight) {
+    DWORD fvf=0,depth=0;
+    if(FAILED(device->GetFVF(&fvf))||(fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW||
+       FAILED(device->GetRenderState(D3DRS_ZENABLE,&depth))||!depth)return false;
+    D3DMATRIX projection{},view{};
+    D3DVIEWPORT9 vp{};
+    D3DSURFACE_DESC info{};
+    if(FAILED(device->GetTransform(D3DTS_PROJECTION,&projection))||
+       std::abs(projection._34-1)>.001f||std::abs(projection._44)>.001f||
+       FAILED(device->GetViewport(&vp))||vp.X||vp.Y||FAILED(back->GetDesc(&info))||
+       vp.Width!=info.Width||vp.Height!=info.Height||
+       FAILED(device->GetTransform(D3DTS_VIEW,&view)))return false;
+    const auto camera=flight.viewMatrix(false);
+    for(int row=0;row<4;++row)for(int col=0;col<4;++col)
+        if(std::abs(view.m[row][col]-camera.m[row][col])>.001f)return false;
+    return fvf!=0x112||!marker(device);
+}
+
 bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
     if(!active||ending)return false;
-    if(flight.invisible && (!indexed||!up||draw.indices) && equipmentDraw(draw)) {
+    auto skip=[&] {
+        // Match DrawPrimitiveUP / DrawIndexedPrimitiveUP binding side effects.
         if(up){device->SetStreamSource(0,nullptr,0,0);if(indexed)device->SetIndices(nullptr);}
         return true;
-    }
+    };
+    if(flight.invisible && (!indexed||!up||draw.indices) && equipmentDraw(draw))return skip();
     if(!flight.clean)return false;
     DWORD depth=0,write=0,fvf=0;
     bool arrow=false,overlay=false;
@@ -183,6 +206,13 @@ bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
     Com<IDirect3DSurface9> target,back;
     if(FAILED(device->GetRenderTarget(0,target.out()))||
        FAILED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out()))||target.p!=back.p)return false;
+    if(hud&&resumesScene(device,back,flight)) {
+        // Restoring the terrain-only copy at Present would erase later objects.
+        // The next HUD pass will take a fresh copy including those objects.
+        hud=validCapture=false;
+        world=true;
+        return false;
+    }
     if(!hud) {
         if(!world&&!overlay&&!arrow) {
             D3DMATRIX projection{};
@@ -191,10 +221,7 @@ bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
                std::abs(projection._34-1)<.001f&&std::abs(projection._44)<.001f)world=true;
             return false;
         }
-        if(arrow) {
-            if(up){device->SetStreamSource(0,nullptr,0,0);if(indexed)device->SetIndices(nullptr);}
-            return true;
-        }
+        if(arrow)return skip();
         if(FAILED(device->GetRenderState(D3DRS_COLORWRITEENABLE,&write))||!(write&7))return false;
         Com<IDirect3DVertexShader9> shader;
         if(FAILED(device->GetVertexShader(shader.out()))||shader.p)return false;
@@ -209,6 +236,9 @@ bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
                FAILED(device->GetRenderState(D3DRS_DESTBLEND,&dst))||dst!=D3DBLEND_INVSRCALPHA||
                FAILED(device->GetTexture(0,texture.out()))||!texture.p)return false;
         }
+        // Depth-tested labels can be interleaved with world geometry. Drop
+        // just this draw without taking a full-size copy for every label.
+        if(world&&depth)return skip();
         hud=true;
         D3DSURFACE_DESC info{};
         if(finish(device)&&SUCCEEDED(back->GetDesc(&info))) {
@@ -219,8 +249,7 @@ bool Runtime::hideDraw(bool up,bool indexed,ParticleDraw draw) {
     }
     // Keep pre-Present screenshots clean too. The snapshot also covers late
     // overlays drawn via another device path before our Present callback.
-    if(up){device->SetStreamSource(0,nullptr,0,0);if(indexed)device->SetIndices(nullptr);}
-    return true;
+    return skip();
 }
 
 void Runtime::show() {

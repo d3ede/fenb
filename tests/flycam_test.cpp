@@ -168,6 +168,90 @@ static void elementalLayers(IDirect3DDevice9 *d,Runtime *r,const D3DMATRIX &hand
     fclose(list);assert(tested);
     printf("PASS %u elemental textures, native fans, ribbons and foreign actors\n",tested);
 }
+// A screen-space pass can split terrain from buildings and actors. Exercise
+// both a depth-tested icon and an ordinary RHW draw, then a late UI preview.
+static void splitWorld(IDirect3DDevice9 *d,Runtime *r) {
+    const auto savedFlight=r->flight;
+    r->flight.eye={7113,183,3212};
+    r->flight.yaw=.31f;r->flight.pitch=-.22f;
+    const auto camera=r->flight.viewMatrix(false);
+    D3DMATRIX identity{};identity._11=identity._22=identity._33=identity._44=1;
+    auto placement=identity;
+    placement._41=r->flight.eye.x;placement._42=r->flight.eye.y;placement._43=r->flight.eye.z;
+    struct Vertex {float x,y,z;DWORD color;};
+    constexpr DWORD red=0xffea2416,blue=0xff2233bb,green=0xff18ed28;
+    const Vertex terrain[]={{-20,20,8,blue},{20,20,8,blue},{-20,-20,8,blue},{20,-20,8,blue}};
+    const Vertex building[]={{-8,8,4,red},{8,8,4,red},{-8,-8,4,red},{8,-8,4,red}};
+    Com<IDirect3DTexture9> icon;
+    assert(SUCCEEDED(d->CreateTexture(32,32,1,0,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,icon.out(),nullptr)));
+    auto screen=[&](bool depth) {
+        d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+        d->SetTexture(0,icon);
+        d->SetRenderState(D3DRS_ZENABLE,depth);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+        d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+        d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE);
+        d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+        d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+        d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+        d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+        struct UI {float x,y,z,w;DWORD color;float u,v;};
+        const UI quad[]={{-1,-1,0,1,green,0,0},{32,-1,0,1,green,1,0},
+                         {-1,32,0,1,green,0,1},{32,32,0,1,green,1,1}};
+        assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(UI))));
+    };
+    auto geometry=[&] {
+        d->SetTexture(0,nullptr);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+        d->SetRenderState(D3DRS_ZENABLE,TRUE);
+        d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+        d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE);
+    };
+    d->SetTransform(D3DTS_WORLD,&placement);
+    for(bool drawTerrain:{false,true})for(bool depth:{false,true}) {
+        d->SetTransform(D3DTS_VIEW,&camera);
+        assert(SUCCEEDED(d->BeginScene()));
+        d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff29374b,1,0);
+        if(drawTerrain) {
+            geometry();
+            assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,terrain,sizeof(Vertex))));
+        }
+        assert(r->world==drawTerrain);
+        screen(depth);
+        if(drawTerrain&&depth)assert(!r->hud&&!r->validCapture);
+        geometry();
+        assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,building,sizeof(Vertex))));
+        assert(!r->hud&&!r->validCapture);
+        screen(false);
+        assert(r->hud&&r->validCapture);
+        geometry();
+        D3DVIEWPORT9 full{},portrait{0,0,96,96,0,1};
+        d->GetViewport(&full);d->SetViewport(&portrait);
+        assert(r->hideDraw(false,true)&&r->validCapture);
+        d->SetViewport(&full);
+        d->SetTransform(D3DTS_VIEW,&identity);
+        assert(r->hideDraw(false,true)&&r->validCapture);
+        assert(SUCCEEDED(d->EndScene()));
+        auto visible=sample(d,nullptr);
+        assert((visible>>16)>((visible>>8)&255)&&(visible>>16)>(visible&255));
+        r->device->Clear(0,nullptr,D3DCLEAR_TARGET,0xff123456,1,0);
+        r->restore();
+        assert(sample(d,nullptr)==visible);
+        r->world=r->hud=r->validCapture=false;
+    }
+    // Prove the icon actually covers the sampled pixel with H off.
+    Runtime::input(r->window,WM_KEYDOWN,'H',0,0,DWORD_PTR(r));
+    assert(!r->flight.clean&&SUCCEEDED(d->BeginScene()));
+    screen(false);
+    assert(SUCCEEDED(d->EndScene()));
+    assert(sample(d,nullptr)==(green&0xffffff));
+    Runtime::input(r->window,WM_KEYDOWN,'H',0,0,DWORD_PTR(r));
+    assert(r->flight.clean);
+    geometry();
+    r->flight=savedFlight;
+    d->SetTransform(D3DTS_WORLD,&identity);
+    puts("PASS clean frame retains late world geometry, hides labels and excludes UI previews");
+}
 static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     HWND w=CreateWindowW(L"STATIC",L"FlyCam",WS_OVERLAPPEDWINDOW,0,0,800,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     assert(w);
@@ -343,6 +427,7 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
         d->SetTransform(D3DTS_WORLD,&identity);d->SetTexture(0,nullptr);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);game.detach();game.player=nullptr;
     }
+    splitWorld(d,r);
     assert(SUCCEEDED(d->BeginScene()));
     d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff29374b,1,0);
     // The first buff icon can be submitted without terrain, even when
