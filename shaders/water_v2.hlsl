@@ -36,7 +36,7 @@ float4 reflectedSample(float2 coord, float3 view, float height, float3 light, fl
     return lerp(float4(hit.rgb+sky*(1-hit.a),hit.a),float4(geom.rgb,1),geom.a);
 }
 
-float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pixel,bool ocean) {
+float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pixel,float4 raster,bool ocean) {
     float t=EyeTime.w*Sun.w;
     float3 world=relative+EyeTime.xyz;
     // Unknown maps use complementary passes for DuAhplan's level 109 tiles.
@@ -45,7 +45,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
     float2 p=world.xz*Surface.y;
     float2 footprintXY=max(abs(ddx(p)),abs(ddy(p)));
     float footprint=max(footprintXY.x,footprintXY.y)*1.414214;
-    float3 viewPosition=mul(float4(relative,0),View).xyz;
+    float3 viewPosition=raster.xyz;
     float3 v=normalize(-relative);
     float3 geometric=cross(ddx(relative),ddy(relative));
     geometric=normalize(geometric+float3(0,.00000001,0));
@@ -64,10 +64,16 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
     // Attenuate subpixel ripples at distance instead of letting specular highlights shimmer.
     float rippleFade=rcp(1+footprint*footprint*6);
     float2 screenUV=(pixel+.5)*Screen.xy;
-    float path=3,shore=1;
+    float path=3,shore=1,contact=1;
+    // Trace.w includes two depth codes and the inverse projection scale.
+    float uncertainty=Trace.w*raster.z*raster.z;
     if(Optics.x>.5){
-        float floorZ=DepthZ(screenUV);
-        path=clamp((floorZ-viewPosition.z)*length(viewPosition)/max(.1,viewPosition.z),0,80);
+        float bottom=tex2Dlod(SceneDepth,float4(screenUV,0,0)).r;
+        float gap=((bottom-1)*raster.z-raster.w)/max(.000001,Camera.z-bottom);
+        path=clamp(gap*length(viewPosition)/raster.z,0,80);
+        // A single depth step on a distant bank can span the whole crest.
+        // Approach full contrast gradually instead of crossing a hard cutoff.
+        contact=path/(path+uncertainty);
         shore=.2+.8*smoothstep(0,max(Optics.z,fwidth(path)*2),path);
     }
     float macroFacing=saturate(abs(dot(geometric,v)));
@@ -122,9 +128,9 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         base+=float3(.078,.092,.098)*illumination*visibility*surface*(caustic-.19)*saturate(.62+.48*second.y);
         float reach=.059+.033*wind.x+.036*first.y+.016*fine.x;
         float delta=(vertical-reach)*30;
-        float lace=exp2(-delta*delta)*(.68+.18*wind.y+.23*second.x);
+        float lace=exp2(-delta*delta)*(.68+.18*wind.y+.23*second.x)*rcp(1+30*uncertainty);
         base=lerp(base,illumination*float3(.965,.961,.885),saturate(lace*1.14)*surface*(1-smoothstep(.05,.24,footprint)));
-        base=lerp(through,base,smoothstep(0,.034,vertical));
+        base=lerp(through,base,smoothstep(0,.034,vertical)*contact);
         float3 h=normalize(v+GlintDirection.xyz);
         float spec=.23*pow(saturate(dot(n,h)),340)*Sun.x*GlintDirection.w;
         base+=LightColor.rgb*spec*shore*surface;
@@ -163,7 +169,7 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float sceneryWeight=.19+.58*broad+.19*surfaceF;
         float reflectionWeight=lerp(skyWeight,sceneryWeight,reflected.a)*edge*surface;
         float3 sky=scene;sky.g+=warmth*.28*max(0,sky.r-sky.g);
-        float3 base=body;
+        float3 base,bedColor;
         {
             float2 offset=slope*float2(.009,-.017)*Screen.w*rippleFade*shore*surface;
             float2 sampleUV=clamp(screenUV+offset,Screen.xy,1-Screen.xy);
@@ -173,13 +179,13 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
                 if(sampleZ<viewPosition.z+.01 || dot(samplePosition-viewPosition,planeNormal)>.03)sampleUV=screenUV;
             }
             float3 through=tex2D(SceneColor,sampleUV).rgb;
+            bedColor=through;
             if(Subsurface.x>.5){
                 float3 focused=(tex2D(CausticField,sampleUV).rgb-128/255.0)*8;
                 through*=max(0,1+focused*(saturate(path*4)/(1+path*.1))*shore*surface);
             }
             {
-                // The original mesh/cutout defines coverage, even on almost coplanar sand flats.
-                // Minimum optical presence belongs to the surface, not to reconstructed floor depth.
+                // Preserve the original mesh and alpha cutout at the shore.
                 float opticalDepth=(vertical*.143+min(path,5)*.029)*Subsurface.y;
                 float3 transmission=exp(-float3(1.21,.93,.84)*opticalDepth);
                 base=through*transmission+body*(1-transmission);
@@ -206,21 +212,21 @@ float4 shadeWater(float2 uv,float3 relative,float3 normal,float4 color,float2 pi
         float coverage=rcp(1+6*fwidth(vertical));
         float delta=(vertical*13.33-(.95+.61*swell.y))*coverage;
         float foam=exp2(-delta*delta)*(.34+.24*swell.x);
-        foam*=saturate(vertical*22)*surface*rippleFade*coverage;
+        foam*=saturate(vertical*22)*surface*rippleFade*coverage*rcp(1+18*uncertainty);
         base=lerp(base,float3(.93,.95,.94)*illumination,foam);
         float3 h=normalize(v+GlintDirection.xyz);
         float spec=.26*pow(saturate(dot(n,h)),lerp(64,320,Sun.y))*Sun.x*GlintDirection.w;
         base+=LightColor.rgb*spec*shore*surface;
         // Surface depth participates in the post pass. No distant bottom bleeding back over the mirror.
         clip(tex.a-.001);
-        return float4(base,tex.a);
+        return float4(lerp(bedColor,base,contact),tex.a);
     }
 }
 
-float4 WaterV2PS(float2 uv:TEXCOORD0,float3 relative:TEXCOORD1,float3 normal:TEXCOORD2,float fogDepth:TEXCOORD3,float4 color:COLOR0,float2 pixel:VPOS):COLOR0 {
-    return shadeWater(uv,relative,normal,color,pixel,false);
+float4 WaterV2PS(float2 uv:TEXCOORD0,float3 relative:TEXCOORD1,float3 normal:TEXCOORD2,float fogDepth:TEXCOORD3,float4 color:COLOR0,float2 pixel:VPOS,float4 raster:TEXCOORD4):COLOR0 {
+    return shadeWater(uv,relative,normal,color,pixel,raster,false);
 }
 
-float4 OceanPS(float2 uv:TEXCOORD0,float3 relative:TEXCOORD1,float3 normal:TEXCOORD2,float fogDepth:TEXCOORD3,float4 color:COLOR0,float2 pixel:VPOS):COLOR0 {
-    return shadeWater(uv,relative,normal,color,pixel,true);
+float4 OceanPS(float2 uv:TEXCOORD0,float3 relative:TEXCOORD1,float3 normal:TEXCOORD2,float fogDepth:TEXCOORD3,float4 color:COLOR0,float2 pixel:VPOS,float4 raster:TEXCOORD4):COLOR0 {
+    return shadeWater(uv,relative,normal,color,pixel,raster,true);
 }

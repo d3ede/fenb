@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
     settings.waterRefraction = .4f;
     float sceneLight = -1;
     float riverTime = -1;
-    float wallSlope = 0;
+    float wallSlope = 0, bankSlope = 0;
     bool foldedWall = false;
     bool wideWall = false;
     bool rampWall = false;
@@ -314,6 +314,7 @@ int main(int argc, char **argv) {
                          {-12, floorY, 60, 0xff827050},
                          {12, floorY, -5, 0xff827050},
                          {12, floorY, 60, 0xff827050}};
+        for(auto &v:floor)v.y-=v.x*bankSlope;
         bake(floor);
         d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, floor, sizeof(Floor));
         Floor object[] = {{-2, 0, 18, 0xffd05028}, {2, 0, 18, 0xffd05028}, {-2, 8, 18+8*wallSlope, 0xffd05028},
@@ -440,6 +441,52 @@ int main(int argc, char **argv) {
         d->EndScene();
         return ok;
     };
+    {
+        const auto oldView=view, oldProjection=projection;
+        const auto beforeFlight=settings;
+        settings.waterV2=true;settings.water=false;
+        // Match the projected pixel size of a 1080p flight in the smaller test target.
+        projection._11=1920*.99f/Width;projection._22=1080*1.76f/Height;
+        projection._33=512.f/511.9f;projection._43=-.1f*projection._33;
+        riverTime=12;
+        bakedScene=true;
+        bankSlope=.115f;
+        for(unsigned world:{1u,3u})for(float range:{30.f,85.f,150.f}) {
+            waterWorld=world;
+            view._22=.6f;view._23=-.8f;view._32=.8f;view._33=.6f;
+            view._42=-12*view._32;
+            std::vector<DWORD> previous;
+            unsigned total=0,jumps=0,peak=0,samples=0,white=0,wet=0;
+            for(int step=0;step<24;++step) {
+                // Dolly along the optical axis. The shoreline stays at x=Width/2.
+                view._43=range+step*.023f-12*view._33;
+                CHECK(render(0,false,true));
+                auto frame=ReadFrame(d);
+                CHECK(frame.size()==Width*Height);
+                for(int y=Height/2-9;y<=Height/2+9;++y)for(int x=0;x<11;++x) {
+                    const auto i=y*Width+Width/2+x;
+                    white+=int(frame[i]&255)>125;
+                    wet+=Difference(frame[i],frame[i-6-x])>18;
+                    if(!previous.empty()) {
+                        const unsigned jump=std::abs(int(frame[i]&255)-int(previous[i]&255));
+                        total+=jump;
+                        peak=std::max(peak,jump);
+                        jumps+=jump>10;
+                        ++samples;
+                    }
+                }
+                previous.swap(frame);
+            }
+            printf("Flight world=%u range=%.0f >10=%u/%u avg=%.2f peak=%u foam=%u wet=%u\n",
+                   world,range,jumps,samples,float(total)/samples,peak,white,wet);
+            CHECK(peak<24 && jumps<samples/20 && total<samples*3);
+            // Reject a silent fix that just makes the water or foam disappear.
+            if(depth24 && world==1 && range==85)CHECK(white>500 && wet>samples/2);
+            if(depth24 && world==3 && range==30)CHECK(white>500 && wet>samples/2);
+        }
+        bankSlope=0;bakedScene=false;riverTime=-1;waterWorld=0;
+        view=oldView;projection=oldProjection;settings=beforeFlight;
+    }
     {
         const auto saved=settings;
         // The second frame replays a rigid bank above a nonzero water plane.
