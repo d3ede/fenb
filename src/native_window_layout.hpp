@@ -21,7 +21,7 @@ inline bool discover(HMODULE image,Layout &out) {
     if(BYTE(scan.value(command+8))!=profile.selection || scan.value(attack+26)!=profile.goal)return false;
     Layout found{scan.value(selected+23),scan.value(command+2),scan.value(attack+8),scan.value(timer+2),scan.value(roll+9)};
     const DWORD shift=found.selected-0x1090;
-    if((shift!=0 && shift!=32) || found.command!=0x164c+shift || found.autoAttack!=0x2000+shift ||
+    if(shift>0x60 || (shift&3) || found.command!=0x164c+shift || found.autoAttack!=0x2000+shift ||
        found.timer!=0x1148+shift || found.roll!=0x2008+shift || scan.value(timer+8)!=found.timer ||
        scan.value(attack+39)!=found.autoAttack || scan.value(attack+48)!=found.selected)return false;
     // All eight load/store displacements must describe the same roll field.

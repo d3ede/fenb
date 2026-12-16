@@ -29,7 +29,7 @@ inline signed char *keyUp=nullptr,*keyLeft=nullptr;
 inline unsigned *deployFlags=nullptr;
 inline void **deployObject=nullptr;
 inline void *embeddedCamera=nullptr;
-inline bool installed=false;
+inline bool installed=false,timedMotion=true;
 inline native_binding::Set patches;
 // Native instructions reference these private operands. Scoped changes preserve
 // native initialization/setup calls and never edit shared executable constants.
@@ -64,6 +64,12 @@ inline void __fastcall processHook(void *camera,void *,void *device,float factor
     if(!originalProcess) return;
     if(!onThread()) { originalProcess(camera,device,factor);return; }
     const auto &frame=hybrid_time::frame;
+    if(!timedMotion) {
+        if(frame.stage==hybrid_time::Stage::World && !frame.legacy)return;
+        if(frame.stage!=hybrid_time::Stage::Camera && frame.stage!=hybrid_time::Stage::Legacy)
+            originalProcess(camera,device,factor);
+        return;
+    }
     if(frame.stage==hybrid_time::Stage::Legacy || frame.stage==hybrid_time::Stage::World) return;
     if(frame.stage!=hybrid_time::Stage::Camera) { originalProcess(camera,device,factor);return; }
     const float ticks=boundedTicks(frame.ticks);
@@ -154,7 +160,7 @@ inline void applyKeyboard(void *window,float ticks) {
 }
 inline void applyKeyboard(void *window) { applyKeyboard(window,hybrid_time::frame.ticks); }
 inline void uninstall() {
-    installed=false;patches.clear();reset();
+    installed=false;timedMotion=true;patches.clear();reset();
     originalProcess=nullptr;originalTransform=nullptr;originalFlying=nullptr;
     nativePlayer=nullptr;nativeWorld=nullptr;nativeCamera=nullptr;keys=nullptr;
     inputPlayer=nullptr;cameraLock=nullptr;keyUp=nullptr;keyLeft=nullptr;
@@ -164,49 +170,61 @@ inline void uninstall() {
 inline bool install() {
     if(installed) return true;
     HMODULE module=native_patch::image();native_binding::Image scan(module);
-    native_window_layout::Layout windowLayout;
-    if(!native_window_layout::discover(module,windowLayout))return false;
     if(!scan.bytes(0x386050,"55 8B EC 83 E4 F0 81 EC 98 00 00 00 A1 ?? ?? ?? ?? 33 C4") ||
        !scan.bytes(0x385cb0,"55 8B EC 83 EC 2C A1 ?? ?? ?? ?? 33 C5 89 45 FC 53 8B D9 56 8B 75 08 57") ||
-       !scan.bytes(0x151330,"55 8B EC 83 E4 F8 83 EC 50 A1 ?? ?? ?? ?? 33 C4") ||
+       scan.relative(scan.value(0x38606b))!=0x842168 || scan.relative(scan.value(0x386081))!=0x86c07c) return false;
+    auto **table=reinterpret_cast<void **>(scan.address(0x7b8cf4));
+    if(!table || table[0]!=scan.address(0x386050) || table[1]!=scan.address(0x385cb0)) return false;
+    originalProcess=reinterpret_cast<Process>(table[0]);originalTransform=reinterpret_cast<Transform>(table[1]);
+    auto operand=[&](DWORD rva,const char *opcode,DWORD constant,float *replacement) {
+        return scan.bytes(rva,opcode) && scan.relative(scan.value(rva,4))==constant &&
+            patches.pointer(reinterpret_cast<void **>(scan.address(rva)+4),scan.address(constant),replacement);
+    };
+    timedMotion=native_binding::cached.ready(native_binding::Part::CameraMotion);
+    if(timedMotion && !(operand(0x3862ed,"F3 0F 10 0D",0x7b9d4c,&impulseCoefficient) &&
+        operand(0x386462,"F3 0F 58 05",0x7b9d30,&recoveryStep))) {
+        patches.clear();timedMotion=false;
+    }
+    const bool prepared=patches.pointer(table,reinterpret_cast<void *>(originalProcess),reinterpret_cast<void *>(&processHook)) &&
+        patches.pointer(table+1,reinterpret_cast<void *>(originalTransform),reinterpret_cast<void *>(&transformHook));
+    if(!prepared || !patches.apply()) { uninstall();return false; }
+    nativePlayer=reinterpret_cast<void **>(scan.address(0x842168));nativeWorld=reinterpret_cast<void **>(scan.address(0x86c07c));
+    nativeCamera=reinterpret_cast<void **>(scan.address(0x847aa8));embeddedCamera=scan.address(0x869f64);
+    reset();installed=true;return true;
+}
+// Flight roll and held controls share an input pass. Leave both on the
+// native tick when any of their prerequisites is missing.
+inline bool prepareControls(native_binding::Image &scan,native_binding::Set &controls) {
+    if(!installed || !native_binding::cached.ready(native_binding::Part::Input))return false;
+    if(!scan.bytes(0x151330,"55 8B EC 83 E4 F8 83 EC 50 A1 ?? ?? ?? ?? 33 C4") ||
        !scan.bytes(0x2a4290,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 14") ||
        !scan.bytes(0xd5e00,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 51") ||
        !scan.bytes(0x6d5e90,"83 3D ?? ?? ?? ?? 00 74 21 6A 02") ||
        !scan.bytes(0x1400db,"83 3D ?? ?? ?? ?? 00 74 5E 80 7E 46 00 75 58 0F BE 05") ||
        !scan.bytes(0x140dbb,"80 3D ?? ?? ?? ?? 00 F3 0F 10 2D ?? ?? ?? ?? F3 0F 10 0D")) return false;
-    if(scan.relative(scan.value(0x38606b))!=0x842168 || scan.relative(scan.value(0x386081))!=0x86c07c ||
-       scan.relative(scan.value(0x140dbd))!=0x841d35 || scan.relative(scan.value(0x140eff))!=0x9b0e8c ||
+    if(scan.relative(scan.value(0x140dbd))!=0x841d35 || scan.relative(scan.value(0x140eff))!=0x9b0e8c ||
        scan.relative(scan.value(0x140f30))!=0x9b0ed4) return false;
-    auto **table=reinterpret_cast<void **>(scan.address(0x7b8cf4));
-    if(table[0]!=scan.address(0x386050) || table[1]!=scan.address(0x385cb0)) return false;
-    originalProcess=reinterpret_cast<Process>(table[0]);originalTransform=reinterpret_cast<Transform>(table[1]);
-    originalFlying=reinterpret_cast<Flying>(scan.address(0x151330));
     auto operand=[&](DWORD rva,const char *opcode,DWORD constant,float *replacement) {
         return scan.bytes(rva,opcode) && scan.relative(scan.value(rva,4))==constant &&
-            patches.pointer(reinterpret_cast<void **>(scan.address(rva)+4),scan.address(constant),replacement);
+            controls.pointer(reinterpret_cast<void **>(scan.address(rva)+4),scan.address(constant),replacement);
     };
     auto call=[&](DWORD rva,void *target) {
         unsigned char expected[5]={0xe8};
         const uint32_t displacement=uint32_t(0x151330-rva-5);std::memcpy(expected+1,&displacement,4);
-        return patches.call(scan.address(rva),expected,target);
+        return controls.call(scan.address(rva),expected,target);
     };
-    const bool prepared=operand(0x3862ed,"F3 0F 10 0D",0x7b9d4c,&impulseCoefficient) &&
-        operand(0x386462,"F3 0F 58 05",0x7b9d30,&recoveryStep) &&
-        operand(0x151a08,"F3 0F 5C 05",0x7b9da0,&rollStep) &&
+    if(!(operand(0x151a08,"F3 0F 5C 05",0x7b9da0,&rollStep) &&
         operand(0x151a6b,"F3 0F 58 05",0x7b9da0,&rollStep) &&
         operand(0x151ac1,"F3 0F 58 05",0x7b9e78,&rollRecoveryStep) &&
         operand(0x151add,"F3 0F 5C 05",0x7b9e78,&rollRecoveryStep) &&
-        call(0x13f4ac,reinterpret_cast<void *>(&flyingHook)) && call(0x150702,reinterpret_cast<void *>(&flyingHook)) &&
-        patches.pointer(table,reinterpret_cast<void *>(originalProcess),reinterpret_cast<void *>(&processHook)) &&
-        patches.pointer(table+1,reinterpret_cast<void *>(originalTransform),reinterpret_cast<void *>(&transformHook));
-    if(!prepared || !patches.apply()) { uninstall();return false; }
-    nativePlayer=reinterpret_cast<void **>(scan.address(0x842168));nativeWorld=reinterpret_cast<void **>(scan.address(0x86c07c));
-    nativeCamera=reinterpret_cast<void **>(scan.address(0x847aa8));embeddedCamera=scan.address(0x869f64);keys=scan.address(0x841d10);
+        call(0x13f4ac,reinterpret_cast<void *>(&flyingHook)) && call(0x150702,reinterpret_cast<void *>(&flyingHook))))return false;
+    originalFlying=reinterpret_cast<Flying>(scan.address(0x151330));
+    keys=scan.address(0x841d10);
     inputPlayer=reinterpret_cast<void **>(scan.address(0x841ccc));cameraLock=reinterpret_cast<int *>(scan.address(0x926844));
     keyUp=reinterpret_cast<signed char *>(scan.address(0x86bd9d));keyLeft=reinterpret_cast<signed char *>(scan.address(0x86bd9c));
     deployFlags=reinterpret_cast<unsigned *>(scan.address(0x9b0e8c));deployObject=reinterpret_cast<void **>(scan.address(0x9b0ed4));
     guildDeploy=reinterpret_cast<Factory>(scan.address(0xd5e00));initializeDeploy=reinterpret_cast<Initialize>(scan.address(0x2a4290));
     nativeAtExit=reinterpret_cast<AtExit>(scan.address(0x5a6b00));destroyDeploy=reinterpret_cast<Initialize>(scan.address(0x6d5e90));
-    reset();installed=true;return true;
+    return true;
 }
 }

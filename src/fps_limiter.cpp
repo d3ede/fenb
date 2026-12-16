@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdint>
 #include <bit>
+#include <cstdio>
 
 namespace {
 static_assert(sizeof(void *) == 4, "The Neuz FrameMove adapter requires Windows x86.");
@@ -60,6 +61,24 @@ fps_detail::Binding Discover() {
     if (!Headers(image))
         return {};
     return fps_detail::InspectImage(image, client_detail::Current());
+}
+
+void ReportCompatibility(bool hybrid) {
+    const auto &abi=native_binding::cached;
+    char line[512];
+    std::snprintf(line,sizeof(line),
+        "FPS compatibility: movement=%s animation=%s camera=%s controls=%s preview=%s receive=%s effects=%zu/%zu "
+        "followers=%zu/%zu sky=%s terrain-clouds=%s background-ABI=%s",
+        hybrid?"continuous":"fixed",
+        hybrid?"continuous":visual_animation::enabled?"sampled":"native",
+        hybrid?(native_camera::timedMotion?"continuous":"fixed"):visual_camera::active?"sampled":"native",
+        native_app::originalControl?"continuous":"native",native_app::previewSlot?"continuous":"native",
+        native_app::originalReceive?"continuous":"native",native_sfx_time::timedSites,
+        hybrid?std::size(native_binding::catalog::sfxProcessCalls):std::size(native_sfx_time::RenderSites),
+        native_sfx_follow::bindings.size(),std::size(native_sfx_follow::records),
+        native_layer_time::offsets[0]?"timed":"native",native_layer_time::offsets[2]?"timed":"native",
+        !abi.valid?"independent":abi.ready(native_binding::Part::Background)?"verified":"unavailable");
+    Log(line);
 }
 
 std::mutex hookMutex;
@@ -258,10 +277,11 @@ void FpsLimiter::update(bool unlock,bool background) {
                 s.originalFlag=*b.enabled;s.scheduler.reset();presentation_clock::reset();
                 s.nativeHybrid=native_hybrid::install();
                 if(!s.nativeHybrid) {
-                    visual_animation::install();visual_camera::install();
+                    visual_animation::install(native_patch::image());visual_camera::install(native_patch::image());
                     if(!native_sfx_time::installFallback())Log("FPS fallback: equipment effect timing unavailable.");
                     if(!native_layer_time::install())Log("FPS fallback: cloud-layer timing ABI guard rejected; native cloud rendering retained.");
                 }
+                ReportCompatibility(s.nativeHybrid);
                 Log(s.nativeHybrid ? "FPS unlock: native hybrid delta-time loop installed; render limiter released."
                     : "FPS unlock: native hybrid unavailable; fixed 16 ms simulation with native actor positions installed.");
             }
@@ -290,8 +310,7 @@ void FpsLimiter::update(bool unlock,bool background) {
     if(changed && s.backgroundOwners) {
         // Without FPS unlock, the original world and render cap stay intact.
         // Only the inactive/lost-device main-loop paths need the background hook.
-        const bool abi=s.nativeHybrid || native_binding::prepare();
-        if(abi && native_background::install()) {
+        if(native_background::install()) {
             native_background::application=b.application;
             native_background::thread=GetWindowThreadProcessId(*reinterpret_cast<HWND *>(static_cast<char *>(b.application)+0xac),nullptr);
             native_background::move=[](void *app) { return MoveHook(app,nullptr); };

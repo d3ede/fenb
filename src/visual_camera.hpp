@@ -52,7 +52,7 @@ inline void *pending=nullptr;
 inline Pose saved{},applied{};
 inline std::array<float,9> savedVectors{};
 inline bool active=false;
-inline bool onThread() { return active && visual_animation::enabled && GetCurrentThreadId()==visual_animation::ownerThread; }
+inline bool onThread() { return active && GetCurrentThreadId()==visual_animation::ownerThread; }
 inline void finishFrame() {
     if(!pending || GetCurrentThreadId()!=visual_animation::ownerThread) return;
     if(same(read(pending),applied)) {
@@ -230,7 +230,6 @@ inline void __fastcall transformHook(void *p,void *,void *device,void *world) {
 }
 inline bool install(HMODULE image=GetModuleHandleW(nullptr)) {
     if(active) return true;
-    if(!visual_animation::enabled) return false;
     client_detail::Image scan(image);
     const auto binding=presentation_detail::camera(scan);if(!binding)return false;
     auto *base=reinterpret_cast<unsigned char *>(image);

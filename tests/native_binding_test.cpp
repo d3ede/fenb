@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <vector>
 #include <bit>
+#include <map>
 
 void Log(const char *message) { std::printf("%s\n",message); }
 namespace {
@@ -65,7 +66,7 @@ bool identical(const std::vector<Region> &before) {
 struct Adapter { const char *name;bool (*install)();void (*uninstall)(); };
 bool backgroundEntrypointsInstalled() {
     const auto callsHook=[](DWORD reference,void *hook,bool imported=false) {
-        const auto *site=native_binding::cached.address(reference);
+        const auto *site=native_background::sites.address(reference);
         if(!site || site[0]!=0xe8 || (imported && site[5]!=0x90))return false;
         int32_t displacement=0;std::memcpy(&displacement,site+1,4);
         return uintptr_t(site)+5+displacement==reinterpret_cast<uintptr_t>(hook);
@@ -100,22 +101,109 @@ bool materializeWritablePages(HMODULE image) {
     }
     return true;
 }
-bool checkMutation(HMODULE image,DWORD at,const char *name,bool shouldInstall=false) {
+// Simulate a future rebuild with coherent changes to four independent
+// member groups. The mapping is disposable and its entrypoint never runs.
+bool shiftedLayout(HMODULE image) {
+    const auto pristine=native_binding::cached;
+    const auto &old=pristine.layout;
+    client_detail::Image scan(image);
+    const auto fuel=scan.find("83 B8 ?? 07 00 00 00 7F 1F 6A 00 6A 00 6A 00 6A 00 C7 80 ?? 07 00 00 00 00 00 00 8B CE 8B 06 6A 00 6A 18 FF 50 04");
+    const auto record=scan.find("04 00 00 00 89 86 ?? 11 00 00 89 BE ?? 11 00 00 C7 86 ?? 11 00 00 00 00 00 00 C7 86 ?? 11 00 00");
+    const auto command=scan.find("8B 86 ?? ?? ?? ?? 8B 79 ?? 3D FF FF FF 7F 75 0D 57 8B CE E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 83 F8 FF 74 11");
+    const auto attack=scan.find("80 7E 45 00 75 0D 83 BE ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? A1 ?? ?? ?? ?? 83 B8 ?? 11 00 00 05 0F 84 ?? ?? ?? ?? 83 BE ?? ?? ?? ?? 00 75 27 83 BE ?? ?? ?? ?? 00");
+    const auto timer=scan.find("8B 86 ?? ?? ?? ?? 8D 8E ?? ?? ?? ?? 8B 40 08 FF D0 83 F8 01 0F 85 ?? ?? ?? ?? 85 FF 74 37");
+    native_window_layout::Layout window;
+    if(!fuel || !record || !command || !attack || !timer || !native_window_layout::discover(image,window))return false;
+    std::map<DWORD,BYTE> changes;
+    auto shift=[&](DWORD at,DWORD delta,unsigned size=2) {
+        const DWORD next=scan.value(at)+delta;
+        for(unsigned i=0;i<size;++i)changes[at+i]=BYTE(next>>(8*i));
+    };
+    constexpr DWORD early=4,late=12,ui=12;
+    const DWORD world=old.expanded()?4:0;
+    using native_binding::expanded::Member;
+    for(const auto &f:native_binding::expanded::fields) {
+        if(old.expanded() && f.baseOnly)continue;
+        const auto at=pristine.points[f.index].anchor+f.offset;
+        if(f.member==Member::World)shift(at,world,1);
+        else shift(at,f.member==Member::Late?late:early);
+    }
+    if(world) {
+        shift(pristine.rva(0x3096ce)+54,world,1);
+        shift(pristine.rva(0x388620)+59,world,1);
+        shift(command+8,world,1);
+    }
+    shift(fuel+2,late);shift(fuel+19,late);
+    for(auto offset:{6,12,18,28})shift(record+offset,late);
+    shift(attack+26,late);
+    const DWORD call=pristine.rva(0x140972);
+    const DWORD target=call+5+scan.value(call+1);
+    shift(target+(scan.bytes(target,"55")?15:36),early);
+    shift(pristine.rva(0x1409f3)+7,ui);
+    shift(command+2,ui);shift(timer+2,ui);shift(timer+8,ui);
+    for(auto offset:{8,39,48})shift(attack+offset,ui);
+    for(auto offset:{9,38,46,133,141,215,243,251})shift(pristine.rva(0x151a08)-15+offset,ui);
+    native_patch::Set fixture;
+    for(auto [at,value]:changes) {
+        auto *p=reinterpret_cast<unsigned char *>(image)+at;
+        if(*p!=value && !fixture.add(p,p,&value,1))return false;
+    }
+    if(!fixture.apply())return false;
+    const auto before=snapshot(image);
+    native_binding::cached={};
+    const bool installed=native_hybrid::install();
+    const auto &abi=native_binding::cached;
+    bool ok=installed && abi.complete() && native_app::originalControl && native_camera::keys &&
+        abi.layout.action==old.action+early && abi.layout.fuel==old.fuel+late &&
+        abi.layout.device==old.device+world && native_window_layout::current.selected==window.selected+ui;
+    std::printf("Shifted layout: installed=%d complete=%d controls=%d action=%lx fuel=%lx device=%lx selected=%lx\n",
+        installed,abi.complete(),native_app::originalControl!=nullptr,abi.layout.action,abi.layout.fuel,
+        abi.layout.device,native_window_layout::current.selected);
+    if(!ok)for(auto missing:abi.failed)if(missing)std::printf("Unresolved dependency %lx\n",missing);
+    native_hybrid::uninstall();
+    ok=identical(before) && ok;
+    fixture.clear();native_binding::cached=pristine;native_window_layout::current=window;
+    return ok;
+}
+enum class Result { Reject, Full, Preview, Receive, Input, Background, Sky, Terrain, Effects, OwnedEffect, Followers, Camera };
+bool checkMutation(HMODULE image,DWORD at,const char *name,Result expected=Result::Reject) {
     auto *byte=reinterpret_cast<unsigned char *>(image)+at;
     DWORD protection=0,ignored=0;
     if(!VirtualProtect(byte,1,PAGE_EXECUTE_READWRITE,&protection))return false;
     const auto original=*byte;*byte^=0x08;
     if(!VirtualProtect(byte,1,protection,&ignored))return false;
     const auto corrupted=snapshot(image);
-    if(shouldInstall)native_binding::cached={}; // Force discovery with different alignment bytes.
-    const bool accepted=native_hybrid::install();native_hybrid::uninstall();
+    const auto pristine=native_binding::cached;
+    if(expected==Result::Full)native_binding::cached={};
+    const bool accepted=native_hybrid::install();
+    const bool preview=native_app::previewSlot,receive=native_app::originalReceive;
+    const bool input=native_app::originalControl && native_camera::keys;
+    const bool sky=native_layer_time::offsets[0],terrain=native_layer_time::offsets[2];
+    const bool allSites=native_sfx_time::timedSites==std::size(native_binding::catalog::sfxProcessCalls);
+    const bool allFollowers=native_sfx_follow::bindings.size()==std::size(native_sfx_follow::records);
+    const bool background=native_background::install();
+    native_background::uninstall();
+    const bool camera=native_camera::timedMotion;
+    const bool isolated=accepted && native_animation::enabled && native_world::active &&
+        preview==(expected!=Result::Preview) && receive==(expected!=Result::Receive) &&
+        input==(expected!=Result::Input) && background==(expected!=Result::Background) &&
+        sky==(expected!=Result::Sky) && terrain==(expected!=Result::Terrain) &&
+        allSites==(expected!=Result::Effects && expected!=Result::OwnedEffect) && native_sfx_time::timedSites>0 &&
+        allFollowers==(expected!=Result::Followers && expected!=Result::OwnedEffect) && native_sfx_follow::installed &&
+        camera==(expected!=Result::Camera);
+    const bool passed=expected==Result::Reject ? !accepted : isolated && *byte==(original^8);
+    if(!passed)std::printf("Mismatch %s: accepted=%d input=%d bg=%d sky=%d terrain=%d sites=%zu classes=%zu camera=%d core=%lx\n",
+        name,accepted,input,background,sky,terrain,native_sfx_time::timedSites,native_sfx_follow::bindings.size(),camera,native_binding::cached.failed[0]);
+    native_hybrid::uninstall();
     const bool untouched=identical(corrupted);
     if(!VirtualProtect(byte,1,PAGE_EXECUTE_READWRITE,&ignored))return false;
     *byte=original;
     if(!VirtualProtect(byte,1,protection,&ignored))return false;
+    native_binding::cached=pristine;
     const bool recovered=native_binding::prepare(image);
     std::printf("ABI mutation %s: rejected=%d untouched=%d recovered=%d\n",name,!accepted,untouched,recovered);
-    return accepted==shouldInstall && untouched && recovered;
+    std::fflush(stdout);
+    return passed && untouched && recovered && native_binding::cached.complete();
 }
 bool rejectionAndMutableData(HMODULE image) {
     if(!native_binding::prepare(image))return false;
@@ -128,6 +216,9 @@ bool rejectionAndMutableData(HMODULE image) {
     const auto cloudStore=native_binding::cached.rva(0x3897ef)+4;
     const auto terrainCloudStore=native_binding::cached.rva(0x2f8d94)+4;
     const auto selectedMember=native_binding::cached.rva(0x1409f3)+7;
+    const auto preview=native_binding::cached.rva(0xdabd0);
+    const auto receive=native_binding::cached.rva(0xda889)+1;
+    const auto cameraMotion=native_binding::cached.rva(0x3862ed)+4;
     const auto rollMember=native_binding::cached.rva(0x151a08)-6;
     const auto targetCheckCall=native_binding::cached.rva(0x140972)+1;
     const auto messageImport=native_binding::cached.rva(0xebab3)+2;
@@ -139,25 +230,28 @@ bool rejectionAndMutableData(HMODULE image) {
     const auto worldDevice=native_binding::cached.rva(0x38fe70)+68;
     const auto descriptor=native_binding::cached.rva(0x83760c)+8;
     // A wrong callee must fail even when the CALL opcode and register ABI match.
-    if(!checkMutation(image,native_binding::cached.rva(0x151330)-1,"function padding",true) ||
+    if(!checkMutation(image,native_binding::cached.rva(0x151330)-1,"function padding",Result::Full) ||
+       !checkMutation(image,preview,"preview",Result::Preview) ||
+       !checkMutation(image,receive,"receive",Result::Receive) ||
+       !checkMutation(image,cameraMotion,"camera motion",Result::Camera) ||
        !checkMutation(image,call,"action CALL target") || !checkMutation(image,code,"animation instruction") ||
        !checkMutation(image,moverAction,"mover action member") ||
        !checkMutation(image,worldDevice,"world device member") ||
-       !checkMutation(image,descriptor,"SFX RTTI identity") ||
-       !checkMutation(image,repeatCall,"auto-attack request CALL target") ||
+       !checkMutation(image,descriptor,"SFX RTTI identity",Result::Followers) ||
+       !checkMutation(image,repeatCall,"auto-attack request CALL target",Result::Input) ||
        !checkMutation(image,completion,"animation completion instruction") ||
-       !checkMutation(image,effectCall,"render-driven SFX CALL target") ||
-       !checkMutation(image,ownedEffectCall,"RTTI-owned SFX CALL target") ||
-       !checkMutation(image,cloudStore,"cloud-layer offset store") ||
-       !checkMutation(image,terrainCloudStore,"terrain cloud-layer offset store") ||
-       !checkMutation(image,selectedMember,"window selected-command member") ||
-       !checkMutation(image,rollMember,"window flight-roll member") ||
-       !checkMutation(image,targetCheckCall,"native target-permission callee") ||
-       !checkMutation(image,messageImport,"inactive GetMessage import") ||
-       !checkMutation(image,renderPermission,"background render-permission CALL target") ||
-       !checkMutation(image,entryMessage,"WinMain inactive GetMessage import") ||
-       !checkMutation(image,entrySleep,"WinMain lost-device Sleep import") ||
-       !checkMutation(image,entryEnvironment,"WinMain environment CALL target"))return false;
+       !checkMutation(image,effectCall,"render-driven SFX CALL target",Result::Effects) ||
+       !checkMutation(image,ownedEffectCall,"RTTI-owned SFX CALL target",Result::OwnedEffect) ||
+       !checkMutation(image,cloudStore,"cloud-layer offset store",Result::Sky) ||
+       !checkMutation(image,terrainCloudStore,"terrain cloud-layer offset store",Result::Terrain) ||
+       !checkMutation(image,selectedMember,"window selected-command member",Result::Input) ||
+       !checkMutation(image,rollMember,"window flight-roll member",Result::Input) ||
+       !checkMutation(image,targetCheckCall,"native target-permission callee",Result::Input) ||
+       !checkMutation(image,messageImport,"inactive GetMessage import",Result::Background) ||
+       !checkMutation(image,renderPermission,"background render-permission CALL target",Result::Background) ||
+       !checkMutation(image,entryMessage,"WinMain inactive GetMessage import",Result::Background) ||
+       !checkMutation(image,entrySleep,"WinMain lost-device Sleep import",Result::Background) ||
+       !checkMutation(image,entryEnvironment,"WinMain environment CALL target",Result::Background))return false;
     // A live player's pointer is mutable gameplay state, not an ABI signature.
     auto **slot=reinterpret_cast<void **>(native_binding::cached.address(0x842168));
     DWORD protection=0,ignored=0;
@@ -187,7 +281,7 @@ bool presentationRoundTrip(HMODULE image) {
         visual_camera::uninstall();visual_animation::uninstall();
         if(!animation || !camera || !moverUnchanged)return false;
     }
-    // An ABI mismatch must still reject the image without installing a subset.
+    // The camera has a separate presentation clock even when model sampling fails.
     client_detail::Image scan(image);const auto binding=presentation_detail::animation(scan);
     if(!binding)return false;
     auto *table=reinterpret_cast<void **>(reinterpret_cast<unsigned char *>(image)+binding.table);
@@ -196,9 +290,13 @@ bool presentationRoundTrip(HMODULE image) {
     if(!VirtualProtect(entry,1,PAGE_EXECUTE_READWRITE,&protection))return false;
     const auto original=*entry;*entry=0xcc;
     visual_animation::install(image);const bool rejected=!visual_animation::enabled;
-    visual_animation::uninstall();*entry=original;
+    const bool cameraOnly=visual_camera::install(image);
+    const auto tick=visual_animation::tick;
+    visual_animation::beginTick();
+    const bool ticking=visual_camera::onThread() && visual_animation::tick==tick+1;
+    visual_camera::uninstall();visual_animation::uninstall();*entry=original;
     if(!VirtualProtect(entry,1,protection,&ignored))return false;
-    return rejected;
+    return rejected && cameraOnly && ticking;
 }
 bool fpsAndBackgroundRoundTrip(HMODULE image) {
     // The entrypoint-free mapping has never constructed its application. Set
@@ -267,7 +365,8 @@ bool cloudFallbackRoundTrip(HMODULE image) {
     // The updated actor ABI must stay rejected. Cloud probes can still resolve
     // independently, without trusting any changed CMover field offsets.
     native_binding::cached={};
-    if(native_binding::prepare(image))return false;
+    if(native_binding::prepare(image) || !native_background::install())return false;
+    native_background::uninstall();
     native_layer_time::Binding layers;
     if(!layers.discover(image))return false;
     client_detail::Image scan(image);
@@ -329,20 +428,20 @@ bool cloudFallbackRoundTrip(HMODULE image) {
     auto *call=effects.address(native_sfx_time::RenderSites[0])+1;
     DWORD prior=0,unused=0;
     if(!VirtualProtect(call,1,PAGE_EXECUTE_READWRITE,&prior))return false;
-    *call^=8;
+    *call^=8;const auto changedOperand=*call;
     const auto invalidEffect=snapshot(image);
-    const bool effectRejected=!native_sfx_time::installFallback();
+    const bool effectRejected=native_sfx_time::installFallback() && native_sfx_time::timedSites==2 && *call==changedOperand;
     native_sfx_time::uninstall();
     ok=effectRejected && identical(invalidEffect) && ok;
     *call^=8;
     if(!VirtualProtect(call,1,prior,&unused))return false;
-    // A changed cloud store must fail before applying any partial patch.
+    // A changed terrain store must leave the entire terrain group untouched.
     auto *store=layers.address(0x2f8d94)+4;
     DWORD protection=0,ignored=0;
     if(!VirtualProtect(store,1,PAGE_EXECUTE_READWRITE,&protection))return false;
     const auto operand=*store;*store^=8;
     const auto corrupted=snapshot(image);
-    const bool rejected=!native_layer_time::install();native_layer_time::uninstall();
+    const bool rejected=native_layer_time::install() && native_layer_time::offsets[0] && !native_layer_time::offsets[2];native_layer_time::uninstall();
     ok=rejected && identical(corrupted) && ok;*store=operand;
     ok=VirtualProtect(store,1,protection,&ignored) && ok;
     std::printf("Cloud fallback: independent discovery, shared owners, exact restoration, changed-store rejection=%d\n",ok);
@@ -423,9 +522,12 @@ int wmain(int argc,wchar_t **argv) {
     }
     if(ok) {
         ok=native_hybrid::install();std::printf("Central native hybrid install: %s\n",ok ? "accepted" : "REJECTED");
-        ok=ok && previewFlowPreserved();
+        ok=ok && previewFlowPreserved() && native_binding::cached.complete() && native_app::originalControl &&
+            native_camera::keys && native_sfx_time::timedSites==std::size(native_binding::catalog::sfxProcessCalls) &&
+            native_sfx_follow::bindings.size()==std::size(native_sfx_follow::records);
         native_hybrid::uninstall();if(!identical(before)) ok=false;
     }
+    if(ok)ok=shiftedLayout(image) && identical(before);
     if(ok)ok=rejectionAndMutableData(image) && identical(before);
     if(ok)ok=presentationRoundTrip(image) && identical(before);
     if(ok)ok=fpsAndBackgroundRoundTrip(image) && identical(before);

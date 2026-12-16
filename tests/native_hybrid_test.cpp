@@ -184,12 +184,10 @@ void test() {
         for(bool pause:{false,true})for(bool background:{false,true})assert(run(fps,state,true,pause,background)==0);
 }
 }
-void verifyLayout(bool expanded) {
+void verifyLayout(native_binding::Layout layout,DWORD actionField,DWORD goal,DWORD target,DWORD selection,DWORD process) {
     resetDuringApp=false;
-    native_binding::cached.layout=expanded?native_binding::Expanded:native_binding::Layout{};
-    actionOffset=expanded?0x328:0x324;goalOffset=expanded?0x1188:0x1180;
-    targetOffset=expanded?0x119c:0x1194;selectionOffset=expanded?0x24:0x20;
-    processOffset=expanded?0x11d0:0x11c8;
+    native_binding::cached.layout=layout;
+    actionOffset=actionField;goalOffset=goal;targetOffset=target;selectionOffset=selection;processOffset=process;
     for(bool background:{false,true})for(int fps:{30,60,144,240,500,1000}) {
         initialize();float elapsed=1.f/fps;unsigned fractionalMoves=0;
         for(int i=0;i<=fps*2;++i) {
@@ -247,7 +245,10 @@ void verifyLayout(bool expanded) {
     combat::test();
 }
 int main() {
-    verifyLayout(false);
-    verifyLayout(true);
+    verifyLayout({},0x324,0x1180,0x1194,0x20,0x11c8);
+    verifyLayout(native_binding::Expanded,0x328,0x1188,0x119c,0x24,0x11d0);
+    // The independently shifted test client has +8 early, +20 late and +8 world members.
+    verifyLayout({0x32c,0x330,0x714,0x734,0xa08,0xd30,0xd5c,0x1194,0x11a8,0x11dc,8,0x28,0x74},
+                 0x32c,0x1194,0x11a8,0x28,0x11dc);
     puts("Native hybrid integration: per-render player/mob positions, matching skill origins and world matrices, attack counts, legacy SFX lifetime, input/network frequency and multipass camera quake agree at 30..1000 FPS.");
 }

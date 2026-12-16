@@ -249,11 +249,13 @@ inline bool install() {
     bindings.clear();
     for(const auto &r:records) {
         auto **vtable=reinterpret_cast<void **>(scan.address(r.vtable));
+        if(!vtable || !scan.address(r.process) || !scan.address(r.type))continue;
         auto *locator=static_cast<unsigned char *>(vtable[-1]);
         if(vtable[6]!=scan.address(r.process) || !locator || field<void *>(locator,12)!=scan.address(r.type) ||
-           std::strcmp(reinterpret_cast<const char *>(scan.address(r.type)+8),r.name)!=0) { bindings.clear();return false; }
+           std::strcmp(reinterpret_cast<const char *>(scan.address(r.type)+8),r.name)!=0)continue;
         bindings.emplace(vtable,r.kind);
     }
+    if(bindings.empty())return false;
     resolve=reinterpret_cast<Resolve>(scan.address(0x2d7180));ctrlMap=scan.address(0x86c12c);
     setPos=reinterpret_cast<SetPos>(scan.address(0x32de20));angleEntry=scan.address(0x32e0e0);setAngle=&nativeAngle;
     hand=reinterpret_cast<Hand>(scan.address(0x368fb0));force=reinterpret_cast<Force>(scan.address(0x368c30));

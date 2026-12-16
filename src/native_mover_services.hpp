@@ -175,7 +175,8 @@ inline bool install() {
     return false;
 #else
     HMODULE module=native_patch::image();native_binding::Image scan(module);
-    if(!scan.bytes(0x309330,native_binding::cached.layout.expanded() ? "55 8B EC 83 E4 C0 83 EC 3C 0F 57 C0 56 8B F1 F3 0F 10 8E 50 0D 00 00" : "55 8B EC 83 E4 C0 83 EC 3C 0F 57 C0 56 8B F1 F3 0F 10 8E 48 0D 00 00") ||
+    if(!scan.bytes(0x309330,"55 8B EC 83 E4 C0 83 EC 3C 0F 57 C0 56 8B F1 F3 0F 10 8E ?? 0D 00 00") ||
+       scan.value(0x309330,19)!=native_binding::cached.layout.scale ||
        !scan.bytes(0x309670,"55 8B EC 83 E4 F8 51 53 56 57 8B F1") ||
        !scan.bytes(0x30a7e0,"55 8B EC 83 E4 F0 81 EC AC 00 00 00") ||
        !scan.bytes(0x30aa60,"55 8B EC 83 E4 F0 81 EC F8 00 00 00") ||

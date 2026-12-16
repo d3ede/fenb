@@ -33,21 +33,21 @@ inline void uninstall() {
 inline void refreshSfx(void *object) { native_sfx_follow::refresh(object); }
 inline bool install() {
     if(installed) return true;
-    if(!native_binding::prepare()) { Log("Native hybrid unavailable: complete ABI discovery rejected.");uninstall();return false; }
+    if(!native_binding::prepare()) { Log("Native hybrid unavailable: simulation layout or dependency rejected.");uninstall();return false; }
     if(!native_animation::install()) { Log("Native hybrid unavailable: animation ABI guard.");uninstall();return false; }
     if(!native_mover::install()) { Log("Native hybrid unavailable: action ABI guard.");uninstall();return false; }
     if(!native_mover_legacy::install()) { Log("Native hybrid unavailable: legacy mover ABI guard.");uninstall();return false; }
     if(!native_mover_services::install()) { Log("Native hybrid unavailable: mover services ABI guard.");uninstall();return false; }
-    if(!native_sfx_time::install()) { Log("Native hybrid unavailable: SFX timing ABI guard.");uninstall();return false; }
-    if(!native_layer_time::install()) { Log("Native hybrid unavailable: cloud-layer timing ABI guard.");uninstall();return false; }
+    if(!native_sfx_time::install())Log("FPS effects: native timing retained.");
+    native_layer_time::install();
     if(!native_world::install()) { Log("Native hybrid unavailable: world ABI guard.");uninstall();return false; }
     if(!native_camera::install()) { Log("Native hybrid unavailable: camera/input ABI guard.");uninstall();return false; }
-    if(!native_sfx_follow::install()) { Log("Native hybrid unavailable: SFX ABI guard.");uninstall();return false; }
+    native_sfx_follow::install();
     if(!native_app::install()) { Log("Native hybrid unavailable: application ABI guard.");uninstall();return false; }
     native_world::afterObject=&native_mover_services::afterProcess;
-    native_world::sfxRefresh=&refreshSfx;
+    native_world::sfxRefresh=native_sfx_follow::installed ? &refreshSfx : nullptr;
     reset();installed=true;
-    Log("Native hybrid FPS: continuous authoritative world/action/animation/input/camera and integer legacy services enabled.");
+    Log("Native hybrid FPS: continuous world, movement and animation enabled.");
     return true;
 }
 template<class F> void continuousSubsteps(const hybrid_time::Frame &frame,F &&world,DWORD *processCounter=nullptr) {

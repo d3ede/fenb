@@ -188,8 +188,8 @@ inline bool install() {
 #else
     auto image=native_patch::image();native_binding::Image scan(image);
     if(!scan.bytes(0x3098d0,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC D0 01 00 00") ||
-       !scan.bytes(0x31e1c0,native_binding::cached.layout.expanded() ? "56 8B F1 8B 86 B0 11 00 00 83 F8 01 0F 85" :
-                              "56 8B F1 8B 86 A8 11 00 00 83 F8 01 0F 85") ||
+       !scan.bytes(0x31e1c0,"56 8B F1 8B 86 ?? 11 00 00 83 F8 01 0F 85") ||
+       scan.value(0x31e1c0,5)!=native_binding::cached.layout.processCount-0x20 ||
        !scan.bytes(0x307e20,"55 8B EC 83 EC 10 53 8B D9 89 5D FC") ||
        !scan.bytes(0x310540,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00") ||
        !scan.bytes(0x3a6c70,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00") ||

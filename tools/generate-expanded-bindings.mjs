@@ -149,5 +149,37 @@ for (const [index,c] of checks.entries()) {
                     '    result['+index+'].offset='+c.offset+';');
     }
 }
-output.push('    return result;','}();','}','');
+output.push('    return result;','}();');
+
+// Only the reviewed member displacements can move. Stack slots, other
+// classes and arithmetic constants retain their exact per-build values.
+output.push('enum class Member { Early, Late, World };',
+    'struct Field { unsigned index,offset,base; Member member; bool baseOnly=false; };',
+    'inline constexpr Field fields[]={');
+for (const [id,early,late] of fields) {
+    const s=spec(id), bytes=s.probe.split(' ');
+    for(const offset of [...early,...late]) {
+        const word=parseInt(bytes[offset+1]+bytes[offset],16);
+        let member;
+        if(late.includes(offset)) member='Late';
+        else if(word>=0x324 && word<=0x570 && bytes[offset+2]==='00' && bytes[offset+3]==='00') member='Early';
+        else if([0x140982,0x38fc90,0x38fd12,0x38fe1d,0x38fe70,0x38ff5d,0x38ff64,0x847aa8].includes(id)) member='World';
+        else continue;
+        const base=member==='World'?parseInt(bytes[offset],16):word;
+        const width=member==='World'?1:2;
+        if(offset+width>s.bytes.length || !Number.isInteger(base) ||
+           (member==='World' && base>0x6c) || (member!=='World' && (base<0x324 || base>0x1400)))
+            throw Error('Invalid member in '+hex(id));
+        output.push('    {'+s.index+','+offset+',0x'+hex(base)+',Member::'+member+'},');
+    }
+}
+// The original compiler's probes extend beyond the shorter December
+// spans. Two operands also appear in the following function's own probe.
+for (const [id,at,base,member] of [[0x30a7ac,99,0xdc0,'Late'],[0x30a7ac,112,0xdc4,'Late'],[0x309c48,35,0x324,'Early']]) {
+    const s=spec(id), bytes=s.probe.split(' ');
+    if(at<s.bytes.length || parseInt(bytes[at+1]+bytes[at],16)!==base)
+        throw Error('Unexpected base member in '+hex(id));
+    output.push('    {'+s.index+','+at+',0x'+hex(base)+',Member::'+member+',true},');
+}
+output.push('};','}','');
 fs.writeFileSync('src/generated/expanded_bindings.hpp', output.join('\n'));

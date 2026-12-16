@@ -68,6 +68,16 @@ int main() {
     processHook(camera,nullptr,nullptr,15);assert(lastFactor==15);
     field<int>(camera,0xe0)=2;transformHook(camera,nullptr,nullptr,nullptr);assert(field<int>(camera,0xe0)==1);
     assert(transforms==4 && flyingInputs==4);
+    // With only the camera coefficients unavailable, world substeps
+    // must not multiply native follow or shake.
+    timedMotion=false;hybrid_time::frame.active=true;
+    const auto before=processes;
+    for(unsigned i=0;i<8;++i) {
+        hybrid_time::Scope world(hybrid_time::Stage::World,.25f,i%4==3?1u:0u);
+        processHook(camera,nullptr,nullptr,4);
+        process(camera,nullptr);
+    }
+    assert(processes==before+2 && lastFactor==4);
     uninstall();
     puts("Native camera checks passed: Shining follow filter, elapsed impulse/recovery, once-per-render native integration, world reset, integer quake duration, camera key clamps and mouse-independent flying roll.");
 }

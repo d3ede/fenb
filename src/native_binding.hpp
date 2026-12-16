@@ -27,6 +27,74 @@ inline unsigned prefix(size_t i) {
     for(const auto &c:catalog::checks)if(c.source==i && c.offset<s.offset)return 0;
     return s.offset;
 }
+// The instruction families still need to be known. Within those families
+// read the common shifts from independent native uses, then check every
+// reviewed operand (including the high byte) against the inferred layout.
+inline bool inferLayout(const client_detail::Image &scan,Layout &out) {
+    const auto action=scan.find("8B 88 ?? 03 00 00 85 C9 0F 84 ?? ?? ?? ?? 8B 49 08 8B C1 83 E0 08 81 E1 00 01 00 00 0B C1 0F 85");
+    const auto fuel=scan.find("83 B8 ?? 07 00 00 00 7F 1F 6A 00 6A 00 6A 00 6A 00 C7 80 ?? 07 00 00 00 00 00 00 8B CE 8B 06 6A 00 6A 18 FF 50 04");
+    const auto record=scan.find("04 00 00 00 89 86 ?? 11 00 00 89 BE ?? 11 00 00 C7 86 ?? 11 00 00 00 00 00 00 C7 86 ?? 11 00 00");
+    const auto device=scan.find("C7 04 24 00 00 20 41 EB 07 C7 04 24 00 00 80 40 FF 77 ?? FF 10 A1 ?? ?? ?? ?? 85 C0 74 48");
+    if(!action || !fuel || !record || !device)return false;
+    const DWORD early=scan.value(action+2)-0x324,late=scan.value(fuel+2)-0x700;
+    const DWORD world=BYTE(scan.value(device+18))-0x6c;
+    if(early>0x30 || late>0x30 || late<early || world>0x10 || ((early|late|world)&3))return false;
+    if(scan.value(fuel+19)!=0x700+late || scan.value(record+6)!=0x1194+late ||
+       scan.value(record+12)!=0x1198+late || scan.value(record+18)!=0x119c+late ||
+       scan.value(record+28)!=0x11a0+late)return false;
+    out={0x324+early,0x328+early,0x700+late,0x720+late,0x9f4+late,
+         0xd1c+late,0xd48+late,0x1180+late,0x1194+late,0x11c8+late,world,0x20+world,0x6c+world};
+    return true;
+}
+inline const char *memberProbe(size_t i,const Layout &layout,const char *pattern,std::string &storage) {
+    const bool newer=layout.expanded();
+    if(layout.action==(newer?0x328:0x324) && layout.fuel==(newer?0x708:0x700) &&
+       layout.worldId==(newer?4:0))return pattern;
+    auto byte=[&](size_t offset,unsigned value) {
+        constexpr char hex[]="0123456789abcdef";
+        if(storage.empty())storage=pattern;
+        storage[3*offset]=hex[(value>>4)&15];storage[3*offset+1]=hex[value&15];
+    };
+    if(newer && catalog::specs[i].reference==0x3096ce)byte(70,layout.worldId);
+    if(newer && catalog::specs[i].reference==0x388620)byte(75,layout.worldId);
+    for(const auto &f:expanded::fields)if(f.index==i && !(newer && f.baseOnly)) {
+        const auto delta=f.member==expanded::Member::Early ? layout.action-0x324 :
+                         f.member==expanded::Member::Late ? layout.fuel-0x700 : layout.worldId;
+        byte(f.offset,f.base+delta);
+        if(f.member!=expanded::Member::World)byte(f.offset+1,(f.base+delta)>>8);
+    }
+    return storage.empty()?pattern:storage.c_str();
+}
+
+// Any unclassified dependency belongs to the coupled simulation. Optional
+// adapters must check their own group before touching any of its addresses.
+enum class Part { Core, Background, Input, CameraMotion, Preview, Receive, Clouds, Effects, Followers, Count };
+inline Part part(const catalog::Spec &s) {
+    using enum Part;
+    switch(s.reference) {
+    case 0xe2f40:case 0xe2f61:case 0xe2fa6:case 0xe2fb1:case 0xe2fc0:case 0xe2fc5:
+    case 0xeba92:case 0xebab3:case 0xebb04:case 0xebb15:case 0xebe20:case 0xebe54:
+    case 0xec118:case 0xec186:case 0xec250:case 0x6d87e4:case 0x6d881c:case 0x6d8b4c:
+    case 0x6d8a90:case 0x6d8368:return Background;
+    case 0x1506c0:case 0x13d340:case 0x140982:case 0x140972:case 0x140999:case 0x1409f3:
+    case 0x151330:case 0x151a08:case 0x151a6b:case 0x151ac1:case 0x151add:case 0x13f4ac:
+    case 0x150702:case 0x7b9e78:case 0x841d10:case 0x86bd9d:case 0x86bd9c:
+    case 0x1400db:case 0x140dbb:case 0x140dbd:case 0x140eff:case 0x140f30:case 0x140ff0:
+    case 0x841d35:case 0x926844:case 0x2a4290:case 0xd5e00:case 0x6d5e90:case 0x9b0ed4:return Input;
+    case 0x841e10:case 0xdabd0:return Preview;
+    case 0x82cc70:case 0x82a620:case 0xda813:case 0xda87f:case 0xda889:return Receive;
+    case 0x3862ed:case 0x386462:case 0x7b9d30:return CameraMotion;
+    case 0x38975a:case 0x3897ef:case 0x3897f7:case 0x2f8d3c:case 0x2f8d50:case 0x2f8d6c:
+    case 0x2f8d80:case 0x2f8d94:case 0x9abbe8:case 0x9abbec:case 0x84215c:case 0x842158:
+    case 0x842164:case 0x842160:case 0x7b9c7c:case 0x7b9c84:return Clouds;
+    case 0x32e0e0:case 0x368c30:case 0x368fb0:return Followers;
+    case 0x357da0:case 0x837f24:case 0x837f2c:case 0x837fd4:case 0x837fbc:return Core;
+    case 0x34f230:return Effects;
+    }
+    for(auto site:catalog::sfxProcessCalls)if(s.reference==site)return Effects;
+    using catalog::Kind;
+    return s.kind==Kind::Name || s.kind==Kind::Table || s.kind==Kind::Method ? Followers : Core;
+}
 struct Point { DWORD rva=0,anchor=0; };
 // Standalone timing adapters have no dependencies on actor or world fields.
 template<const auto &References> struct Subset {
@@ -99,72 +167,99 @@ struct Binding {
         const DWORD at=rva(ref);
         return at?reinterpret_cast<unsigned char *>(module)+at:nullptr;
     }
-    bool validate(const client_detail::Image &scan) const {
+    std::array<DWORD,size_t(Part::Count)> failed{};
+    bool ready(Part p) const { return valid && !failed[size_t(p)]; }
+    bool complete() const { return valid && std::all_of(failed.begin(),failed.end(),[](DWORD v){return !v;}); }
+    bool validate(const client_detail::Image &scan,bool refresh=false) {
         using catalog::Kind;
-        if(!valid)return false;
-        // These fields are read outside the patched instruction spans.
-        // Confirm both the flight read/reset and the complete target record.
-        const auto fuel=scan.find("83 B8 ?? 07 00 00 00 7F 1F 6A 00 6A 00 6A 00 6A 00 C7 80 ?? 07 00 00 00 00 00 00 8B CE 8B 06 6A 00 6A 18 FF 50 04");
-        const auto targetRecord=scan.find("04 00 00 00 89 86 ?? 11 00 00 89 BE ?? 11 00 00 C7 86 ?? 11 00 00 00 00 00 00 C7 86 ?? 11 00 00");
-        if(!fuel || !targetRecord || scan.value(fuel+2)!=layout.fuel || scan.value(fuel+19)!=layout.fuel ||
-           scan.value(targetRecord+6)!=layout.target || scan.value(targetRecord+12)!=layout.target+4 ||
-           scan.value(targetRecord+18)!=layout.target+8 || scan.value(targetRecord+28)!=layout.target+12)return false;
+        if(!refresh) {
+            Layout actual;
+            if(!complete() || !inferLayout(scan,actual) || actual.action!=layout.action ||
+               actual.fuel!=layout.fuel || actual.worldId!=layout.worldId)return false;
+        }
+        auto reject=[&](size_t i) {
+            auto &first=failed[size_t(part(spec(i)))];
+            if(!first)first=spec(i).reference;
+            points[i]={};
+        };
         for(size_t i=0;i<points.size();++i) {
             const auto &s=spec(i);const auto &p=points[i];
             constexpr DWORD access=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE|IMAGE_SCN_MEM_EXECUTE;
-            if(!p.rva || !scan.section(p.rva,1,s.access,access&~s.access))return false;
-            if(s.kind==Kind::Name) {
-                std::vector<char> name(std::strlen(s.probe)+1);
-                if(!scan.read(p.rva+s.offset,name.data(),name.size()) || std::strcmp(name.data(),s.probe))return false;
-            } else if(s.kind==Kind::Table) {
-                if(scan.typeTable(points[s.source].rva)!=p.rva)return false;
-            } else {
+            auto matches=[&]() {
+                if(!p.rva || !scan.section(p.rva,1,s.access,access&~s.access))return false;
+                if(s.kind==Kind::Name) {
+                    std::vector<char> name(std::strlen(s.probe)+1);
+                    return scan.read(p.rva+s.offset,name.data(),name.size()) && !std::strcmp(name.data(),s.probe);
+                }
+                if(s.kind==Kind::Table)return scan.typeTable(points[s.source].rva)==p.rva;
+                std::string adapted;
                 const auto skip=prefix(i);
-                if(!scan.bytes(p.anchor+skip,s.probe+3*skip))return false;
-                if(s.kind==Kind::Operand && scan.relative(scan.value(p.anchor+s.offset))!=p.rva)return false;
-                if(s.kind==Kind::Method && scan.relative(scan.value(points[s.source].rva+s.offset))!=p.rva)return false;
-                if(s.kind==Kind::Offset && (p.rva!=points[s.source].rva+s.offset || p.anchor!=p.rva))return false;
+                if(!scan.bytes(p.anchor+skip,memberProbe(i,layout,s.probe,adapted)+3*skip))return false;
+                if(s.kind==Kind::Operand)return scan.relative(scan.value(p.anchor+s.offset))==p.rva;
+                if(s.kind==Kind::Method)return scan.relative(scan.value(points[s.source].rva+s.offset))==p.rva;
+                if(s.kind==Kind::Offset)return p.rva==points[s.source].rva+s.offset && p.anchor==p.rva;
+                return true;
+            };
+            if(!matches()) {
+                if(!refresh)return false;
+                reject(i);
             }
         }
-        for(size_t i=0;i<std::size(catalog::checks);++i) {
-            const auto &check=layout.expanded()?expanded::checks[i]:catalog::checks[i];
-            const DWORD at=points[check.source].anchor+check.offset;
-            const DWORD target=check.relative?DWORD(at+4+int32_t(scan.value(at))):scan.relative(scan.value(at));
-            if(target!=points[check.target].rva)return false;
-        }
-        return true;
+        // Reject every dependent point, including transitive RTTI, method,
+        // call and data relationships. No unresolved address is published.
+        bool changed;
+        do {
+            changed=false;
+            for(size_t i=0;i<points.size();++i) {
+                const auto &s=spec(i);
+                if(points[i].rva && (s.kind==Kind::Table || s.kind==Kind::Method || s.kind==Kind::Offset) &&
+                   !points[s.source].rva) { reject(i);changed=true; }
+            }
+            for(size_t i=0;i<std::size(catalog::checks);++i) {
+                const auto &check=layout.expanded()?expanded::checks[i]:catalog::checks[i];
+                if(!points[check.source].rva)continue;
+                const DWORD at=points[check.source].anchor+check.offset;
+                const DWORD target=check.relative?DWORD(at+4+int32_t(scan.value(at))):scan.relative(scan.value(at));
+                if(!target || target!=points[check.target].rva) {
+                    if(!refresh)return false;
+                    reject(check.source);changed=true;
+                }
+            }
+        } while(changed);
+        return !failed[size_t(Part::Core)];
     }
     bool discover(HMODULE image,const client_detail::Image &scan) {
         using catalog::Kind;
-        valid=false;module=image;points={};
-        layout=scan.find("8B 88 28 03 00 00 85 C9 0F 84 ?? ?? ?? ?? 8B 49 08 8B C1 83 E0 08 81 E1 00 01 00 00 0B C1 0F 85")?Expanded:Layout{};
+        valid=false;module=image;points={};failed={};
+        if(!inferLayout(scan,layout))return false;
         for(size_t i=0;i<points.size();++i) {
             const auto &s=spec(i);auto &p=points[i];
             if(s.kind==Kind::Code || s.kind==Kind::Operand) {
                 const auto skip=prefix(i);
-                const DWORD found=scan.find(s.probe+3*skip);
-                if(found<=skip)return false;
+                std::string adapted;
+                const DWORD found=scan.find(memberProbe(i,layout,s.probe,adapted)+3*skip);
+                if(found<=skip)continue;
                 p.anchor=found-skip;
                 p.rva=s.kind==Kind::Code?p.anchor+s.offset:scan.relative(scan.value(p.anchor+s.offset));
             } else if(s.kind==Kind::Name) {
-                p.anchor=scan.string(s.probe);if(p.anchor<s.offset)return false;
+                p.anchor=scan.string(s.probe);if(p.anchor<s.offset)continue;
                 p.rva=p.anchor-s.offset;
             }
         }
         for(size_t i=0;i<points.size();++i) {
-            const auto &s=catalog::specs[i];if(s.kind==Kind::Table)points[i].rva=scan.typeTable(points[s.source].rva);
+            const auto &s=catalog::specs[i];if(s.kind==Kind::Table && points[s.source].rva)points[i].rva=scan.typeTable(points[s.source].rva);
         }
         for(size_t i=0;i<points.size();++i) {
-            const auto &s=catalog::specs[i];if(s.kind==Kind::Method) {
+            const auto &s=catalog::specs[i];if(s.kind==Kind::Method && points[s.source].rva) {
                 points[i].rva=scan.relative(scan.value(points[s.source].rva+s.offset));points[i].anchor=points[i].rva;
             }
         }
         for(size_t i=0;i<points.size();++i) {
-            const auto &s=catalog::specs[i];if(s.kind==Kind::Offset) {
+            const auto &s=catalog::specs[i];if(s.kind==Kind::Offset && points[s.source].rva) {
                 points[i].rva=points[s.source].rva+s.offset;points[i].anchor=points[i].rva;
             }
         }
-        valid=true;valid=validate(scan);return valid;
+        valid=validate(scan,true);return valid;
     }
 };
 inline Binding cached;
@@ -181,7 +276,7 @@ class Image {
         if(cached.module!=module || !cached.valid)cached.discover(module,scan_);
     }
     unsigned char *address(DWORD ref) const { return cached.module==module_?cached.address(ref):nullptr; }
-    DWORD value(DWORD ref,unsigned offset=0) const { const DWORD at=cached.rva(ref);return at && offset<=7?scan_.value(at+offset):0; }
+    DWORD value(DWORD ref,unsigned offset=0) const { const DWORD at=cached.rva(ref);return at && offset<=19?scan_.value(at+offset):0; }
     DWORD relative(DWORD absolute) const { return cached.reference(scan_.relative(absolute)); }
     bool calls(DWORD ref,DWORD target) const {
         const DWORD at=cached.rva(ref),callee=cached.rva(target);

@@ -190,8 +190,10 @@ inline void install(HMODULE image=GetModuleHandleW(nullptr)) {
     enabled=true; Log("FPS current-time presentation: draw-scoped animation sampling installed; world transforms remain native.");
 }
 inline void beginTick() {
+    // The fallback camera consumes the same tick even without a model sampler.
+    ownerThread=GetCurrentThreadId(); ++tick;
     if(!enabled) return;
-    ownerThread=GetCurrentThreadId(); ++tick; QueryPerformanceCounter(&lastTick);
+    QueryPerformanceCounter(&lastTick);
     if(history.size()>16384) history.clear();
     if(tick%625==0) for(auto it=history.begin();it!=history.end();) {
         if(tick-it->second.updated>625) it=history.erase(it); else ++it;

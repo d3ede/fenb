@@ -16,7 +16,14 @@ inline CanRender originalCanRender=nullptr;
 inline GetMessage originalGetMessage=nullptr;
 inline KeyState originalAsyncKey=nullptr,originalKey=nullptr;
 inline KeyboardState originalKeyboard=nullptr;
-inline native_binding::Set patches;
+// Includes the complete transitive set of generated call/data checks for
+// both message loops. No actor, animation or world layout is needed.
+inline constexpr DWORD References[]={0xe2f40,0xe2f61,0xe2fa6,0xe2fb1,0xe2fc0,0xeba92,0xebab3,
+    0xebb04,0xebe20,0xebe54,0xec118,0xec250,0xe2fc5,0xebb15,0xec186,0x842168,
+    0x6d87e4,0x6d881c,0x6d8b4c,0x6d8a90,0x6d8368,0x868f90,0x3c3510,0x82cc70,0x82a620,0x841cd0,0x9bc70};
+using Binding=native_binding::Subset<References>;
+inline Binding sites;
+inline native_patch::Set patches;
 inline void *application=nullptr;
 inline DWORD thread=0;
 inline Move move=nullptr;
@@ -118,7 +125,7 @@ inline HRESULT __fastcall environmentHook(void *app,void *) {
     return result;
 }
 inline void WINAPI sleepHook(DWORD duration) { Sleep(eligible() ? std::min(duration,DWORD(16)) : duration); }
-inline bool replaceImport(native_binding::Image &scan,DWORD reference,DWORD import,void *hook) {
+inline bool replaceImport(const Binding &scan,DWORD reference,DWORD import,void *hook) {
     auto *site=scan.address(reference),*slot=scan.address(import);
     if(!site || !slot)return false;
     unsigned char before[6]={0xff,0x15},after[6]={0xe8,0,0,0,0,0x90};
@@ -128,27 +135,34 @@ inline bool replaceImport(native_binding::Image &scan,DWORD reference,DWORD impo
 }
 inline bool install() {
     if(installed)return true;
-    native_binding::Image scan(native_patch::image());
+    const auto module=native_patch::image();
+    client_detail::Image image(module);
+    if(!sites.discover(module,image))return false;
+    const auto &scan=sites;
+    const auto bytes=[&](DWORD id,const char *pattern) {
+        return image.bytes(image.relative(DWORD(uintptr_t(scan.address(id)))),pattern);
+    };
+    const auto operand=[&](DWORD id,unsigned offset) {
+        return image.value(image.relative(DWORD(uintptr_t(scan.address(id))))+offset);
+    };
     // The shipped client inlines the framework Run loop in WinMain. Its three
     // call sites are distinct from the otherwise equivalent member-function
     // loop below; guarding/patching only that member leaves the real loop native.
-    if(!scan.bytes(0xe2f40,"80 3D ?? ?? ?? ?? 00 8D 44 24 14 74 0D") ||
-       !scan.bytes(0xe2f61,"FF 15 ?? ?? ?? ?? 85 C0 0F 95 C0 84 C0") ||
-       !scan.bytes(0xe2fa6,"80 3D ?? ?? ?? ?? 00 74 08 6A 64") ||
-       !scan.bytes(0xe2fb1,"FF 15 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00") ||
-       !scan.bytes(0xe2fc0,"B9 ?? ?? ?? ?? E8") ||
-       !scan.bytes(0xeba92,"80 BE A1 00 00 00 00 8D 44 24 0C 74 0D") ||
-       !scan.bytes(0xebab3,"FF 15 ?? ?? ?? ?? 85 C0 0F 95 C0 84 C0") ||
-       !scan.bytes(0xebb04,"FF 15 ?? ?? ?? ?? 80 BE A1 00 00 00 00") ||
-       !scan.bytes(0xebe20,"55 8B EC 83 EC 14 53 56 57 8B F1 E8") ||
-       !scan.bytes(0xebe54,"80 BE A2 00 00 00 00 0F 84") ||
-       !scan.bytes(0xec118,"8B 06 8B CE F3 0F 10 45 FC F3 0F 11 86 C0 00 00 00") ||
-       !scan.bytes(0xec250,"83 3D ?? ?? ?? ?? 00 57 8B F9") ||
-       !scan.calls(0xe2fc5,0xebe20) || !scan.calls(0xebb15,0xebe20) ||
-       !scan.calls(0xec186,0xec250))return false;
-    const DWORD entryApplication=scan.value(0xe2fc0,1);
-    if(scan.value(0xe2f40,2)!=entryApplication+0xa1 ||
-       scan.value(0xe2fa6,2)!=entryApplication+0xa2)return false;
+    if(!bytes(0xe2f40,"80 3D ?? ?? ?? ?? 00 8D 44 24 14 74 0D") ||
+       !bytes(0xe2f61,"FF 15 ?? ?? ?? ?? 85 C0 0F 95 C0 84 C0") ||
+       !bytes(0xe2fa6,"80 3D ?? ?? ?? ?? 00 74 08 6A 64") ||
+       !bytes(0xe2fb1,"FF 15 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00") ||
+       !bytes(0xe2fc0,"B9 ?? ?? ?? ?? E8") ||
+       !bytes(0xeba92,"80 BE A1 00 00 00 00 8D 44 24 0C 74 0D") ||
+       !bytes(0xebab3,"FF 15 ?? ?? ?? ?? 85 C0 0F 95 C0 84 C0") ||
+       !bytes(0xebb04,"FF 15 ?? ?? ?? ?? 80 BE A1 00 00 00 00") ||
+       !bytes(0xebe20,"55 8B EC 83 EC 14 53 56 57 8B F1 E8") ||
+       !bytes(0xebe54,"80 BE A2 00 00 00 00 0F 84") ||
+       !bytes(0xec118,"8B 06 8B CE F3 0F 10 45 FC F3 0F 11 86 C0 00 00 00") ||
+       !bytes(0xec250,"83 3D ?? ?? ?? ?? 00 57 8B F9"))return false;
+    const DWORD entryApplication=operand(0xe2fc0,1);
+    if(operand(0xe2f40,2)!=entryApplication+0xa1 ||
+       operand(0xe2fa6,2)!=entryApplication+0xa2)return false;
     originalEnvironment=reinterpret_cast<Environment>(scan.address(0xebe20));
     originalCanRender=reinterpret_cast<CanRender>(scan.address(0xec250));
     playerSlot=reinterpret_cast<void **>(scan.address(0x842168));if(!playerSlot)return false;
@@ -161,15 +175,20 @@ inline bool install() {
     originalAsyncKey=reinterpret_cast<KeyState>(*asyncKey);originalKey=reinterpret_cast<KeyState>(*key);
     originalKeyboard=reinterpret_cast<KeyboardState>(*keyboard);
     patches.clear();
-    const unsigned char entryEnvironmentCall[5]={0xe8,0x56,0x8e,0,0};
-    const unsigned char environmentCall[5]={0xe8,6,3,0,0},renderCall[5]={0xe8,0xc5,0,0,0};
+    const auto call=[&](DWORD id,DWORD target,void *hook) {
+        auto *site=scan.address(id);
+        unsigned char expected[5]={0xe8};
+        const auto displacement=uint32_t(uintptr_t(scan.address(target))-uintptr_t(site)-5);
+        std::memcpy(expected+1,&displacement,4);
+        return patches.call(site,expected,hook);
+    };
     if(!replaceImport(scan,0xe2f61,0x6d87e4,reinterpret_cast<void *>(&getMessageHook)) ||
        !replaceImport(scan,0xe2fb1,0x6d8368,reinterpret_cast<void *>(&sleepHook)) ||
-       !patches.call(scan.address(0xe2fc5),entryEnvironmentCall,reinterpret_cast<void *>(&environmentHook)) ||
+       !call(0xe2fc5,0xebe20,reinterpret_cast<void *>(&environmentHook)) ||
        !replaceImport(scan,0xebab3,0x6d87e4,reinterpret_cast<void *>(&getMessageHook)) ||
        !replaceImport(scan,0xebb04,0x6d8368,reinterpret_cast<void *>(&sleepHook)) ||
-       !patches.call(scan.address(0xebb15),environmentCall,reinterpret_cast<void *>(&environmentHook)) ||
-       !patches.call(scan.address(0xec186),renderCall,reinterpret_cast<void *>(&canRenderHook)) ||
+       !call(0xebb15,0xebe20,reinterpret_cast<void *>(&environmentHook)) ||
+       !call(0xec186,0xec250,reinterpret_cast<void *>(&canRenderHook)) ||
        !patches.pointer(asyncKey,*asyncKey,reinterpret_cast<void *>(&asyncKeyHook)) ||
        !patches.pointer(key,*key,reinterpret_cast<void *>(&keyHook)) ||
        !patches.pointer(keyboard,*keyboard,reinterpret_cast<void *>(&keyboardHook)) || !patches.apply()) {
@@ -183,7 +202,7 @@ inline bool install() {
     Log("Native background loop: WinMain and framework loops connected; native render throttle bypass, deadline message wait and lost-device CPU updates installed.");return true;
 }
 inline void uninstall() {
-    installed=false;patches.clear();application=nullptr;move=nullptr;ready=nullptr;playerSlot=nullptr;thread=0;
+    installed=false;patches.clear();sites={};application=nullptr;move=nullptr;ready=nullptr;playerSlot=nullptr;thread=0;
     std::atomic_store(&wakeTimer,std::shared_ptr<WakeTimer>{});
     pumping=false;resetSchedule();
 }
