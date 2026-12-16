@@ -26,7 +26,8 @@ int main(){
             { Scope sort(Sort); }
             { Scope effects(Effects);Call call(Fan);Sleep(1); }
             { Call draw(Indexed);Lookup sample;sample.hit();
-              assert(forwardDraw([]{return D3DERR_INVALIDCALL;})==D3DERR_INVALIDCALL); }
+              assert(downstream(Indexed,[]{return D3DERR_INVALIDCALL;})==D3DERR_INVALIDCALL); }
+            { Call bind(Stream);assert(downstream(Stream,[]{return D3D_OK;})==D3D_OK); }
             { Lookup sample;sample.locked(); }
         }
         hud();
@@ -37,7 +38,9 @@ int main(){
         const auto &r=capture.rows[i];
         assert(r.objects==72 && r.draws==3 && r.fans==1 && r.visits[Present]==1);
         assert(std::accumulate(std::begin(r.time),std::end(r.time),Tick{})==r.duration);
-        assert(r.time[Effects]>0 && bool(r.api[Fan])==bool(r.detail));
+        assert(r.time[Effects]>0 && bool(r.api[Fan])==(r.detail==1));
+        assert(r.calls[Stream]==unsigned(r.detail!=0) && r.calls[Indexed]==unsigned(r.detail!=0));
+        assert(r.forwarded==unsigned(r.detail==2) && r.hits==unsigned(r.detail==2));
         assert(r.api[Fan]==r.inStage[Effects]);
         assert(bool(r.flags&32)==(i==99));
     }

@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 export const stages='gap move legacy world movers updateSfx items otherUpdate followers scene gather sort objects effects signs hud fenb present'.split(' ');
-export const apis='draw fan indexed up state bind transform constants buffer target other'.split(' ');
+const oldApis='draw fan indexed up state bind transform constants buffer target other'.split(' ');
+export const apis=oldApis.concat(('SetStreamSource SetIndices SetTexture format SetRenderState SetSamplerState '+
+    'SetTextureStageState SetVertexShaderConstantF lockVB unlockVB lockIB unlockIB create com').split(' '));
 const sum=a=>a.reduce((x,y)=>x+y,0);
 const mean=a=>sum(a)/a.length;
 const pct=(sorted,p)=>sorted[Math.ceil(p*sorted.length)-1];
 const asc=(a,b)=>a-b;
-function group(rows) {
+function group(rows,methods) {
     if(!rows.length)return null;
     const hz=rows[0].hz;
     const times=key=>rows.map(r=>1000*r[key]/hz);
@@ -25,16 +27,17 @@ function group(rows) {
         mainMCycles:avg('cycles')/1e6,presentMCycles:avg('presentCycles')/1e6,
         objects:avg('objectCount'),draws:avg('draws'),fans:avg('fans'),
         stages:stages.map(k=>summarize(k,k,'n_'+k,'dx_'+k)).sort((a,b)=>b.ms-a.ms),
-        ...(rows[0].detail?{api:apis.map(k=>summarize(k,'api_'+k,'calls_'+k)).sort((a,b)=>b.ms-a.ms),
+        ...(rows[0].detail?{api:methods.map(k=>summarize(k,'api_'+k,'calls_'+k)).sort((a,b)=>b.ms-a.ms),
             lookupMs:mean(times('lookup')),lookupToLockMs:mean(times('lookupToLock')),
             hits:avg('hits'),misses:avg('misses'),forwarded:avg('forwarded'),forwardMs:mean(times('forward'))}:{})};
 }
 export function analyze(text) {
     const [head,...lines]=text.trim().split(/\r?\n/);
     const keys=head.split(',');
+    const methods=keys.includes('api_SetStreamSource')?apis:oldApis;
     const fields=['pid','tid','hz','index','end','ticks','flags','detail','objectCount','draws','fans','cycles','presentCycles',
         'lookup','lookupToLock','hits','misses','forward','forwarded',
-        ...stages.flatMap(k=>[k,'n_'+k,'dx_'+k]),...apis.flatMap(k=>['api_'+k,'calls_'+k])];
+        ...stages.flatMap(k=>[k,'n_'+k,'dx_'+k]),...methods.flatMap(k=>['api_'+k,'calls_'+k])];
     if(!lines.length || lines.length>4096 || fields.join(',')!==head)throw Error('Missing rows or wrong schema');
     const rows=[];
     for(const line of lines){
@@ -43,10 +46,10 @@ export function analyze(text) {
             throw Error('Invalid counters');
         const r=Object.fromEntries(keys.map((k,i)=>[k,+values[i]]));
         const first=rows[0];
-        if(!r.hz || !r.ticks || !r.pid || !r.tid || r.detail>1 || r.index!==rows.length ||
+        if(!r.hz || !r.ticks || !r.pid || !r.tid || r.detail>(methods===oldApis?1:2) || r.index!==rows.length ||
             (first && (r.pid!==first.pid || r.tid!==first.tid || r.hz!==first.hz || r.end-rows.at(-1).end!==r.ticks)))
             throw Error('Mixed identity or broken timeline');
-        if(sum(stages.map(k=>r[k]))!==r.ticks || sum(stages.map(k=>r['dx_'+k]))!==sum(apis.map(k=>r['api_'+k])))
+        if(sum(stages.map(k=>r[k]))!==r.ticks || sum(stages.map(k=>r['dx_'+k]))!==sum(methods.map(k=>r['api_'+k])))
             throw Error('Inconsistent time accounting');
         rows.push(r);
     }
@@ -55,14 +58,15 @@ export function analyze(text) {
     for(const flags of new Set(clean.map(r=>r.flags))){
         const subset=clean.filter(r=>r.flags===flags);
         const light=subset.filter(r=>!r.detail).sort((a,b)=>b.ticks-a.ticks);
-        const detailed=subset.filter(r=>r.detail);
-        const regular=group(light),detail=group(detailed);
+        const detailed=subset.filter(r=>r.detail===1);
+        const regular=group(light,methods),detail=group(detailed,methods);
+        const downstream=group(subset.filter(r=>r.detail===2),methods);
         const worst=light.slice(0,Math.ceil(light.length/100));
-        const slow=group(worst);
+        const slow=group(worst,methods);
         const stalls=regular&&slow?slow.stages.map(s=>({name:s.name,
             extraMs:s.ms-regular.stages.find(b=>b.name===s.name).ms})).sort((a,b)=>b.extraMs-a.extraMs):[];
         sets.push({flags,foreground:!!(flags&1),effects:!!(flags&2),animation:!!(flags&4),unlock:!!(flags&8),
-            regular,detail,detailDeltaMs:regular&&detail?detail.meanMs-regular.meanMs:null,slow,stalls,
+            regular,detail,downstream,detailDeltaMs:regular&&detail?detail.meanMs-regular.meanMs:null,slow,stalls,
             worstIndices:worst.map(r=>r.index)});
     }
     return {pid:rows[0].pid,tid:rows[0].tid,rows:rows.length,excluded:rows.length-clean.length,

@@ -17,8 +17,12 @@ enum Stage { Gap, Move, Legacy, World, Movers, UpdateSfx, Items, OtherUpdate, Fo
              Scene, Gather, Sort, Objects, Effects, Signs, Hud, Fenb, Present, Count };
 inline constexpr const char *names[]={"gap","move","legacy","world","movers","updateSfx","items",
     "otherUpdate","followers","scene","gather","sort","objects","effects","signs","hud","fenb","present"};
-enum Api { Draw, Fan, Indexed, Immediate, State, Bind, Transform, Constants, Buffer, Target, Other, ApiCount };
-inline constexpr const char *apis[]={"draw","fan","indexed","up","state","bind","transform","constants","buffer","target","other"};
+enum Api { Draw, Fan, Indexed, Immediate, State, Bind, Transform, Constants, Buffer, Target, Other,
+           Stream, Indices, Texture, Format, RenderState, Sampler, TextureStage, VertexConstants,
+           LockVB, UnlockVB, LockIB, UnlockIB, Create, Ref, ApiCount };
+inline constexpr const char *apis[]={"draw","fan","indexed","up","state","bind","transform","constants","buffer","target","other",
+    "SetStreamSource","SetIndices","SetTexture","format","SetRenderState","SetSamplerState","SetTextureStageState",
+    "SetVertexShaderConstantF","lockVB","unlockVB","lockIB","unlockIB","create","com"};
 static_assert(std::size(names)==Count && std::size(apis)==ApiCount);
 struct Row {
     Tick end{},duration{},time[Count]{},api[ApiCount]{},inStage[Count]{};
@@ -34,7 +38,7 @@ struct Recorder {
     unsigned long long initialCycles{},presentStart{};
     unsigned depth{};
     bool invalid{};
-    void begin(Tick t,bool detail) {
+    void begin(Tick t,unsigned detail) {
         row={};row.detail=detail;
         stage=Gap;previous=start=t;
         depth=0;invalid=false;
@@ -57,19 +61,25 @@ struct Recorder {
 };
 inline thread_local Recorder *active=nullptr;
 struct Lookup {
-    Recorder *r=active && active->row.detail?active:nullptr;
+    Recorder *r=active && active->row.detail==2?active:nullptr;
     Tick start=r?now():0;
     void locked(){if(r){++r->row.misses;r->row.lock+=now()-start;}}
     void hit(){if(r)++r->row.hits;}
     ~Lookup(){if(r)r->row.lookup+=now()-start;}
 };
-template<class F> inline HRESULT forwardDraw(F draw) {
+// Detail 1 measures entire wrappers. Detail 2 times downstream calls
+// and resource lookup separately, without nesting timers in wrapper costs.
+template<class F> inline HRESULT downstream(Api api,F call) {
     auto *r=active;
-    if(!r || !r->row.detail)return draw();
-    ++r->row.forwarded;
+    if(!r || r->row.detail!=2)return call();
+    ++r->row.calls[api];
+    const auto stage=r->stage;
     const Tick t=now();
-    const auto hr=draw();
-    r->row.forward+=now()-t;
+    const auto hr=call();
+    const Tick dt=now()-t;
+    r->row.api[api]+=dt;
+    r->row.inStage[stage]+=dt;
+    if(api<=Immediate){++r->row.forwarded;r->row.forward+=dt;}
     return hr;
 }
 inline void change(Stage s){if(active)active->change(s);}
@@ -103,7 +113,7 @@ struct Call {
     explicit Call(Api a):api(a) {
         if(!r)return;
         if(a<=Immediate){++r->row.draws;if(a==Fan)++r->row.fans;}
-        if(!r->row.detail)return;
+        if(r->row.detail!=1)return;
         stage=r->stage;
         ++r->row.calls[a];
         started=now();
@@ -197,7 +207,7 @@ struct Capture {
             return;
         }
         if(t>=poll)poll=t+250;
-        clock.begin(end,frame%11==0);
+        clock.begin(end,frame%11==0?1u:frame%11==5?2u:0u);
     }
 };
 // A single presenting thread owns the recorder. Ignore other threads and

@@ -9,6 +9,24 @@ const profile = process.argv[3] === '--frame-profile';
 if (profile) result += '#include "frame_profile.hpp"\n';
 if (flycam) result = '#include "proxy.hpp"\n#include "particle_buffer.hpp"\n';
 let factories = '';
+function profileApi(type,name,first) {
+  if(name==='DrawPrimitive')return `${first}==D3DPT_TRIANGLEFAN?frame_profile::Fan:frame_profile::Draw`;
+  const methods=new Map([
+    ['DrawIndexedPrimitive','Indexed'],['SetStreamSource','Stream'],['SetIndices','Indices'],['SetTexture','Texture'],
+    ['SetFVF','Format'],['SetVertexDeclaration','Format'],['SetRenderState','RenderState'],
+    ['SetSamplerState','Sampler'],['SetTextureStageState','TextureStage'],['SetVertexShaderConstantF','VertexConstants'],
+    ['AddRef','Ref'],['Release','Ref'],['QueryInterface','Ref']
+  ]);
+  if(name==='Lock'||name==='Unlock') {
+    if(type==='IDirect3DVertexBuffer9')return 'frame_profile::'+name+'VB';
+    if(type==='IDirect3DIndexBuffer9')return 'frame_profile::'+name+'IB';
+  }
+  return 'frame_profile::'+(methods.get(name)??(/^Draw.*UP$/.test(name)?'Immediate':
+    /^Create/.test(name)?'Create':/Lock|Unlock|GetDC|ReleaseDC/.test(name)?'Buffer':/Constant/.test(name)?'Constants':
+    /Transform/.test(name)?'Transform':/Target|DepthStencil|StretchRect|Clear/.test(name)?'Target':
+    /Texture$|Indices|StreamSource|FVF|VertexShader$|PixelShader$|Declaration/.test(name)?'Bind':
+    /State/.test(name)?'State':'Other'));
+}
 for (const [,type,parent,body] of definitions) {
   const device = /^IDirect3DDevice9/.test(type), root = /^IDirect3D9/.test(type), swap = /^IDirect3DSwapChain9/.test(type);
   const methods = [...body.matchAll(/STDMETHOD(?:_\(\s*([^,]+),\s*(\w+)\)|\(\s*(\w+)\))\(THIS(_\s*([\s\S]*?))?\)\s*PURE;/g)];
@@ -29,7 +47,17 @@ for (const [,type,parent,body] of definitions) {
       before += `std::vector<IDirect3DResource9*> raw; if (${names[0]}) { raw.reserve(${names[1]}); for (UINT i=0;i<${names[1]};++i) raw.push_back(Unwrap(${names[0]}[i])); } `;
       callArgs[0] = `${names[0]} ? raw.data() : nullptr`;
     }
+    const api=profile?profileApi(type,name,names[0]):null;
+    const directTimer=profile && ret==='HRESULT' &&
+      ((device && /^(Draw(Indexed)?Primitive(UP)?|Set(StreamSource|Indices|Texture|FVF|VertexDeclaration|RenderState|SamplerState|TextureStageState|VertexShaderConstantF|Transform))$/.test(name)) ||
+       (/^IDirect3D(Vertex|Index)Buffer9$/.test(type) && /^(Lock|Unlock)$/.test(name)));
+    if(directTimer)callArgs=callArgs.map((arg,i)=>{
+      if(!arg.startsWith('Unwrap('))return arg;
+      before+=`auto* profileResource${i}=${arg}; `;
+      return 'profileResource'+i;
+    });
     let call = `real_->${name}(${callArgs.join(', ')})`;
+    if(directTimer)call=`frame_profile::downstream(${api},[&](){return ${call};})`;
     if(!flycam && ((root && (name==='CreateDevice'||name==='CreateDeviceEx')) || (device && (name==='Reset'||name==='ResetEx')))) {
       const ppIndex=root?4:0;
       const adjustedArgs=[...callArgs];adjustedArgs[ppIndex]='fenbDepthParameters';
@@ -73,7 +101,6 @@ for (const [,type,parent,body] of definitions) {
           before+=`if(auto* rt=${device?'runtime_.get()':'RuntimeFor(owner_)'})rt->present(${swap?'real_':'nullptr'}); `;
       } else {
       if(device && ['DrawPrimitive','DrawIndexedPrimitive','DrawPrimitiveUP','DrawIndexedPrimitiveUP'].includes(name)) {
-        if(profile)call=`frame_profile::forwardDraw([&](){return ${call};})`;
         const indexed=name.includes('Indexed'), up=name.endsWith('UP');
         const count = name==='DrawPrimitive'?names[2]:name==='DrawIndexedPrimitive'?names[5]:name==='DrawPrimitiveUP'?names[1]:names[3];
         const vertices = indexed?names[name==='DrawIndexedPrimitive'?3:2]:'0';
@@ -147,13 +174,7 @@ for (const [,type,parent,body] of definitions) {
         code = `${before}auto hr = ${call}; ${after}return hr;`;
       } else code = before + `return ${call};`;
     }
-    if(profile && !['AddRef','Release','QueryInterface','Present','PresentEx'].includes(name)){
-      const api = name==='DrawPrimitive' ? `${names[0]}==D3DPT_TRIANGLEFAN?frame_profile::Fan:frame_profile::Draw` :
-          'frame_profile::'+(name==='DrawIndexedPrimitive'?'Indexed':/^Draw.*UP$/.test(name)?'Immediate':
-          /Lock|Unlock|GetDC|ReleaseDC/.test(name)?'Buffer':/Constant/.test(name)?'Constants':
-          /Transform/.test(name)?'Transform':/Target|DepthStencil|StretchRect|Clear/.test(name)?'Target':
-          /Texture$|Indices|StreamSource|FVF|VertexShader$|PixelShader$|Declaration/.test(name)?'Bind':
-          /State/.test(name)?'State':'Other');
+    if(profile && !['Present','PresentEx'].includes(name)){
       code=`frame_profile::Call measuredCall(${api}); `+code;
       if(device && name==='BeginScene')code='frame_profile::scene(); '+code;
       if(device && name.startsWith('Reset'))code='frame_profile::invalidate(); '+code;

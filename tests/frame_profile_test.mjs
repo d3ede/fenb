@@ -10,9 +10,14 @@ const first=report.sets.find(s=>s.detail && s.regular);
 assert.equal(first.regular.objects,72);
 assert.equal(first.regular.draws,3);
 assert.equal(first.regular.fans,1);
-assert.equal(first.detail.hits,1);
-assert.equal(first.detail.misses,1);
-assert.equal(first.detail.forwarded,1);
+assert.equal(first.detail.hits,0);
+assert.equal(first.downstream.hits,1);
+assert.equal(first.downstream.misses,1);
+assert.equal(first.downstream.forwarded,1);
+for(const mode of [first.detail,first.downstream]){
+    assert.equal(mode.api.find(x=>x.name==='SetStreamSource').calls,1);
+    assert.equal(mode.api.find(x=>x.name==='indexed').calls,1);
+}
 assert.ok(first.detail.api.find(x=>x.name==='fan').ms>0);
 assert.ok(first.detail.stages.find(x=>x.name==='effects').proxyMs>0);
 assert.equal(first.detail.stages.find(x=>x.name==='effects').calls,1);
