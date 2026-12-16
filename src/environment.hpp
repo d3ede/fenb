@@ -33,6 +33,7 @@ struct Binding {
     int *weatherOption = nullptr;
     void **player = nullptr;
     InitFall initFall = nullptr;
+    DWORD worldId = 0;
     explicit operator bool() const {
         return application && entry && render && clock && sky && weatherOption && player && initFall;
     }

@@ -33,15 +33,15 @@ inline unsigned advanceCounter(unsigned before,unsigned count) { return before+c
 inline void __fastcall scaleHook(void *mover,void *) {
     if(!originalScale) return;
     if(!continuous()) { originalScale(mover);return; }
-    const float before=field<float>(mover,0xd48),amount=ticks();
+    const float before=field<float>(mover,native_binding::cached.layout.scale),amount=ticks();
     if(!std::isfinite(before) || before<=0) { originalScale(mover);return; }
     const float effective=retentionFor(before,amount);
-    field<float>(mover,0xd48)=effective;
+    field<float>(mover,native_binding::cached.layout.scale)=effective;
     ScopedFloat decay(scaleDecay,.001f*amount);
     originalScale(mover); // Native rank validation, SetScale and dirty matrix handling.
     // Preserve a native invalid-rank reset. The logical progress parameter has a
     // linear lifetime; its per-call retention above uses the whole time interval.
-    if(field<float>(mover,0xd48)==effective-scaleDecay) field<float>(mover,0xd48)=before-.001f*amount;
+    if(field<float>(mover,native_binding::cached.layout.scale)==effective-scaleDecay) field<float>(mover,native_binding::cached.layout.scale)=before-.001f*amount;
 }
 inline void __fastcall eyeHook(void *mover,void *) {
     if(!originalEye) return;
@@ -175,7 +175,7 @@ inline bool install() {
     return false;
 #else
     HMODULE module=native_patch::image();native_binding::Image scan(module);
-    if(!scan.bytes(0x309330,"55 8B EC 83 E4 C0 83 EC 3C 0F 57 C0 56 8B F1 F3 0F 10 8E 48 0D 00 00") ||
+    if(!scan.bytes(0x309330,native_binding::cached.layout.expanded() ? "55 8B EC 83 E4 C0 83 EC 3C 0F 57 C0 56 8B F1 F3 0F 10 8E 50 0D 00 00" : "55 8B EC 83 E4 C0 83 EC 3C 0F 57 C0 56 8B F1 F3 0F 10 8E 48 0D 00 00") ||
        !scan.bytes(0x309670,"55 8B EC 83 E4 F8 51 53 56 57 8B F1") ||
        !scan.bytes(0x30a7e0,"55 8B EC 83 E4 F0 81 EC AC 00 00 00") ||
        !scan.bytes(0x30aa60,"55 8B EC 83 E4 F0 81 EC F8 00 00 00") ||

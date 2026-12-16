@@ -41,7 +41,8 @@ inline Mover mover(const client_detail::Image &scan) {
     if(!process || !destroy || !activePlayer ||
        !scan.bytes(process,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC D0 01 00 00") ||
        !scan.bytes(destroy,"55 8B EC 56 8B F1 E8 ?? ?? ?? ?? 8B 45 08 A8 01 74 56 A8 04 75 44 53 57") ||
-       !scan.bytes(process+0x5d,"39 3D ?? ?? ?? ?? 75 4B F6 87 C8 11 00 00 1F") ||
+       (!scan.bytes(process+0x5d,"39 3D ?? ?? ?? ?? 75 4B F6 87 C8 11 00 00 1F") &&
+        !scan.bytes(process+0x5d,"39 3D ?? ?? ?? ?? 75 4B F6 87 D0 11 00 00 1F")) ||
        scan.relative(scan.value(process+0xc2))!=activePlayer)return {};
     return {table,activePlayer};
 }

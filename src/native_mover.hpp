@@ -104,8 +104,8 @@ inline Vec flyMove(void *action,float dt) {
         after.y=std::clamp(before.y+(after.y-before.y)*dt,-45.f,45.f);
     }
     if((flags&0x90)==0x90) {
-        if(field<int>(mover,0x700)>0) power*=1.6f;
-        else { field<int>(mover,0x700)=0;message(action,24); }
+        if(field<int>(mover,native_binding::cached.layout.fuel)>0) power*=1.6f;
+        else { field<int>(mover,native_binding::cached.layout.fuel)=0;message(action,24); }
     }
     if(particles) for(unsigned i=0;i<hybrid_time::frame.legacy;++i) particles(action,squaredSpeed);
     const Vec angles=field<Vec>(mover,0x18);
@@ -144,7 +144,7 @@ inline void integrateAction(void *action,const Vec &position,float dt,unsigned l
     Vec displacement{};
     if(!fly) {
         displacement={velocity.x,velocity.y*dt,velocity.z};
-        if(!(field<DWORD>(mover,0x328)&0x10000) && (state(action)&0xf000000)!=0x9000000 && field<int>(action,0x44)!=1)
+        if(!(field<DWORD>(mover,native_binding::cached.layout.flags)&0x10000) && (state(action)&0xf000000)!=0x9000000 && field<int>(action,0x44)!=1)
             displacement.y=integrateGravity(velocity.y,dt);
     } else displacement=flyMove(action,dt);
     const auto actionState=state(action);

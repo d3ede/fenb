@@ -1,15 +1,87 @@
 #pragma once
 #include "client_layout.hpp"
 #include "native_patch.hpp"
-#include "generated/native_bindings.hpp"
+#include "generated/expanded_bindings.hpp"
 #include <array>
 
 // Reference RVAs are stable IDs, never addresses in a rebuilt client. Resolve
 // every required code/data dependency before allowing any native hybrid patch.
 namespace native_binding {
+// A single profile owns the complete field layout. Never combine members
+// or instruction probes from two builds.
+struct Layout {
+    DWORD action=0x324,flags=0x328,fuel=0x700,attackCount=0x720,periodic=0x9f4;
+    DWORD ripple=0xd1c,scale=0xd48,goal=0x1180,target=0x1194,processCount=0x11c8;
+    DWORD worldId=0,selection=0x20,device=0x6c;
+    bool expanded() const { return worldId!=0; }
+};
+inline constexpr Layout Expanded{0x328,0x32c,0x708,0x728,0x9fc,0xd24,0xd50,0x1188,0x119c,0x11d0,4,0x24,0x70};
+
+// Bytes preceding a function across an INT3 alignment gap belong to its
+// neighbour. Retain the prefix if it contains a checked reference.
+inline unsigned prefix(size_t i) {
+    const auto &s=catalog::specs[i];
+    // The guild singleton shares its prologue and body with another factory.
+    if(s.reference==0xd5e00 || s.kind!=catalog::Kind::Code || s.offset<2 ||
+       std::strncmp(s.probe+3*(s.offset-2),"cc cc ",6)!=0)return 0;
+    for(const auto &c:catalog::checks)if(c.source==i && c.offset<s.offset)return 0;
+    return s.offset;
+}
 struct Point { DWORD rva=0,anchor=0; };
+// Standalone timing adapters have no dependencies on actor or world fields.
+template<const auto &References> struct Subset {
+    HMODULE module=nullptr;
+    std::array<native_binding::Point,std::size(References)> points{};
+    size_t index(DWORD ref) const {
+        return size_t(std::find(std::begin(References),std::end(References),ref)-std::begin(References));
+    }
+    unsigned char *address(DWORD ref) const {
+        const auto i=index(ref);
+        return i<points.size() && points[i].rva?reinterpret_cast<unsigned char *>(module)+points[i].rva:nullptr;
+    }
+    bool discover(HMODULE image) {
+        client_detail::Image scan(image);
+        return discover(image,scan);
+    }
+    bool discover(HMODULE image,const client_detail::Image &scan) {
+        module=image;points={};
+        return discover(scan,native_binding::catalog::specs,native_binding::catalog::checks) ||
+               discover(scan,native_binding::expanded::specs,native_binding::expanded::checks);
+    }
+    bool discover(const client_detail::Image &scan,const auto &specs,const auto &checks) {
+        using native_binding::catalog::Kind;
+        for(size_t i=0;i<points.size();++i) {
+            const auto spec=std::lower_bound(std::begin(specs),std::end(specs),References[i],
+                [](const auto &s,DWORD ref) { return s.reference<ref; });
+            if(spec==std::end(specs) || spec->reference!=References[i] ||
+               (spec->kind!=Kind::Code && spec->kind!=Kind::Operand))return false;
+            auto &p=points[i];
+            const unsigned skip=prefix(size_t(spec-std::begin(specs)));
+            const DWORD found=scan.find(spec->probe+3*skip);
+            if(found<=skip)return false;
+            p.anchor=found-skip;
+            p.rva=spec->kind==Kind::Code?p.anchor+spec->offset:scan.relative(scan.value(p.anchor+spec->offset));
+            constexpr DWORD access=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE|IMAGE_SCN_MEM_EXECUTE;
+            if(!p.rva || !scan.section(p.rva,4,spec->access,access&~spec->access))return false;
+        }
+        // Retain generated operand relationships within this adapter and check the
+        // remaining external dependencies at each adapter's install site.
+        for(const auto &check:checks) {
+            const auto source=index(specs[check.source].reference),target=index(specs[check.target].reference);
+            if(source==points.size() || target==points.size())continue;
+            const DWORD at=points[source].anchor+check.offset;
+            const DWORD actual=check.relative?DWORD(at+4+int32_t(scan.value(at))):scan.relative(scan.value(at));
+            if(actual!=points[target].rva)return false;
+        }
+        return true;
+    }
+};
 struct Binding {
     HMODULE module=nullptr;
+    Layout layout{};
+    const catalog::Spec &spec(size_t i) const {
+        return layout.expanded()?expanded::specs[i]:catalog::specs[i];
+    }
     std::array<Point,std::size(catalog::specs)> points{};
     bool valid=false;
     DWORD rva(DWORD reference) const {
@@ -30,8 +102,15 @@ struct Binding {
     bool validate(const client_detail::Image &scan) const {
         using catalog::Kind;
         if(!valid)return false;
+        // These fields are read outside the patched instruction spans.
+        // Confirm both the flight read/reset and the complete target record.
+        const auto fuel=scan.find("83 B8 ?? 07 00 00 00 7F 1F 6A 00 6A 00 6A 00 6A 00 C7 80 ?? 07 00 00 00 00 00 00 8B CE 8B 06 6A 00 6A 18 FF 50 04");
+        const auto targetRecord=scan.find("04 00 00 00 89 86 ?? 11 00 00 89 BE ?? 11 00 00 C7 86 ?? 11 00 00 00 00 00 00 C7 86 ?? 11 00 00");
+        if(!fuel || !targetRecord || scan.value(fuel+2)!=layout.fuel || scan.value(fuel+19)!=layout.fuel ||
+           scan.value(targetRecord+6)!=layout.target || scan.value(targetRecord+12)!=layout.target+4 ||
+           scan.value(targetRecord+18)!=layout.target+8 || scan.value(targetRecord+28)!=layout.target+12)return false;
         for(size_t i=0;i<points.size();++i) {
-            const auto &s=catalog::specs[i];const auto &p=points[i];
+            const auto &s=spec(i);const auto &p=points[i];
             constexpr DWORD access=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE|IMAGE_SCN_MEM_EXECUTE;
             if(!p.rva || !scan.section(p.rva,1,s.access,access&~s.access))return false;
             if(s.kind==Kind::Name) {
@@ -40,13 +119,15 @@ struct Binding {
             } else if(s.kind==Kind::Table) {
                 if(scan.typeTable(points[s.source].rva)!=p.rva)return false;
             } else {
-                if(!scan.bytes(p.anchor,s.probe))return false;
+                const auto skip=prefix(i);
+                if(!scan.bytes(p.anchor+skip,s.probe+3*skip))return false;
                 if(s.kind==Kind::Operand && scan.relative(scan.value(p.anchor+s.offset))!=p.rva)return false;
                 if(s.kind==Kind::Method && scan.relative(scan.value(points[s.source].rva+s.offset))!=p.rva)return false;
                 if(s.kind==Kind::Offset && (p.rva!=points[s.source].rva+s.offset || p.anchor!=p.rva))return false;
             }
         }
-        for(const auto &check:catalog::checks) {
+        for(size_t i=0;i<std::size(catalog::checks);++i) {
+            const auto &check=layout.expanded()?expanded::checks[i]:catalog::checks[i];
             const DWORD at=points[check.source].anchor+check.offset;
             const DWORD target=check.relative?DWORD(at+4+int32_t(scan.value(at))):scan.relative(scan.value(at));
             if(target!=points[check.target].rva)return false;
@@ -56,10 +137,14 @@ struct Binding {
     bool discover(HMODULE image,const client_detail::Image &scan) {
         using catalog::Kind;
         valid=false;module=image;points={};
+        layout=scan.find("8B 88 28 03 00 00 85 C9 0F 84 ?? ?? ?? ?? 8B 49 08 8B C1 83 E0 08 81 E1 00 01 00 00 0B C1 0F 85")?Expanded:Layout{};
         for(size_t i=0;i<points.size();++i) {
-            const auto &s=catalog::specs[i];auto &p=points[i];
+            const auto &s=spec(i);auto &p=points[i];
             if(s.kind==Kind::Code || s.kind==Kind::Operand) {
-                p.anchor=scan.find(s.probe);if(!p.anchor)return false;
+                const auto skip=prefix(i);
+                const DWORD found=scan.find(s.probe+3*skip);
+                if(found<=skip)return false;
+                p.anchor=found-skip;
                 p.rva=s.kind==Kind::Code?p.anchor+s.offset:scan.relative(scan.value(p.anchor+s.offset));
             } else if(s.kind==Kind::Name) {
                 p.anchor=scan.string(s.probe);if(p.anchor<s.offset)return false;

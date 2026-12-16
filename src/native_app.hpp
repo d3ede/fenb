@@ -66,14 +66,14 @@ inline void preview() {
 // those branches remain in the legacy UI path and must not be cancelled here.
 inline bool permitsHeldInput(void *window,void *player,void *world) {
     if(!window || !player || !world || (field<DWORD>(player,4)&1u) || field<void *>(player,0x16c)!=world) return false;
-    auto *action=field<void *>(player,0x324);
+    auto *action=field<void *>(player,native_binding::cached.layout.action);
     if(!action) return false;
     const auto &layout=native_window_layout::current;
     const bool left=field<unsigned char>(window,0x45)!=0,selected=field<DWORD>(window,layout.selected)!=0;
     if(field<DWORD>(action,8)&0x108u) return !(left && selected);
     if(field<DWORD>(window,layout.command)!=UINT32_MAX) return false;
     const bool autoAttack=field<DWORD>(window,layout.autoAttack)!=0;
-    if((left || autoAttack) && field<DWORD>(player,0x1180)!=5) {
+    if((left || autoAttack) && field<DWORD>(player,native_binding::cached.layout.goal)!=5) {
         bool expired=false;
         if(selected && !autoAttack) {
             void *timer=static_cast<char *>(window)+layout.timer;
@@ -81,7 +81,7 @@ inline bool permitsHeldInput(void *window,void *player,void *world) {
             expired=timeout(timer)==TRUE;
         }
         if(!(autoAttack || (selected && expired))) return false;
-        return field<void *>(world,0x20)==nullptr;
+        return field<void *>(world,native_binding::cached.layout.selection)==nullptr;
     }
     return true;
 }
@@ -108,25 +108,25 @@ inline bool ordinaryAttack(DWORD state) {
 inline bool autoAttackContext(void *window,void *player,void *world) {
     if(!window || !player || !world || !field<DWORD>(window,native_window_layout::current.autoAttack) ||
        field<DWORD>(window,native_window_layout::current.command)!=UINT32_MAX || (field<DWORD>(player,4)&1u) ||
-       field<void *>(player,0x16c)!=world || field<DWORD>(player,0x1180)!=0) return false;
-    auto action=field<void *>(player,0x324);
+       field<void *>(player,0x16c)!=world || field<DWORD>(player,native_binding::cached.layout.goal)!=0) return false;
+    auto action=field<void *>(player,native_binding::cached.layout.action);
     return action && !(field<DWORD>(action,8)&0x108u);
 }
 inline AutoAttack captureAutoAttack() {
     if(!onThread() || !requestTarget || !canTarget || !playerSlot) return {};
     auto window=native_world::activeWndWorld(),player=*playerSlot,world=native_world::getWorld();
     if(!autoAttackContext(window,player,world)) return {};
-    auto action=field<void *>(player,0x324);
+    auto action=field<void *>(player,native_binding::cached.layout.action);
     if(!ordinaryAttack(field<DWORD>(action,4))) return {};
     auto model=field<void *>(player,0x178);
     if(!model || !field<void *>(model,0x108)) return {};
-    return {window,player,world,action,model,field<void *>(model,0x108),field<DWORD>(player,0x1194)};
+    return {window,player,world,action,model,field<void *>(model,0x108),field<DWORD>(player,native_binding::cached.layout.target)};
 }
 inline void continueAutoAttack(const AutoAttack &before) {
     if(!before.player || !onThread() || !playerSlot || *playerSlot!=before.player ||
        native_world::activeWndWorld()!=before.window || native_world::getWorld()!=before.world ||
        !autoAttackContext(before.window,before.player,before.world) ||
-       field<void *>(before.player,0x324)!=before.action || (field<DWORD>(before.action,4)&0xff0000u) ||
+       field<void *>(before.player,native_binding::cached.layout.action)!=before.action || (field<DWORD>(before.action,4)&0xff0000u) ||
        field<void *>(before.player,0x178)!=before.model || field<void *>(before.model,0x108)!=before.motion ||
        !field<int>(before.model,0x9c)) return;
     // Native CWndWorld::Process runs world -> target request. The hybrid UI
@@ -134,7 +134,7 @@ inline void continueAutoAttack(const AutoAttack &before) {
     // finish an attack, select idle on the next render and only then requeue
     // auto-attack. Complete that same native request immediately after world.
     // Never replay a skill, click, movement goal or request for a changed target.
-    auto target=field<void *>(before.world,0x20);
+    auto target=field<void *>(before.world,native_binding::cached.layout.selection);
     if(!target || (field<DWORD>(target,4)&1u) || field<DWORD>(target,0x170)!=5 ||
        field<void *>(target,0x16c)!=before.world || field<DWORD>(target,0x2d4)!=before.target) return;
     hybrid_time::Scope input(hybrid_time::Stage::Input);
@@ -148,8 +148,10 @@ inline TargetCheck targetCheck(HMODULE image,const unsigned char *call) {
     // Both inspected implementations retain ECX=this, one stack argument and
     // the native target-permission checks; the new build realigns its stack.
     const DWORD old=scan.find("55 8B EC 83 EC 08 53 8B D9 56 57 6A 51 8D 8B 70 03 00 00 89 5D FC E8 ?? ?? ?? ?? 85 C0 75 2C 8B 7D 08 33 F6 8B 83 6C 01 00 00");
-    const DWORD updated=scan.find("53 8B DC 83 EC 08 83 E4 F8 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 83 EC 08 56 57 8B F9 6A 51 89 7D FC 8D 8F 70 03 00 00 E8 ?? ?? ?? ?? 85 C0 75 2F 8B 87 6C 01 00 00 33 F6 8B 7B 08");
-    if(!target || (target!=old && target!=updated))return nullptr;
+    const DWORD updated=scan.find(native_binding::cached.layout.expanded() ?
+        "53 8B DC 83 EC 08 83 E4 F8 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 83 EC 08 56 57 8B F9 6A 51 89 7D F8 8D 8F 74 03 00 00 E8 ?? ?? ?? ?? 85 C0 75 2F 8B 87 6C 01 00 00 33 F6 8B 7B 08" :
+        "53 8B DC 83 EC 08 83 E4 F8 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 83 EC 08 56 57 8B F9 6A 51 89 7D FC 8D 8F 70 03 00 00 E8 ?? ?? ?? ?? 85 C0 75 2F 8B 87 6C 01 00 00 33 F6 8B 7B 08");
+    if(!target || (target!=updated && (native_binding::cached.layout.expanded() || target!=old)))return nullptr;
     return reinterpret_cast<TargetCheck>(reinterpret_cast<unsigned char *>(image)+target);
 }
 inline bool install() {

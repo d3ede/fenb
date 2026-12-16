@@ -13,13 +13,14 @@ DWORD counter=0;
 unsigned appCalls=0,worldCalls=0,networkCalls=0,inputCalls=0,cameraCalls=0;
 Vec lastControlPosition{};
 bool resetDuringApp=false;
+DWORD actionOffset,goalOffset,targetOffset,selectionOffset,processOffset;
 float speed(void *,float) { return .08f; }
 void __thiscall state(void *a,DWORD mask,float speed) { if(mask==4) native_mover::field<float>(a,0x50)=speed; }
 void __thiscall mover(void *p) {
     using native_mover::field;
     ++worldCalls;
     assert(hybrid_time::frame.stage==hybrid_time::Stage::World && hybrid_time::frame.ticks<=1.000001f);
-    auto *action=field<void *>(p,0x324),*model=field<void *>(p,0x178);
+    auto *action=field<void *>(p,actionOffset),*model=field<void *>(p,0x178);
     if(native_animation::hitHook(model,nullptr)&1)++(p==actor?playerHits:mobHits);
     const Vec position=field<Vec>(p,0x160);
     field<Vec>(action,0x74)=position;field<Vec>(action,0x68)={};
@@ -77,10 +78,10 @@ void initialize() {
     actorTable[6]=reinterpret_cast<void *>(&mover);actionTable[2]=reinterpret_cast<void *>(&native_mover::stateHook);
     previewTable[21]=reinterpret_cast<void *>(&movePreview);
     field<void **>(actor,0)=actorTable;field<void **>(action,0)=actionTable;field<void **>(previewModel,0)=previewTable;
-    field<void *>(actor,0x324)=action;field<void *>(actor,0x178)=model;field<void *>(actor,0x16c)=world;
+    field<void *>(actor,actionOffset)=action;field<void *>(actor,0x178)=model;field<void *>(actor,0x16c)=world;
     field<DWORD>(actor,0x170)=5;field<void *>(action,0xc)=actor;field<DWORD>(action,4)=4;field<int>(action,0x44)=1;
     field<void **>(mob,0)=actorTable;field<void **>(mobAction,0)=actionTable;
-    field<void *>(mob,0x324)=mobAction;field<void *>(mob,0x178)=mobModel;field<void *>(mob,0x16c)=world;
+    field<void *>(mob,actionOffset)=mobAction;field<void *>(mob,0x178)=mobModel;field<void *>(mob,0x16c)=world;
     field<DWORD>(mob,0x170)=5;field<void *>(mobAction,0xc)=mob;field<DWORD>(mobAction,4)=4;field<int>(mobAction,0x44)=1;
     field<Vec>(mob,0x160)={1.5f,0,0};
     const std::array<float,16> identity={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
@@ -124,24 +125,24 @@ bool hitStop=false;
 int __thiscall canTarget(void *p,void *target) { assert(p==actor && target==mob);return 1; }
 int __thiscall request(void *p,void *target) {
     assert(p==window && target==mob && !(field<DWORD>(action,4)&0xff0000u));
-    assert(!field<DWORD>(actor,0x1180));
-    ++requests;field<DWORD>(actor,0x1180)=3;return 1;
+    assert(!field<DWORD>(actor,goalOffset));
+    ++requests;field<DWORD>(actor,goalOffset)=3;return 1;
 }
 void __thiscall process(void *) {
     // Native ordering: goal processing -> state/completion -> animation phase.
     // Selecting idle after completion but before a new request reproduces the
     // high-FPS regression. Native completion retains the finished clip itself.
     if(!(field<DWORD>(action,4)&0xff0000u)) {
-        if(field<DWORD>(actor,0x1180)==3) {
-            ++starts;cycleHits=0;field<DWORD>(actor,0x1180)=0;
-            field<DWORD>(actor,0x1194)=77;field<DWORD>(action,4)=attackState|0xa;
+        if(field<DWORD>(actor,goalOffset)==3) {
+            ++starts;cycleHits=0;field<DWORD>(actor,goalOffset)=0;
+            field<DWORD>(actor,targetOffset)=77;field<DWORD>(action,4)=attackState|0xa;
             field<int>(model,0xa8)=29;field<float>(model,0xa0)=field<float>(model,0xa4)=0;
             field<int>(model,0x9c)=0;
         } else { ++idleFrames;field<int>(model,0xa8)=42; }
     }
     if(field<DWORD>(action,4)&0xff0000u) {
         if(field<int>(model,0x9c)) {
-            assert(cycleHits==1);++completions;field<DWORD>(action,4)=0xa;field<DWORD>(actor,0x1194)=0;
+            assert(cycleHits==1);++completions;field<DWORD>(action,4)=0xa;field<DWORD>(actor,targetOffset)=0;
         }
         const int pause=native_animation::capturePause(model);
         if(pause) { --field<int>(model,0x94);native_animation::settlePause(model,pause); }
@@ -155,15 +156,15 @@ void __thiscall process(void *) {
 HRESULT __thiscall app(void *) {
     ++counter;
     native_world::legacyWorldHook(world,nullptr);
-    if(!(field<DWORD>(action,4)&0xff0000u) && !field<DWORD>(actor,0x1180))request(window,mob);
+    if(!(field<DWORD>(action,4)&0xff0000u) && !field<DWORD>(actor,goalOffset))request(window,mob);
     return S_OK;
 }
 unsigned run(int fps,DWORD state,bool repeat,bool pause,bool background=false) {
     initialize();attackState=state;hitStop=pause;idleFrames=completions=requests=hits=cycleHits=0;starts=1;
     native_app::canTarget=&canTarget;native_app::requestTarget=repeat?&request:nullptr;
     native_world::originalWorld=&process;
-    field<void *>(world,0x20)=mob;field<DWORD>(mob,0x2d4)=77;
-    field<DWORD>(actor,0x1194)=77;field<DWORD>(window,0x2000)=1;
+    field<void *>(world,selectionOffset)=mob;field<DWORD>(mob,0x2d4)=77;
+    field<DWORD>(actor,targetOffset)=77;field<DWORD>(window,0x2000)=1;
     field<DWORD>(action,4)=state|0xa;field<DWORD>(action,8)=1;
     field<int>(model,0xa8)=29;field<int>(model,0xb4)=1;field<float>(model,0xac)=.5f;
     std::fill(std::begin(attributes),std::end(attributes),native_animation::Attribute{});
@@ -183,7 +184,12 @@ void test() {
         for(bool pause:{false,true})for(bool background:{false,true})assert(run(fps,state,true,pause,background)==0);
 }
 }
-int main() {
+void verifyLayout(bool expanded) {
+    resetDuringApp=false;
+    native_binding::cached.layout=expanded?native_binding::Expanded:native_binding::Layout{};
+    actionOffset=expanded?0x328:0x324;goalOffset=expanded?0x1188:0x1180;
+    targetOffset=expanded?0x119c:0x1194;selectionOffset=expanded?0x24:0x20;
+    processOffset=expanded?0x11d0:0x11c8;
     for(bool background:{false,true})for(int fps:{30,60,144,240,500,1000}) {
         initialize();float elapsed=1.f/fps;unsigned fractionalMoves=0;
         for(int i=0;i<=fps*2;++i) {
@@ -211,10 +217,10 @@ int main() {
         if(fps>=144)assert(fractionalMoves>0);
         assert(playerHits==12 && mobHits==12);
         assert(native_mover::field<unsigned>(sourceSfx,0x5f0)==126 && native_mover::field<unsigned>(targetSfx,0x5f0)==126);
-        assert(native_mover::field<DWORD>(mob,0x11c8)==126);
+        assert(native_mover::field<DWORD>(mob,processOffset)==126);
         const unsigned renders=unsigned(fps*2+1);
         assert(appCalls==126 && counter==126 && networkCalls==renders*3 && inputCalls==renders && cameraCalls==renders);
-        assert(native_mover::field<DWORD>(actor,0x11c8)==126 && native_mover::field<DWORD>(action,0x40)==126);
+        assert(native_mover::field<DWORD>(actor,processOffset)==126 && native_mover::field<DWORD>(action,0x40)==126);
         assert(std::fabs(native_mover::field<Vec>(actor,0x160).x-10.08f)<.002f);
         assert(std::fabs(native_mover::field<float>(model,0xa0)-126)<.003f);
         assert(std::fabs(native_mover::field<float>(previewModel,0xa0)-126)<.003f);
@@ -239,5 +245,9 @@ int main() {
     assert(native_hybrid::run(nullptr,&elapsed,0,1000000,move,[] {return true;})==S_OK);
     assert(appCalls==1 && worldCalls==0 && inputCalls==0 && cameraCalls==0 && !hybrid_time::frame.active);
     combat::test();
+}
+int main() {
+    verifyLayout(false);
+    verifyLayout(true);
     puts("Native hybrid integration: per-render player/mob positions, matching skill origins and world matrices, attack counts, legacy SFX lifetime, input/network frequency and multipass camera quake agree at 30..1000 FPS.");
 }

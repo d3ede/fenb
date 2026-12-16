@@ -116,6 +116,7 @@ HRESULT __fastcall MoveHook(void *application, void *) {
         }
     }
     if(resetPresentation) {
+        if(native_sfx_time::renderOnly)native_sfx_time::reset();
         native_layer_time::reset();
         visual_camera::resetTimeline();
         visual_animation::resetTimeline();
@@ -133,7 +134,10 @@ HRESULT __fastcall MoveHook(void *application, void *) {
         return native_hybrid::run(application,elapsed,nativeNow,s->frequency,original,
             [&]() { return hookedState.load()==s; },native_background::pumping);
     }
-    if(fallbackFrame)native_layer_time::advanceFallback(nativeNow,s->frequency);
+    if(fallbackFrame) {
+        native_layer_time::advanceFallback(nativeNow,s->frequency);
+        native_sfx_time::beginFallback(steps);
+    }
     // No lock across game code: FrameMove can receive packets and recreate DX9 devices.
     const float renderElapsed = *elapsed;
     HRESULT result = S_OK;
@@ -255,6 +259,7 @@ void FpsLimiter::update(bool unlock,bool background) {
                 s.nativeHybrid=native_hybrid::install();
                 if(!s.nativeHybrid) {
                     visual_animation::install();visual_camera::install();
+                    if(!native_sfx_time::installFallback())Log("FPS fallback: equipment effect timing unavailable.");
                     if(!native_layer_time::install())Log("FPS fallback: cloud-layer timing ABI guard rejected; native cloud rendering retained.");
                 }
                 Log(s.nativeHybrid ? "FPS unlock: native hybrid delta-time loop installed; render limiter released."
@@ -264,7 +269,7 @@ void FpsLimiter::update(bool unlock,bool background) {
         } else if(!--s.owners) {
             visual_camera::uninstall();visual_animation::uninstall();
             if(s.nativeHybrid) { native_hybrid::uninstall();s.nativeHybrid=false; }
-            else native_layer_time::uninstall();
+            else { native_layer_time::uninstall();native_sfx_time::uninstall(); }
             *b.lastTick=timeGetTime();*b.elapsed=0;InterlockedExchange(b.enabled,s.originalFlag);
             s.scheduler.reset();presentation_clock::reset();
             Log("FPS unlock: native simulation and render pacing restored.");

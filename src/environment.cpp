@@ -157,7 +157,7 @@ environment_detail::Binding environment_detail::InspectImage(HMODULE image, cons
             base + SkyRva,
             reinterpret_cast<int *>(base + l.weather),
             reinterpret_cast<void **>(base + PlayerRva),
-            reinterpret_cast<InitFall>(base + l.initFall)};
+            reinterpret_cast<InitFall>(base + l.initFall),l.worldId};
 }
 
 bool environment_detail::PlayerPosition(const Binding &binding,float (&position)[3],uint64_t *worldKey) {
@@ -171,7 +171,7 @@ bool environment_detail::PlayerPosition(const Binding &binding,float (&position)
     if(worldKey){
         *worldKey=0;void *world=nullptr;int id=0;
         if(ReadProcessMemory(GetCurrentProcess(),static_cast<unsigned char *>(player)+0x16c,&world,sizeof(world),&read)&&
-            read==sizeof(world)&&world&&ReadProcessMemory(GetCurrentProcess(),world,&id,sizeof(id),&read)&&read==sizeof(id))
+            read==sizeof(world)&&world&&ReadProcessMemory(GetCurrentProcess(),static_cast<unsigned char *>(world)+binding.worldId,&id,sizeof(id),&read)&&read==sizeof(id))
             *worldKey=(uint64_t(reinterpret_cast<uintptr_t>(world))<<32)|uint32_t(id);
     }
     memcpy(position,sample,sizeof(sample));return true;

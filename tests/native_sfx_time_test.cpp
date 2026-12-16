@@ -1,4 +1,5 @@
 #include "native_hybrid.hpp"
+#include "fixed_step.hpp"
 #include <cassert>
 #include <cstdio>
 void Log(const char *) {}
@@ -25,6 +26,19 @@ void testRates() {
         }
         assert(model.calls==126 && model.angle==378 && native_sfx_time::field<WORD>(&model,0x150)==126);
     }
+}
+void testRenderFallback() {
+    native_sfx_time::installed=native_sfx_time::renderOnly=true;
+    native_sfx_time::original=&process;endAt=0;hybrid_time::frame={};
+    for(int fps:{30,60,144,240,500,1000}) {
+        native_sfx_time::reset();Model glow;FixedStep scheduler;
+        for(int frame=0;frame<=2*fps;++frame) {
+            native_sfx_time::beginFallback(scheduler.advance(int64_t(frame)*1000000/fps,1000000));
+            for(int pass=0;pass<4;++pass)assert(!native_sfx_time::processHook(&glow,nullptr));
+        }
+        assert(glow.calls==126 && glow.angle==378);
+    }
+    native_sfx_time::uninstall();
 }
 void testEndAndLifetime() {
     native_sfx_time::reset();native_sfx_time::installed=true;native_sfx_time::original=&process;
@@ -58,7 +72,7 @@ void testLegacyAndFallback() {
 }
 }
 int main() {
-    testRates();testEndAndLifetime();testLegacyAndFallback();native_sfx_time::uninstall();
+    testRates();testRenderFallback();testEndAndLifetime();testLegacyAndFallback();native_sfx_time::uninstall();
     assert(!native_sfx_time::install());
     puts("Native SFX timing: 30..1000 FPS, shared world/render budgets, multipass, loop/expiry ownership, destruction and address reuse passed.");
 }

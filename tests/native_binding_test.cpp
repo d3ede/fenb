@@ -100,13 +100,14 @@ bool materializeWritablePages(HMODULE image) {
     }
     return true;
 }
-bool rejectMutation(HMODULE image,DWORD at,const char *name) {
+bool checkMutation(HMODULE image,DWORD at,const char *name,bool shouldInstall=false) {
     auto *byte=reinterpret_cast<unsigned char *>(image)+at;
     DWORD protection=0,ignored=0;
     if(!VirtualProtect(byte,1,PAGE_EXECUTE_READWRITE,&protection))return false;
     const auto original=*byte;*byte^=0x08;
     if(!VirtualProtect(byte,1,protection,&ignored))return false;
     const auto corrupted=snapshot(image);
+    if(shouldInstall)native_binding::cached={}; // Force discovery with different alignment bytes.
     const bool accepted=native_hybrid::install();native_hybrid::uninstall();
     const bool untouched=identical(corrupted);
     if(!VirtualProtect(byte,1,PAGE_EXECUTE_READWRITE,&ignored))return false;
@@ -114,7 +115,7 @@ bool rejectMutation(HMODULE image,DWORD at,const char *name) {
     if(!VirtualProtect(byte,1,protection,&ignored))return false;
     const bool recovered=native_binding::prepare(image);
     std::printf("ABI mutation %s: rejected=%d untouched=%d recovered=%d\n",name,!accepted,untouched,recovered);
-    return !accepted && untouched && recovered;
+    return accepted==shouldInstall && untouched && recovered;
 }
 bool rejectionAndMutableData(HMODULE image) {
     if(!native_binding::prepare(image))return false;
@@ -134,24 +135,29 @@ bool rejectionAndMutableData(HMODULE image) {
     const auto entryMessage=native_binding::cached.rva(0xe2f61)+2;
     const auto entrySleep=native_binding::cached.rva(0xe2fb1)+2;
     const auto entryEnvironment=native_binding::cached.rva(0xe2fc5)+1;
+    const auto moverAction=native_binding::cached.rva(0x140892)+12;
+    const auto worldDevice=native_binding::cached.rva(0x38fe70)+68;
     const auto descriptor=native_binding::cached.rva(0x83760c)+8;
     // A wrong callee must fail even when the CALL opcode and register ABI match.
-    if(!rejectMutation(image,call,"action CALL target") || !rejectMutation(image,code,"animation instruction") ||
-       !rejectMutation(image,descriptor,"SFX RTTI identity") ||
-       !rejectMutation(image,repeatCall,"auto-attack request CALL target") ||
-       !rejectMutation(image,completion,"animation completion instruction") ||
-       !rejectMutation(image,effectCall,"render-driven SFX CALL target") ||
-       !rejectMutation(image,ownedEffectCall,"RTTI-owned SFX CALL target") ||
-       !rejectMutation(image,cloudStore,"cloud-layer offset store") ||
-       !rejectMutation(image,terrainCloudStore,"terrain cloud-layer offset store") ||
-       !rejectMutation(image,selectedMember,"window selected-command member") ||
-       !rejectMutation(image,rollMember,"window flight-roll member") ||
-       !rejectMutation(image,targetCheckCall,"native target-permission callee") ||
-       !rejectMutation(image,messageImport,"inactive GetMessage import") ||
-       !rejectMutation(image,renderPermission,"background render-permission CALL target") ||
-       !rejectMutation(image,entryMessage,"WinMain inactive GetMessage import") ||
-       !rejectMutation(image,entrySleep,"WinMain lost-device Sleep import") ||
-       !rejectMutation(image,entryEnvironment,"WinMain environment CALL target"))return false;
+    if(!checkMutation(image,native_binding::cached.rva(0x151330)-1,"function padding",true) ||
+       !checkMutation(image,call,"action CALL target") || !checkMutation(image,code,"animation instruction") ||
+       !checkMutation(image,moverAction,"mover action member") ||
+       !checkMutation(image,worldDevice,"world device member") ||
+       !checkMutation(image,descriptor,"SFX RTTI identity") ||
+       !checkMutation(image,repeatCall,"auto-attack request CALL target") ||
+       !checkMutation(image,completion,"animation completion instruction") ||
+       !checkMutation(image,effectCall,"render-driven SFX CALL target") ||
+       !checkMutation(image,ownedEffectCall,"RTTI-owned SFX CALL target") ||
+       !checkMutation(image,cloudStore,"cloud-layer offset store") ||
+       !checkMutation(image,terrainCloudStore,"terrain cloud-layer offset store") ||
+       !checkMutation(image,selectedMember,"window selected-command member") ||
+       !checkMutation(image,rollMember,"window flight-roll member") ||
+       !checkMutation(image,targetCheckCall,"native target-permission callee") ||
+       !checkMutation(image,messageImport,"inactive GetMessage import") ||
+       !checkMutation(image,renderPermission,"background render-permission CALL target") ||
+       !checkMutation(image,entryMessage,"WinMain inactive GetMessage import") ||
+       !checkMutation(image,entrySleep,"WinMain lost-device Sleep import") ||
+       !checkMutation(image,entryEnvironment,"WinMain environment CALL target"))return false;
     // A live player's pointer is mutable gameplay state, not an ABI signature.
     auto **slot=reinterpret_cast<void **>(native_binding::cached.address(0x842168));
     DWORD protection=0,ignored=0;
@@ -208,7 +214,7 @@ bool fpsAndBackgroundRoundTrip(HMODULE image) {
     auto binding=fps_detail::InspectImage(image);
     if(!binding){*singleton=previous;return false;}
     const auto environment=environment_detail::InspectImage(image);
-    if(!environment){*singleton=previous;std::fprintf(stderr,"Native environment ABI rejected\n");return false;}
+    if(!environment || environment.worldId!=native_binding::cached.layout.worldId){*singleton=previous;std::fprintf(stderr,"Native environment ABI rejected\n");return false;}
     std::puts("Native environment: clock, sky, weather, player and render binding accepted.");
     const auto tick=*binding.lastTick;
     const auto elapsed=*binding.elapsed;
@@ -297,7 +303,7 @@ bool cloudFallbackRoundTrip(HMODULE image) {
     bool ok=true;
     {
         FpsLimiter first(state),second(state);first.update(true);second.update(true);
-        ok=first.active() && !state.nativeHybrid && native_layer_time::installed && state.owners==2;
+        ok=first.active() && !state.nativeHybrid && native_layer_time::installed && native_sfx_time::renderOnly && state.owners==2;
         for(int fps:{30,60,144,240,500,1000}) {
             state.scheduler.reset();native_layer_time::reset();fallbackMoves=0;fallbackBadDelta=false;
             if(!native_layer_time::installed){ok=false;break;}
@@ -312,12 +318,24 @@ bool cloudFallbackRoundTrip(HMODULE image) {
             ok=fallbackMoves==126 && !fallbackBadDelta && ok;
             std::printf("Updated-client fallback clouds at %d FPS: cumulative=%d, native ticks=%u\n",fps,ok,fallbackMoves);
         }
-        first.update(false);ok=native_layer_time::installed && state.owners==1 && ok;
-        second.update(false);ok=!native_layer_time::installed && !state.owners && *binding.frameMove==binding.originalMove && ok;
+        first.update(false);ok=native_layer_time::installed && native_sfx_time::installed && state.owners==1 && ok;
+        second.update(false);ok=!native_layer_time::installed && !native_sfx_time::installed && !state.owners && *binding.frameMove==binding.originalMove && ok;
     }
     for(size_t i=0;i<6;++i)*reinterpret_cast<float *>(layers.address(native_layer_time::References[8+i]))=phases[i];
     active=previousActive;*binding.lastTick=previousTick;*binding.elapsed=previousElapsed;*binding.frameElapsed=previousRenderElapsed;
     ok=replace(nativeMove) && ok;*singleton=previous;
+    native_binding::Subset<native_sfx_time::RenderReferences> effects;
+    if(!effects.discover(image))return false;
+    auto *call=effects.address(native_sfx_time::RenderSites[0])+1;
+    DWORD prior=0,unused=0;
+    if(!VirtualProtect(call,1,PAGE_EXECUTE_READWRITE,&prior))return false;
+    *call^=8;
+    const auto invalidEffect=snapshot(image);
+    const bool effectRejected=!native_sfx_time::installFallback();
+    native_sfx_time::uninstall();
+    ok=effectRejected && identical(invalidEffect) && ok;
+    *call^=8;
+    if(!VirtualProtect(call,1,prior,&unused))return false;
     // A changed cloud store must fail before applying any partial patch.
     auto *store=layers.address(0x2f8d94)+4;
     DWORD protection=0,ignored=0;

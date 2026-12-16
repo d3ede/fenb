@@ -59,7 +59,7 @@ template<class T> inline bool read(const void *p,T &out) {
 inline bool same(Vec a,Vec b) { return a.x==b.x && a.y==b.y && a.z==b.z; }
 inline Vec scale(Vec v,float amount) { return {v.x*amount,v.y*amount,v.z*amount}; }
 inline void *getWorld() { return worldSlot ? *worldSlot : nullptr; }
-inline void *getDevice() { auto *world=getWorld();return world ? field<void *>(world,0x6c) : nullptr; }
+inline void *getDevice() { auto *world=getWorld();return world ? field<void *>(world,native_binding::cached.layout.device) : nullptr; }
 inline void *activeWndWorld() { return wndWorldSlot ? *wndWorldSlot : nullptr; }
 inline std::array<float,16> rotation(Vec angles) {
     constexpr float radians=-3.14159265358979323846f/360.f;
@@ -189,7 +189,7 @@ inline void __cdecl postObjectsHook() {
 }
 inline void __fastcall legacyWorldHook(void *world,void *) {
     if(onThread() && hybrid_time::frame.stage==hybrid_time::Stage::Legacy) {
-        observedWorld=world;observedDevice=field<void *>(world,0x6c);return;
+        observedWorld=world;observedDevice=field<void *>(world,native_binding::cached.layout.device);return;
     }
     originalWorld(world);
 }
@@ -203,7 +203,7 @@ inline void continuousWorld() {
     // Reload after legacy packet/UI work: that work may have changed maps or
     // deleted the previous player. Never retain a world pointer across frames.
     if(!world || !player || (field<DWORD>(player,4)&1u) || field<void *>(player,0x16c)!=world) return;
-    observedWorld=world;observedDevice=field<void *>(world,0x6c);
+    observedWorld=world;observedDevice=field<void *>(world,native_binding::cached.layout.device);
     if(alphaHistory.size()>16384) alphaHistory.clear();
     if(cameraSlot) *cameraSlot=nativeCamera;
     hybrid_time::Scope continuous(hybrid_time::Stage::World);
@@ -218,7 +218,7 @@ inline void __fastcall weatherHook(void *sky,void *) {
     // Perform that same transition before supplying interval-scaled velocities,
     // so the first snow frame also uses dt rather than one complete old tick.
     void *world=field<void *>(sky,0xa0);
-    if(weatherEnabled && *weatherEnabled && originalInitFall && world && field<int>(world,0)==2 &&
+    if(weatherEnabled && *weatherEnabled && originalInitFall && world && field<int>(world,native_binding::cached.layout.worldId)==2 &&
        field<int>(sky,0x20)!=3 && !field<int>(sky,0x2b038)) {
         field<int>(sky,0x20)=3;originalInitFall(sky);
     }

@@ -9,42 +9,7 @@ namespace native_layer_time {
 // this adapter's generated probes so a changed actor ABI cannot disable it.
 inline constexpr DWORD References[]={0x38975a,0x3897ef,0x3897f7,0x2f8d3c,0x2f8d50,0x2f8d6c,0x2f8d80,0x2f8d94,
     0x9abbe8,0x9abbec,0x84215c,0x842158,0x842164,0x842160,0x7b9c7c,0x7b9c80,0x7b9c84};
-struct Binding {
-    HMODULE module=nullptr;
-    std::array<native_binding::Point,std::size(References)> points{};
-    size_t index(DWORD ref) const {
-        return size_t(std::find(std::begin(References),std::end(References),ref)-std::begin(References));
-    }
-    unsigned char *address(DWORD ref) const {
-        const auto i=index(ref);
-        return i<points.size() && points[i].rva?reinterpret_cast<unsigned char *>(module)+points[i].rva:nullptr;
-    }
-    bool discover(HMODULE image) {
-        module=image;points={};client_detail::Image scan(image);
-        using namespace native_binding::catalog;
-        for(size_t i=0;i<points.size();++i) {
-            const auto spec=std::lower_bound(std::begin(specs),std::end(specs),References[i],
-                [](const auto &s,DWORD ref) { return s.reference<ref; });
-            if(spec==std::end(specs) || spec->reference!=References[i] ||
-               (spec->kind!=Kind::Code && spec->kind!=Kind::Operand))return false;
-            auto &p=points[i];p.anchor=scan.find(spec->probe);
-            if(!p.anchor)return false;
-            p.rva=spec->kind==Kind::Code?p.anchor+spec->offset:scan.relative(scan.value(p.anchor+spec->offset));
-            constexpr DWORD access=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE|IMAGE_SCN_MEM_EXECUTE;
-            if(!p.rva || !scan.section(p.rva,4,spec->access,access&~spec->access))return false;
-        }
-        // Retain generated operand relationships within this adapter as well
-        // as the exact store checks below; wildcard addresses are not trusted.
-        for(const auto &check:checks) {
-            const auto source=index(specs[check.source].reference),target=index(specs[check.target].reference);
-            if(source==points.size() || target==points.size())continue;
-            const DWORD at=points[source].anchor+check.offset;
-            const DWORD actual=check.relative?DWORD(at+4+int32_t(scan.value(at))):scan.relative(scan.value(at));
-            if(actual!=points[target].rva)return false;
-        }
-        return true;
-    }
-};
+using Binding=native_binding::Subset<References>;
 inline native_patch::Set patches;
 inline hybrid_time::Clock fallbackClock;
 inline float *offsets[6]{},*increments[6]{};

@@ -45,12 +45,12 @@ inline void periodicOnce(void *mover,uint32_t index) {
             auto **table=field<void **>(mover,0);
             reinterpret_cast<Process>(table[18])(mover);
         }
-        auto &counter=field<uint32_t>(mover,0x9f4);if(counter) --counter;
+        auto &counter=field<uint32_t>(mover,native_binding::cached.layout.periodic);if(counter) --counter;
     }
 }
 inline void __fastcall periodicHook(void *mover,void *) {
     const unsigned count=steps();
-    auto &counter=field<uint32_t>(mover,0x11c8);
+    auto &counter=field<uint32_t>(mover,native_binding::cached.layout.processCount);
     const uint32_t start=counter;
     hybrid_time::Scope legacy(hybrid_time::Stage::Legacy,1.f,1);
     for(unsigned i=0;i<count;++i) { counter=start+i;periodicOnce(mover,counter); }
@@ -69,19 +69,19 @@ inline void __fastcall aiHook(void *ai,void *) {
     for(unsigned i=0;i<count;++i) reinterpret_cast<Process>(field<void **>(ai,0)[2])(ai);
 }
 inline void __fastcall attackCountHook(void *mover,void *) {
-    auto &counter=field<int>(mover,0x720);
-    if(counter>0) field<uint32_t>(mover,0x720)+=steps();
+    auto &counter=field<int>(mover,native_binding::cached.layout.attackCount);
+    if(counter>0) field<uint32_t>(mover,native_binding::cached.layout.attackCount)+=steps();
 }
-inline void __fastcall processCountHook(void *mover,void *) { field<uint32_t>(mover,0x11c8)+=steps(); }
+inline void __fastcall processCountHook(void *mover,void *) { field<uint32_t>(mover,native_binding::cached.layout.processCount)+=steps(); }
 struct RipplePlan { void *mover=nullptr;uint64_t serial=0;unsigned events=0;unsigned char after=0; };
 inline thread_local RipplePlan ripple;
 inline void __fastcall waterCountHook(void *mover,void *) {
-    auto &counter=field<unsigned char>(mover,0xd1c);
+    auto &counter=field<unsigned char>(mover,native_binding::cached.layout.ripple);
     if(ripple.mover==mover && ripple.serial==hybrid_time::frame.serial) { counter=ripple.after;ripple={}; }
     else counter=static_cast<unsigned char>(unsigned(counter)+steps());
 }
 inline bool __fastcall waterReadyHook(void *mover,void *) {
-    unsigned counter=field<unsigned char>(mover,0xd1c),events=0;
+    unsigned counter=field<unsigned char>(mover,native_binding::cached.layout.ripple),events=0;
     for(unsigned i=0,count=steps();i<count;++i) {
         if(counter>7) { ++events;counter=0; }
         counter=(counter+1)&255u;
@@ -188,7 +188,8 @@ inline bool install() {
 #else
     auto image=native_patch::image();native_binding::Image scan(image);
     if(!scan.bytes(0x3098d0,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC D0 01 00 00") ||
-       !scan.bytes(0x31e1c0,"56 8B F1 8B 86 A8 11 00 00 83 F8 01 0F 85") ||
+       !scan.bytes(0x31e1c0,native_binding::cached.layout.expanded() ? "56 8B F1 8B 86 B0 11 00 00 83 F8 01 0F 85" :
+                              "56 8B F1 8B 86 A8 11 00 00 83 F8 01 0F 85") ||
        !scan.bytes(0x307e20,"55 8B EC 83 EC 10 53 8B D9 89 5D FC") ||
        !scan.bytes(0x310540,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00") ||
        !scan.bytes(0x3a6c70,"55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00") ||
@@ -205,9 +206,11 @@ inline bool install() {
     const uint32_t periodicNext=uint32_t(scan.address(0x3099b0)-(scan.address(0x309920)+12));
     std::memcpy(periodicNew+3,&periodicCall,4);std::memcpy(periodicNew+8,&periodicNext,4);
     const unsigned char patternCall[]={0xe8,0xf5,0x46,1,0},questCall[]={0xe8,0xc3,0xd7,0xff,0xff},aiCall[]={0x8b,1,0xff,0x50,8};
-    const unsigned char attackOld[]={0x8b,0x87,0x20,7,0,0,0x85,0xc0,0x7e,7,0x40,0x89,0x87,0x20,7,0,0};
-    const unsigned char countOld[]={0xff,0x87,0xc8,0x11,0,0},waterCountOld[]={0xfe,0x87,0x1c,0x0d,0,0};
-    const unsigned char waterReadyOld[]={0x80,0xbf,0x1c,0x0d,0,0,7},rippleCall[]={0xe8,0x7d,0x2e,0xff,0xff};
+    const auto &layout=native_binding::cached.layout;
+    const auto attack=BYTE(layout.attackCount),water=BYTE(layout.ripple);
+    const unsigned char attackOld[]={0x8b,0x87,attack,7,0,0,0x85,0xc0,0x7e,7,0x40,0x89,0x87,attack,7,0,0};
+    const unsigned char countOld[]={0xff,0x87,BYTE(layout.processCount),0x11,0,0},waterCountOld[]={0xfe,0x87,water,0x0d,0,0};
+    const unsigned char waterReadyOld[]={0x80,0xbf,water,0x0d,0,0,7},rippleCall[]={0xe8,0x7d,0x2e,0xff,0xff};
     unsigned char waterReadyNew[]={0xe8,0,0,0,0,0x84,0xc0};
     const uint32_t waterReadyTarget=uint32_t(reinterpret_cast<uintptr_t>(&waterReadyThunk)-reinterpret_cast<uintptr_t>(scan.address(0x309f51))-5);
     std::memcpy(waterReadyNew+1,&waterReadyTarget,4);

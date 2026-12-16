@@ -34,9 +34,13 @@ inline HRESULT __fastcall renderHook(void *group,void *,IDirect3DDevice9 *device
 inline Batch discover(HMODULE module) {
     client_detail::Image image(module);
     const DWORD normal=image.find("55 8B EC 51 56 57 8B 7D 08 33 F6 0F 1F 44 00 00 57 8D 8E ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C6 3C 81 FE 80 07 00 00 75 E9");
-    const DWORD alternate=image.find("8B 7F 6C 33 F6 0F 1F 00 57 8D 8E ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C6 3C 81 FE 80 07 00 00 75 E9 83 3D");
-    if(!normal||!alternate)return {};
-    const DWORD loop=normal+16,otherLoop=alternate+8;
+    const DWORD otherLoop=image.find("57 8D 8E ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C6 3C 81 FE 80 07 00 00 75 E9 83 3D");
+    // The expanded CWorld moves the device pointer and changes the NOP
+    // before the loop. Both callers must still use the same groups and render.
+    if(!normal || otherLoop<8 ||
+       (!image.bytes(otherLoop-8,"8B 7F 6C 33 F6 0F 1F 00") &&
+        !image.bytes(otherLoop-7,"8B 7F 70 33 F6 66 90")))return {};
+    const DWORD loop=normal+16;
     const DWORD groups=image.relative(image.value(loop+3));
     const DWORD render=loop+12+image.value(loop+8);
     if(!groups||image.relative(image.value(otherLoop+3))!=groups||otherLoop+12+image.value(otherLoop+8)!=render||

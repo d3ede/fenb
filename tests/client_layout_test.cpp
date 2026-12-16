@@ -86,6 +86,11 @@ int main() {
         pointer(0x7205 + shift, expected.player);
         emit(0x7300 + shift, "89 84 24 A4 00 00 00 83 3D ?? ?? ?? ?? 00 56 57 8B F9 0F 84 D3 08 00 00");
         pointer(0x7309 + shift, expected.weather);
+        if(shift) {
+            image[0x720f+shift]=0xa4;
+            emit(0x7300+shift+38,"83 78 04 02 75 27");
+            expected.worldId=4;
+        }
         DWORD old = 0;
         CHECK(VirtualProtect(image + 0x1000, 0xf000, PAGE_EXECUTE_READ, &old));
         CHECK(VirtualProtect(image + 0x10000, 0x10000, PAGE_READONLY, &old));
@@ -96,7 +101,7 @@ int main() {
         CHECK(found.environment() && found.gate == expected.gate &&
               found.application == expected.application && found.clock == expected.clock &&
               found.initFall == expected.initFall && found.sky == expected.sky &&
-              found.player == expected.player && found.weather == expected.weather);
+              found.player == expected.player && found.weather == expected.weather && found.worldId==expected.worldId);
         CHECK(fps_detail::InspectImage((HMODULE)image));
         CHECK(environment_detail::InspectImage((HMODULE)image));
         CHECK(*(LONG *)(image + expected.flag) == 1); // Discovery never modifies the image.

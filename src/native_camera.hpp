@@ -57,7 +57,7 @@ struct Coefficients {
 };
 inline bool flying(void *player) {
     if(!player) return false;
-    auto *action=field<void *>(player,0x324);
+    auto *action=field<void *>(player,native_binding::cached.layout.action);
     return action && (field<unsigned>(action,8)&8)!=0;
 }
 inline void __fastcall processHook(void *camera,void *,void *device,float factor) {

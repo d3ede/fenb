@@ -10,6 +10,7 @@ struct Layout {
     DWORD gate = 0, flag = 0, tick = 0, elapsed = 0, timeImport = 0, sleepImport = 0;
     DWORD application = 0, vtable = 0, move = 0, render = 0;
     DWORD clock = 0, sky = 0, player = 0, weather = 0, initFall = 0, compute = 0;
+    DWORD worldId = 0;
     bool frames() const {
         return gate && application && vtable && move && render;
     }
@@ -259,10 +260,16 @@ class Image {
         if (init >= 62 && bytes(init - 62, "53 8B DC 83 EC 08 83 E4 F8 83 C4 04 55 8B 6B 04"))
             l.initFall = init - 62;
         DWORD player = find("55 8B EC 8B 15 ?? ?? ?? ?? 53 56 57 0F B6 82 9C 06 00 00 33 FF 8B D9 39 45 08");
+        // The larger mover and world layouts must agree. Check the weather
+        // routine's world ID read before accepting the shifted player probe.
+        if (!player) {
+            player = find("55 8B EC 8B 15 ?? ?? ?? ?? 53 56 57 0F B6 82 A4 06 00 00 33 FF 8B D9 39 45 08");
+            if (player) l.worldId = 4;
+        }
         if (player)
             l.player = relative(value(player + 5));
         DWORD weather = find("89 84 24 A4 00 00 00 83 3D ?? ?? ?? ?? 00 56 57 8B F9 0F 84 D3 08 00 00");
-        if (weather)
+        if (weather && (!l.worldId || bytes(weather+38,"83 78 04 02 75 27")))
             l.weather = relative(value(weather + 9));
         return l;
     }
