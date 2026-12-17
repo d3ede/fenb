@@ -499,6 +499,8 @@ if(BUILD_TESTING)
   target_link_libraries(hud-test PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>" dxguid)
   add_dependencies(hud-test d3d9)
   add_test(NAME hud-preservation COMMAND hud-test)
+  # Both programs replace FENB.ini next to the preview DLL during the test.
+  set_tests_properties(msaa-live-recovery hud-preservation PROPERTIES RESOURCE_LOCK fenb_preview_config)
   add_executable(runtime-test tests/runtime_test.cpp src/runtime.cpp src/settings.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/grass.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
     "${IMGUI}/imgui.cpp" "${IMGUI}/imgui_draw.cpp" "${IMGUI}/imgui_tables.cpp" "${IMGUI}/imgui_widgets.cpp"
