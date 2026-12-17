@@ -12,6 +12,7 @@ AGENTS.override.md
 /dist-diagnostics/
 /FENB-update/
 node_modules/
+__pycache__/
 vendor/**/examples/
 *.exe
 *.dll

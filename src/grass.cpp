@@ -1,4 +1,5 @@
 #include "grass.hpp"
+#include "performance/effect_reads.hpp"
 #include "terrain_capture.hpp"
 #ifdef FENB_DIAGNOSTICS
 #include "pipeline_probe.hpp"
@@ -499,20 +500,21 @@ bool GrassFX::initialize(const Settings &s){
     initialized_=true;return true;
 }
 void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool water){
+    const performance::EffectReads::Input inputState(device_);
     if(flaris_&&s.flarisSummer)winter_=false;
     if(!enabled_||failed_||!s.enabled||(rendered_&&(!snowFrame_||snowRendered_||snowFailed_)))return;
     const bool snow=snowAllowed(s)&&!snowFailed_;
     if(!s.grass&&!snow&&(!s.hasUnderstory()||uint32_t(worldKey_)==understory::AzriaWorldId))return;
     DWORD fvf=0,z=0,write=0,blend=0,src=0,dst=0;
-    if(FAILED(device_->GetFVF(&fvf))||(water?fvf!=0x152:(fvf!=0x212&&fvf!=0x112)))return;
-    D3DMATRIX world{};device_->GetTransform(D3DTS_WORLD,&world);
+    if(FAILED(inputState.GetFVF(&fvf))||(water?fvf!=0x152:(fvf!=0x212&&fvf!=0x112)))return;
+    D3DMATRIX world{};inputState.GetTransform(D3DTS_WORLD,&world);
     Com<IDirect3DVertexShader9> vs;Com<IDirect3DPixelShader9> ps;
-    device_->GetVertexShader(vs.out());device_->GetPixelShader(ps.out());if(vs.p||ps.p)return;
-    device_->GetRenderState(D3DRS_ZENABLE,&z);device_->GetRenderState(D3DRS_ZWRITEENABLE,&write);
-    device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
-    device_->GetRenderState(D3DRS_SRCBLEND,&src);device_->GetRenderState(D3DRS_DESTBLEND,&dst);
+    inputState.GetVertexShader(vs.out());inputState.GetPixelShader(ps.out());if(vs.p||ps.p)return;
+    inputState.GetRenderState(D3DRS_ZENABLE,&z);inputState.GetRenderState(D3DRS_ZWRITEENABLE,&write);
+    inputState.GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
+    inputState.GetRenderState(D3DRS_SRCBLEND,&src);inputState.GetRenderState(D3DRS_DESTBLEND,&dst);
     if(!z||(water&&(!blend||write))||(blend&&(src!=D3DBLEND_SRCALPHA||dst!=D3DBLEND_INVSRCALPHA)))return;
-    DWORD clip=0;device_->GetRenderState(D3DRS_CLIPPLANEENABLE,&clip);if(clip)return;
+    DWORD clip=0;inputState.GetRenderState(D3DRS_CLIPPLANEENABLE,&clip);if(clip)return;
     Com<IDirect3DBaseTexture9> art;device_->GetTexture(0,art.out());
     if(!art.p||art->GetType()!=D3DRTYPE_TEXTURE)return;
     const unsigned kind=water?0:classify(static_cast<IDirect3DTexture9 *>(art.p));
@@ -542,7 +544,7 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     // is independent of the grass terrain pass and must survive that order.
     if(!initialized_&&(!(ground||paving)||!initialize(s)))return;
     D3DMATRIX view{},projection{};
-    if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
+    if(FAILED(inputState.GetTransform(D3DTS_VIEW,&view))||FAILED(inputState.GetTransform(D3DTS_PROJECTION,&projection))||
        !terrain_capture::compatible(view,projection,view_,projection_))return;
     terrain_capture::alignWorld(world,view,view_);
     Com<IDirect3DVertexBuffer9> source;UINT offset=0,stride=0;
@@ -566,13 +568,13 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
         device_->GetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,&flags);
         if((stage==0&&coordinate!=0)||(stage==1&&command->blend&&coordinate!=1)||
             (flags!=D3DTTFF_DISABLE&&flags!=D3DTTFF_COUNT2))return;
-        if(flags)device_->GetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&command->matrices[stage+1]);
+        if(flags)inputState.GetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&command->matrices[stage+1]);
         else command->matrices[stage+1]=Identity();
     }
     command->material[0]=snowSoil?3.f:kind==3?2.f:kind==1?1.f:kind==4&&ground?-1.f:0.f;command->material[1]=blendMap?1.f:0.f;
     command->material[2]=-1;
     if(command->blend){command->material[2]=1;
-        if(!blendMap){DWORD lighting=0;device_->GetRenderState(D3DRS_LIGHTING,&lighting);
+        if(!blendMap){DWORD lighting=0;inputState.GetRenderState(D3DRS_LIGHTING,&lighting);
             if(lighting){D3DMATERIAL9 material{};device_->GetMaterial(&material);command->material[2]=material.Diffuse.a;}}}
     command->art.p=art.p;art->AddRef();if(blendMap)device_->GetTexture(1,command->blendMap.out());
     if(blendMap&&!command->blendMap.p)return;
@@ -587,8 +589,9 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
         pending_.push_back(command.release());return;
     }
     flush();VertexProcessing hardware(device_);StateGuard guard(device_);StreamFrequencies frequencies(device_);if(!guard.valid())return;guard.isolateTargets();if(!target())return;
-    apply(*command);if(FAILED(draw())){failed_=true;return;}
-    if(command->blend&&command->material[0]!=0){apply(*command,true);if(FAILED(draw()))failed_=true;}
+    performance::EffectReplay bindings(device_,false);
+    apply(*command,bindings);if(FAILED(draw())){failed_=true;return;}
+    if(command->blend&&command->material[0]!=0){apply(*command,bindings,true);if(FAILED(draw()))failed_=true;}
 }
 bool GrassFX::target(bool contacts){
     device_->SetStreamSourceFreq(0,1);device_->SetStreamSourceFreq(1,1);
@@ -612,33 +615,36 @@ bool GrassFX::target(bool contacts){
     for(int i=0;i<8;++i)device_->SetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP0+i),0);
     return true;
 }
-void GrassFX::apply(const Command &c,bool heightOnly){
-    if(c.prop!=contactTarget_&&!target(c.prop)){failed_=true;return;}
-    device_->SetFVF(c.fvf);device_->SetTexture(0,c.art);device_->SetTexture(1,c.blendMap);
-    device_->SetVertexShaderConstantF(0,&c.matrices[0].m[0][0],12);
+void GrassFX::apply(const Command &c,performance::EffectReplay &bindings,bool heightOnly){
+    if(c.prop!=contactTarget_){
+        bindings.invalidate();
+        if(!target(c.prop)){failed_=true;return;}
+    }
+    bindings.SetFVF(c.fvf);bindings.SetTexture(0,c.art);bindings.SetTexture(1,c.blendMap);
+    bindings.SetVertexShaderConstantF(0,&c.matrices[0].m[0][0],12);
     float material[]={c.material[0],c.material[1],c.material[2],!c.blend||heightOnly?1.f:0.f};
     device_->SetPixelShaderConstantF(0,material,1);
     const float contact[]={c.contactMode,center_[1],0,0};device_->SetPixelShaderConstantF(1,contact,1);
-    device_->SetRenderState(D3DRS_ALPHABLENDENABLE,c.prop||(c.blend&&!heightOnly));
-    device_->SetRenderState(D3DRS_BLENDOP,c.prop?D3DBLENDOP_MAX:D3DBLENDOP_ADD);
-    device_->SetRenderState(D3DRS_SRCBLEND,c.prop?D3DBLEND_ONE:D3DBLEND_SRCALPHA);
-    device_->SetRenderState(D3DRS_DESTBLEND,c.prop?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA);
+    bindings.SetRenderState(D3DRS_ALPHABLENDENABLE,c.prop||(c.blend&&!heightOnly));
+    bindings.SetRenderState(D3DRS_BLENDOP,c.prop?D3DBLENDOP_MAX:D3DBLENDOP_ADD);
+    bindings.SetRenderState(D3DRS_SRCBLEND,c.prop?D3DBLEND_ONE:D3DBLEND_SRCALPHA);
+    bindings.SetRenderState(D3DRS_DESTBLEND,c.prop?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA);
     // Coverage blends by opacity. Slope must come from the same surface as
     // height: blending it against a clear texel makes a flat lawn appear steep.
     // Unknown road layers can erase coverage without replacing that surface.
     const DWORD receiver=D3DCOLORWRITEENABLE_RED|D3DCOLORWRITEENABLE_BLUE|D3DCOLORWRITEENABLE_ALPHA;
-    device_->SetRenderState(D3DRS_COLORWRITEENABLE,c.prop?D3DCOLORWRITEENABLE_RED:
+    bindings.SetRenderState(D3DRS_COLORWRITEENABLE,c.prop?D3DCOLORWRITEENABLE_RED:
         c.material[0]==0?D3DCOLORWRITEENABLE_GREEN:
         !c.blend?receiver|D3DCOLORWRITEENABLE_GREEN:heightOnly?receiver:D3DCOLORWRITEENABLE_GREEN);
     if(c.contactMode>3.5f){
         device_->SetPixelShaderConstantF(2,map_,1);
-        device_->SetTexture(1,ground_);
-        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})device_->SetSamplerState(1,key,D3DTEXF_POINT);
-        device_->SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
-        device_->SetSamplerState(1,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
-        device_->SetSamplerState(1,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-        device_->SetSamplerState(1,D3DSAMP_SRGBTEXTURE,FALSE);
-        device_->SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
+        bindings.SetTexture(1,ground_);
+        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})bindings.SetSamplerState(1,key,D3DTEXF_POINT);
+        bindings.SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+        bindings.SetSamplerState(1,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+        bindings.SetSamplerState(1,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+        bindings.SetSamplerState(1,D3DSAMP_SRGBTEXTURE,FALSE);
+        bindings.SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
         return;
     }
     // Both the artist RGB and terrain blend mask use the fixed world-map
@@ -646,24 +652,30 @@ void GrassFX::apply(const Command &c,bool heightOnly){
     // whole patches even though the ground texture itself samples consistently.
     for(DWORD stage=0;stage<(c.material[1]>.5f?2u:1u);++stage){
         for(unsigned i=0;i<std::size(AddressModes);++i)
-            device_->SetSamplerState(stage,AddressModes[i],c.address[stage][i]);
-        device_->SetSamplerState(stage,D3DSAMP_SRGBTEXTURE,FALSE);
-        device_->SetSamplerState(stage,D3DSAMP_MAXMIPLEVEL,0);device_->SetSamplerState(stage,D3DSAMP_MIPMAPLODBIAS,0);
-        device_->SetSamplerState(stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device_->SetSamplerState(stage,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-        device_->SetSamplerState(stage,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);device_->SetSamplerState(stage,D3DSAMP_MAXANISOTROPY,1);
+            bindings.SetSamplerState(stage,AddressModes[i],c.address[stage][i]);
+        bindings.SetSamplerState(stage,D3DSAMP_SRGBTEXTURE,FALSE);
+        bindings.SetSamplerState(stage,D3DSAMP_MAXMIPLEVEL,0);bindings.SetSamplerState(stage,D3DSAMP_MIPMAPLODBIAS,0);
+        bindings.SetSamplerState(stage,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);bindings.SetSamplerState(stage,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+        bindings.SetSamplerState(stage,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);bindings.SetSamplerState(stage,D3DSAMP_MAXANISOTROPY,1);
     }
 }
-void GrassFX::replay(const Command &c){
-    device_->SetStreamSource(0,c.vertices,c.offset,c.stride);device_->SetIndices(c.indices);
+void GrassFX::replay(const Command &c,performance::EffectReplay &bindings){
+    bindings.SetStreamSource(0,c.vertices,c.offset,c.stride);bindings.SetIndices(c.indices);
     auto draw=[&](){return c.draw.indexed?device_->DrawIndexedPrimitive(c.draw.type,c.draw.baseVertex,c.draw.minVertex,c.draw.vertices,c.draw.first,c.draw.primitives):
         device_->DrawPrimitive(c.draw.type,c.draw.first,c.draw.primitives);};
-    apply(c);if(FAILED(draw()))failed_=true;
-    if(c.blend&&c.material[0]!=0){apply(c,true);if(FAILED(draw()))failed_=true;}
+    apply(c,bindings);if(FAILED(draw()))failed_=true;
+    if(c.blend&&c.material[0]!=0){apply(c,bindings,true);if(FAILED(draw()))failed_=true;}
 }
 void GrassFX::flush(){
     if(pending_.empty())return;
+    performance::effectStats.grass+=DWORD(pending_.size());
     VertexProcessing hardware(device_);StateGuard guard(device_);StreamFrequencies frequencies(device_);
-    if(guard.valid()){guard.isolateTargets();if(target())for(const auto &command:pending_)replay(*command);else failed_=true;}
+    if(guard.valid()){
+        guard.isolateTargets();
+        performance::EffectReplay bindings(device_);
+        if(target())for(const auto &command:pending_)replay(*command,bindings);
+        else failed_=true;
+    }
     else failed_=true;
     for(auto *c:pending_)c->clear();pending_.clear();
 }
@@ -677,19 +689,20 @@ bool GrassFX::replacesNativeCard(const Settings &s){
         !memcmp(&view,&view_,sizeof(view))&&!memcmp(&projection,&projection_,sizeof(projection));
 }
 void GrassFX::beforeTranslucency(const Settings &s,bool ownScene){
+    const performance::EffectReads::Input inputState(device_);
     if(!started_||failed_||!s.hasGroundCover()||
        (rendered_&&(!snowFrame_||snowRendered_)))return;
     DWORD blend=0,z=0,fvf=0;
-    device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
-    device_->GetRenderState(D3DRS_ZENABLE,&z);
-    if(!blend||!z||FAILED(device_->GetFVF(&fvf))||!fvf||fvf==0x212||fvf==0x152||
+    inputState.GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
+    inputState.GetRenderState(D3DRS_ZENABLE,&z);
+    if(!blend||!z||FAILED(inputState.GetFVF(&fvf))||!fvf||fvf==0x212||fvf==0x152||
        (fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW)return;
     Com<IDirect3DBaseTexture9> art;device_->GetTexture(0,art.out());
     const unsigned kind=art.p&&art->GetType()==D3DRTYPE_TEXTURE?
         classify(static_cast<IDirect3DTexture9 *>(art.p)):0;
     if(kind==1||kind==3||kind==4||kind==6||kind==7||kind==8||kind==9)return;
     D3DMATRIX view{},projection{};
-    if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
+    if(FAILED(inputState.GetTransform(D3DTS_VIEW,&view))||FAILED(inputState.GetTransform(D3DTS_PROJECTION,&projection))||
        memcmp(&view,&view_,sizeof(view))||memcmp(&projection,&projection_,sizeof(projection)))return;
     // Leaves can appear among opaque scenery. Defer snow until the first
     // effect draw, after the ground and solid contact receivers are captured.

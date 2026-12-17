@@ -6,12 +6,12 @@ namespace {
 alignas(4) std::array<unsigned char,0x320> actors[5]{};
 unsigned resolves=0,draws=0;
 int mapToken=0,deviceToken=0;
-BOOL __thiscall resolveOwner(void *map,uint32_t id,void **out) {
+BOOL __fastcall resolveOwner(void *map,void *,uint32_t id,void **out) {
     assert(map==&mapToken);++resolves;
     if(id<1||id>5)return FALSE;
     *out=actors[id-1].data();return TRUE;
 }
-void __thiscall drawEffect(void *effect,void *device) { assert(effect&&device==&deviceToken);++draws; }
+void __fastcall drawEffect(void *effect,void *,void *device) { assert(effect&&device==&deviceToken);++draws; }
 }
 int main() {
     using namespace optimization_detail;
@@ -55,7 +55,7 @@ int main() {
     assert(decorative==3&&skills==4);
     // The native SFX dispatch must skip only the selected owner category;
     // owner lookup failures and monster/player targets remain independent.
-    effects.sfxCall=&instruction;effects.resolve=&resolveOwner;effects.ctrlMap=&mapToken;
+    effects.sfxCall=&instruction;effects.resolve=reinterpret_cast<Resolve>(&resolveOwner);effects.ctrlMap=&mapToken;
     for(auto &actor:actors)field<DWORD>(actor.data(),0x170)=5;
     field<int>(actors[0].data(),0x31c)=1;
     field<DWORD>(actors[1].data(),0x18c)=5;

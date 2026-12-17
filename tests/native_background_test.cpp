@@ -9,8 +9,8 @@ bool world=true,deviceLost=false,moveBeforeLoss=false,stoppedTimer=false;
 HRESULT environmentResult=S_OK,moveResult=S_OK;
 bool ready() { return world; }
 HRESULT step(void *p) { assert(p==app);++updates;++native_background::moves;return moveResult; }
-BOOL __thiscall canRender(void *p) { assert(p==app);return FALSE; }
-HRESULT __thiscall environment(void *p) {
+BOOL __fastcall canRender(void *p,void *) { assert(p==app);return FALSE; }
+HRESULT __fastcall environment(void *p,void *) {
     assert(p==app);++environments;
     if(FAILED(environmentResult))return environmentResult;
     if((!deviceLost && !stoppedTimer) || moveBeforeLoss)step(p);
@@ -25,7 +25,7 @@ int main() {
     using namespace native_background;
     application=app;installed=true;move=&step;native_background::ready=&::ready;thread=GetCurrentThreadId();
     field<unsigned char>(app,0xa8)=1;field<unsigned char>(app,0xa1)=0;
-    originalEnvironment=&environment;originalCanRender=&canRender;originalGetMessage=&getMessage;
+    originalEnvironment=reinterpret_cast<Environment>(&environment);originalCanRender=reinterpret_cast<CanRender>(&canRender);originalGetMessage=&getMessage;
     LARGE_INTEGER f;QueryPerformanceFrequency(&f);frequency=f.QuadPart;
     assert(eligible());
     tick();assert(environments==1 && updates==1 && renders==1 && postRenders==1 && !pumping);

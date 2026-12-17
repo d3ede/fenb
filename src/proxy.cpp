@@ -34,6 +34,9 @@ ULONG ProxyLife::release() {
     byReal.erase(realBase_); byWrapper.erase(self_);
     registryGeneration.fetch_add(1,std::memory_order_release);
     lock.unlock();
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    if (destroyView_) destroyView_(publicView_);
+#endif
     delete this;
     return 0;
 }
@@ -65,6 +68,33 @@ IUnknown* UnwrapUnknown(IUnknown* object) {
     resourceCache.remember(object,registryGeneration.load(std::memory_order_relaxed),real);
     return real;
 }
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+bool AttachProxyView(IUnknown* inner, IUnknown* view, void (*destroy)(IUnknown*) noexcept) {
+    std::lock_guard lock(registryMutex);
+    auto it = byWrapper.find(inner);
+    if (it == byWrapper.end() || it->second->publicView_ || !view || !destroy) return false;
+    it->second->publicView_ = view;
+    it->second->destroyView_ = destroy;
+    return true;
+}
+performance::IndexMirror* IndicesFor(IDirect3DIndexBuffer9* wrapper) {
+    if(!wrapper)return nullptr;
+    static thread_local ResourceLookupCache<performance::IndexMirror*> cache;
+    auto generation=registryGeneration.load(std::memory_order_acquire);
+    performance::IndexMirror* entry=nullptr;
+    if(cache.find(wrapper,generation,entry))return entry;
+    std::lock_guard lock(registryMutex);
+    auto it=byWrapper.find(wrapper);
+    entry=it==byWrapper.end()?nullptr:it->second->indexCopy();
+    cache.remember(wrapper,generation,entry);
+    return entry;
+}
+performance::RecordedStates* BlockFor(IUnknown* wrapper) {
+    std::lock_guard lock(registryMutex);
+    auto it=byWrapper.find(wrapper);
+    return it==byWrapper.end()?nullptr:it->second->recorded();
+}
+#endif
 Runtime* RuntimeFor(IUnknown* wrapper) {
     std::lock_guard lock(registryMutex);
     auto it = byWrapper.find(wrapper);
@@ -76,7 +106,8 @@ void WrapObject(REFIID iid, void** object, IUnknown* owner) {
     auto* raw = static_cast<IUnknown*>(*object);
     auto existing = byReal.find(raw);
     if (existing != byReal.end()) {
-        existing->second->addRef(); raw->Release(); *object = existing->second->self_; return;
+        auto* proxy = existing->second;
+        proxy->addRef(); raw->Release(); *object = proxy->interfaceFor(iid); return;
     }
     // Prefer the most-derived standard interface so QueryInterface preserves identity.
     auto tryType = [&](REFIID candidate) {
@@ -84,8 +115,9 @@ void WrapObject(REFIID iid, void** object, IUnknown* owner) {
         if (FAILED(raw->QueryInterface(candidate, &derived))) return false;
         auto it = byReal.find(static_cast<IUnknown*>(derived));
         if (it != byReal.end()) {
-            it->second->addRef(); static_cast<IUnknown*>(derived)->Release();
-            raw->Release(); *object = it->second->self_; return true;
+            auto* proxy = it->second;
+            proxy->addRef(); static_cast<IUnknown*>(derived)->Release();
+            raw->Release(); *object = proxy->interfaceFor(iid); return true;
         }
         auto* proxy = MakeProxy(candidate, derived, owner);
         if (!proxy) { static_cast<IUnknown*>(derived)->Release(); return false; }

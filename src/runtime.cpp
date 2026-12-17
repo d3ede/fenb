@@ -1,4 +1,14 @@
 #include "runtime.hpp"
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+#include "performance/upload_cache.hpp"
+#endif
+#include "performance/phase_metrics.hpp"
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+#include "performance/performance.hpp"
+static bool optimizeEngine(){return performance::engineEnabled();}
+#else
+static constexpr bool optimizeEngine(){return false;}
+#endif
 #ifdef FENB_POSE_PROFILE
 #include "pose_profile.hpp"
 #endif
@@ -51,9 +61,13 @@ Runtime::Runtime(IDirect3DDevice9 *device)
     if(SUCCEEDED(device_->GetCreationParameters(&creation)))
         streamParticleFans_=(creation.BehaviorFlags & (D3DCREATE_MULTITHREADED|D3DCREATE_PUREDEVICE|
             D3DCREATE_HARDWARE_VERTEXPROCESSING))==D3DCREATE_HARDWARE_VERTEXPROCESSING;
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    engineCapable_ = streamParticleFans_;
+#endif
     configPath = ModuleDirectory() + L"FENB.ini";
     Settings::upgradeConfig(configPath);
     settings.load(configPath);
+    applyEngineSwitch();
     grass_->beginFrame(settings.enabled&&settings.hasGroundCover());
     recognizeProfile();
     Com<IDirect3DSwapChain9> chain;
@@ -63,7 +77,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
         presentation_.initialize(presentation, settings.msaaSamples);
     fpsLimiter_.update(settings.unlockFps,settings.backgroundActivity);
     environment_.update(settings, compare);
-    optimization_.update(settings);
+    optimization_.update(settings,optimizeEngine());
     visible = settings.openOnStart;
     configTime_ = FileTime(configPath);
 #ifdef FENB_DIAGNOSTICS
@@ -182,6 +196,9 @@ bool Runtime::attachWindow(HWND window) {
     window_ = window;
     subclassed_ = SetWindowSubclass(window, WindowProc, reinterpret_cast<UINT_PTR>(this),
                                     reinterpret_cast<DWORD_PTR>(this)) != FALSE;
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    if(subclassed_)performance::presentationWindow(window_);
+#endif
     publishPanel(subclassed_);
     if (subclassed_ && context_) {
         ContextScope scope(context_);
@@ -230,7 +247,10 @@ void Runtime::invalidate() {
     }
 }
 void Runtime::beforeReset() {
-    optimization_.finishAnimations();
+    materialStates_.detach();
+    ++performance::draws.deviceReset;
+    materialStates_.invalidate();
+    {fphase::Scope join(fphase::PoseJoin);optimization_.finishAnimations();}
     if(native_hybrid::installed) native_hybrid::reset();
     visual_camera::finishFrame();
     visual_animation::finishFrame();
@@ -258,9 +278,38 @@ void Runtime::afterReset(HRESULT result) {
     Log(SUCCEEDED(result) ? "Reset: successful; resources will be recreated lazily."
                           : "Reset: failed; renderer remains suspended.");
 }
+void Runtime::applyEngineSwitch() {
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    if (inScene_ || recordingStateBlock_) return;
+    const bool active=settings.engineOptimizations;
+    if (active!=optimizeEngine() || streamParticleFans_!=(active && engineCapable_)) {
+        materialStates_.detach();
+        materialStates_.invalidate();
+        invalidateDrawState();
+        streamParticleFans_=active && engineCapable_;
+        performance::engineActive.store(active,std::memory_order_relaxed);
+    }
+#endif
+}
 void Runtime::afterPresent(HRESULT result) {
-    optimization_.finishAnimations();
+    fphase::Scope phase(fphase::Fenb);
+    {fphase::Scope join(fphase::PoseJoin);optimization_.finishAnimations();}
     std::lock_guard lock(mutex_);
+    if(SUCCEEDED(result))applyEngineSwitch();
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    {
+        fphase::Scope resources(fphase::Resource);
+        assetCache_.frame(SUCCEEDED(result)&&optimizeEngine(),environment_);
+        const auto a=assetCache_.stats();
+        fphase::aux[8]=a.queued; fphase::aux[9]=a.warmed;
+        fphase::aux[10]=a.bytesKiB; fphase::aux[11]=a.hits;
+        fphase::aux[12]=a.evicted; fphase::aux[13]=a.failed;
+        fphase::aux[14]=a.residentKiB; fphase::aux[15]=a.worlds;
+        fphase::aux[16]=a.samples; fphase::aux[17]=a.lands;
+        fphase::aux[18]=performance::uploads.hits.load(std::memory_order_relaxed);
+        fphase::aux[19]=performance::uploads.misses.load(std::memory_order_relaxed);
+    }
+#endif
     environment_.update(settings, compare);
 #ifdef FENB_POSE_PROFILE
     if(!settings.multithreadedAnimation && render_pose::profileRequested()) {
@@ -269,7 +318,7 @@ void Runtime::afterPresent(HRESULT result) {
         optimization_.update(temporary);
     } else
 #endif
-    optimization_.update(settings);
+    optimization_.update(settings,optimizeEngine());
     resetFrame();
     if (result == D3DERR_DEVICELOST || result == D3DERR_DEVICEHUNG || result == D3DERR_DEVICEREMOVED) {
         if (!lost_) {
@@ -326,6 +375,8 @@ void Runtime::resetFrame(bool backbufferClear) {
                        coastalWater ? uint32_t(worldKey) : 0);
     Drop(sceneBackbuffer_);
     drawTarget_ = nullptr;
+    ++performance::draws.frames;
+    materialStates_.invalidate();
     sawWorld_ = hudStarted_ = sawScreenSpace_ = false;
     effectsSeen_ = settings.enabled;
     invalidateDrawState();
@@ -421,6 +472,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         effects_->sceneFX().captureScenery(settings, particle.buffered, drawFVF_);
+    performance::EffectReads::invalidate();
     if (!lost_ && settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_ &&
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
@@ -513,9 +565,15 @@ void Runtime::emitterDraw(DrawCall draw, SurfaceDraw geometry) {
     if(settings.hasGroundCover()&&!hudStarted_&&sawWorld_)grass_->capture(settings,draw,geometry);
     if(summer)season_->end();
 }
-void Runtime::surfaceBarrier() {
+void Runtime::surfaceBarrier(performance::EffectBufferWrite write) {
     auto &scene=effects_->sceneFX();
     if(lost_ || (!scene.pendingSurfaces()&&!grass_->pending()))return;
+    if ((write.vertex || write.index) && canStreamParticleFan() &&
+        !grass_->usesBuffer(write) && scene.deferBufferWrite(write)) {
+        ++performance::effectStats.deferred;
+        return;
+    }
+    ++performance::effectStats.barriers;
     const bool ownScene=!inScene_;
     if(ownScene && FAILED(device_->BeginScene()))return;
     scene.flushSurfaces();
@@ -523,6 +581,9 @@ void Runtime::surfaceBarrier() {
     if(ownScene)device_->EndScene();
 }
 void Runtime::beforeDraw(UINT primitives, UINT vertices) {
+    // Effects can write directly to the real device. Do not retain a shadow
+    // across a pass which may have changed material state.
+    if (!bypassDrawEffects()) {materialStates_.detach();++performance::draws.effects; materialStates_.invalidate();}
     if(settings.enabled)effectsSeen_=true;
     // Cache setters: do not query every DX9 state on thousands of world draws.
     if (hudStarted_ || lost_)
@@ -646,6 +707,7 @@ void Runtime::targetCleared(DWORD flags, DWORD rectangles) {
     resetFrame(true);
 }
 void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND windowOverride) {
+    fphase::Scope phase(fphase::Fenb);
     visual_camera::finishFrame();
     visual_animation::finishFrame();
     std::lock_guard lock(mutex_);
@@ -701,6 +763,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
                 updated.unlockFps=settings.unlockFps;
                 updated.backgroundActivity=settings.backgroundActivity;
                 updated.multithreadedAnimation=settings.multithreadedAnimation;
+                updated.engineOptimizations=settings.engineOptimizations;
                 settings=updated;
                 recognizeProfile();
             }
@@ -843,7 +906,7 @@ void Runtime::reload() {
         recognizeProfile();
     fpsLimiter_.update(settings.unlockFps,settings.backgroundActivity);
     environment_.update(settings, compare);
-    optimization_.update(settings);
+    optimization_.update(settings,optimizeEngine());
     if (loaded)
         dirty_ = false;
     message = loaded ? UiText::SettingsLoaded : UiText::ConfigNotFound;
@@ -852,14 +915,24 @@ void Runtime::reload() {
 void Runtime::settingsChanged() {
     fpsLimiter_.update(settings.unlockFps,settings.backgroundActivity);
     environment_.update(settings, compare);
-    optimization_.update(settings);
+    optimization_.update(settings,optimizeEngine());
     dirty_ = true;
     lastEdit_ = GetTickCount();
     message = UiText::None;
 }
 LRESULT CALLBACK Runtime::WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
     auto *self = reinterpret_cast<Runtime *>(data);
-    std::lock_guard lock(self->mutex_);
+    std::unique_lock lock(self->mutex_);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    // No panel state or hotkeys consume these messages while hidden. Never
+    // keep the renderer mutex across native hit testing and input callbacks.
+    if (!self->visible && optimizeEngine() &&
+        (msg==WM_MOUSEMOVE || msg==WM_NCHITTEST || msg==WM_SETCURSOR || msg==WM_INPUT ||
+         msg==WM_CAPTURECHANGED || msg==WM_NCMOUSEMOVE)) {
+        lock.unlock();
+        return DefSubclassProc(hwnd,msg,w,l);
+    }
+#endif
     if (msg == WM_NCDESTROY) {
         self->publishPanel(false);
         self->updateCursor(false);

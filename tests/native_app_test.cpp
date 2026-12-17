@@ -10,17 +10,17 @@ int targetChecks=0,targetRequests=0;
 bool targetAllowed=true;
 bool expired=true;
 void *expectedWindow=nullptr;
-void __thiscall receive(void *) { ++receives; }
-int __thiscall control(void *window,int flags,int x,int y) {
+void __fastcall receive(void *,void *) { ++receives; }
+int __fastcall control(void *window,void *,int flags,int x,int y) {
     ++controls;assert(window==expectedWindow && flags==0 && x==123 && y==456);
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Input);return 7;
 }
-void __thiscall move(void *,void *sound,float speed,int extra) {
+void __fastcall move(void *,void *,void *sound,float speed,int extra) {
     ++previews;assert(!sound && speed==1 && extra==0 && hybrid_time::frame.stage==hybrid_time::Stage::World);
 }
-BOOL __thiscall timeout(void *) { ++timeouts;return expired; }
-int __thiscall canAttack(void *,void *) { ++targetChecks;return targetAllowed; }
-int __thiscall attack(void *,void *) { ++targetRequests;return 1; }
+BOOL __fastcall timeout(void *,void *) { ++timeouts;return expired; }
+int __fastcall canAttack(void *,void *,void *) { ++targetChecks;return targetAllowed; }
+int __fastcall attack(void *,void *,void *) { ++targetRequests;return 1; }
 #if FENB_NATIVE_X86_ASM
 using Flow=int(__cdecl *)();
 struct StackPair { DWORD before,after; };
@@ -48,7 +48,7 @@ __declspec(naked) int __fastcall executeFlow(Flow,StackPair *) {
 int main() {
     using namespace native_app;
     active=true;hybrid_time::frame={.ticks=.25f,.legacy=0,.serial=1,.thread=GetCurrentThreadId(),.active=true};
-    originalReceive=&receive;
+    originalReceive=reinterpret_cast<Receive>(&receive);
     networkClients[0]=reinterpret_cast<void *>(1);networkClients[1]=reinterpret_cast<void *>(2);networkClients[2]=reinterpret_cast<void *>(3);
     receiveAll();receiveAll();assert(receives==3);
     { hybrid_time::Scope legacy(hybrid_time::Stage::Legacy,1,1);for(void *client:networkClients) receiveHook(client,nullptr); }
@@ -121,7 +121,7 @@ int main() {
     field<void *>(world,0x20)=target;field<void *>(target,0x16c)=world;
     field<DWORD>(target,0x170)=5;field<DWORD>(target,0x2d4)=1234;
     field<DWORD>(actor,0x1194)=1234;field<DWORD>(actor,0x1180)=0;
-    canTarget=&canAttack;requestTarget=&attack;
+    canTarget=reinterpret_cast<TargetCheck>(&canAttack);requestTarget=reinterpret_cast<TargetRequest>(&attack);
     for(DWORD state:{0x10000u,0x20000u,0x30000u,0x40000u,0x50000u,0x60000u,0x70000u,0x80000u}) {
         field<DWORD>(action,4)=state|0xa;const auto before=captureAutoAttack();assert(before.player==actor);
         continueAutoAttack(before);assert(targetChecks==targetRequests); // still attacking

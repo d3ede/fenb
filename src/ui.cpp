@@ -703,10 +703,14 @@ void DrawPanel(Runtime &r, const PanelBranding &branding) {
         UiText::UnlockFPSHelp,size.x-28,footer+6);
     const float backgroundLeft=FooterSwitch("background-activity",UiText::BackgroundActivityShort,
         s.backgroundActivity,r.backgroundActivitySupported(),UiText::BackgroundActivityHelp,fpsLeft-20,footer+6);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    const float controlsLeft=backgroundLeft;
+#else
     const float animationLeft=FooterSwitch("multithreaded-animation",UiText::ParallelAnimation,
         s.multithreadedAnimation,r.animationSupported(),UiText::ParallelAnimationHelp,
         wrapFooter ? size.x-28 : backgroundLeft-20,footer+(wrapFooter ? -18.f : 6.f));
     const float controlsLeft=wrapFooter ? backgroundLeft : animationLeft;
+#endif
     if (size.x>=430 && controlsLeft-16>65) {
         d->PushClipRect({origin.x+65,origin.y+footer},{origin.x+controlsLeft-16,origin.y+size.y},true);
         TextAt(d, {origin.x + 65, origin.y + footer + 7}, status, Muted, 12);

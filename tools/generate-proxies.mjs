@@ -57,6 +57,8 @@ for (const [,type,parent,body] of definitions) {
       return 'profileResource'+i;
     });
     let call = `real_->${name}(${callArgs.join(', ')})`;
+    if (!flycam && !profile && device && ['SetRenderState','SetSamplerState','SetTextureStageState'].includes(name))
+      call=`runtime_->setMaterialState([&](){return ${call};}, ${names.join(', ')})`;
     if(directTimer)call=`frame_profile::downstream(${api},[&](){return ${call};})`;
     if(!flycam && ((root && (name==='CreateDevice'||name==='CreateDeviceEx')) || (device && (name==='Reset'||name==='ResetEx')))) {
       const ppIndex=root?4:0;
@@ -145,7 +147,7 @@ for (const [,type,parent,body] of definitions) {
       if(device && name==='SetVertexShader') after+=`if(SUCCEEDED(hr)) runtime_->drawShader(${names[0]} != nullptr); `;
       if(device && name==='SetVertexDeclaration') after+='if(SUCCEEDED(hr)) runtime_->invalidateDrawState(); ';
       if(device && name==='SetRenderTarget') after+=`if(SUCCEEDED(hr)) runtime_->drawTarget(${names[0]},Unwrap(${names[1]})); `;
-      if(type==='IDirect3DStateBlock9' && name==='Apply') after+='if(SUCCEEDED(hr)) { auto* rt=RuntimeFor(owner_); if(rt) rt->invalidateDrawState(); } ';
+      if(type==='IDirect3DStateBlock9' && name==='Apply') after+='if(SUCCEEDED(hr)) { auto* rt=RuntimeFor(owner_); if(rt) rt->stateBlockApplied(); } ';
       if(device && (name==='BeginStateBlock' || name==='EndStateBlock'))
         after+=`if(SUCCEEDED(hr)) runtime_->recordingStateBlock(${name==='BeginStateBlock'}); `;
       if (device && (name === 'Reset' || name === 'ResetEx')) { before += 'runtime_->beforeReset(); '; after += 'runtime_->afterReset(hr); '; }

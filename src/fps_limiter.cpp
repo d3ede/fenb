@@ -1,4 +1,5 @@
 #include "fps_limiter.hpp"
+#include "performance/phase_metrics.hpp"
 #include "client_layout.hpp"
 #include "visual_animation.hpp"
 #include "visual_camera.hpp"
@@ -86,6 +87,7 @@ std::atomic<fps_detail::State *> hookedState = nullptr;
 std::atomic<fps_detail::FrameMove> fallbackMove = nullptr;
 
 HRESULT __fastcall MoveHook(void *application, void *) {
+    fphase::Scope phase(fphase::FrameMove);
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Scope time(frame_profile::Move);
 #endif

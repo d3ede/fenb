@@ -284,8 +284,11 @@ void Environment::update(const Settings &settings, bool compare) {
         return;
     std::lock_guard lock(s.mutex);
     auto hook = std::bit_cast<environment_detail::Render>(&RenderHook);
-    // The world clock is independent of the image-effects master and comparison mode.
     Settings effective = settings;
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    // A pre-existing preset must not freeze the sky while graphics are off.
+    effective.timeOverride &= settings.enabled && !compare;
+#endif
     effective.weatherOverride = effective.weatherOverride && settings.enabled && !compare;
     if (effective.timeOverride || effective.weatherOverride) {
         s.owners[this] = effective;

@@ -1,6 +1,7 @@
 #pragma once
 #include "settings.hpp"
 #include "scene_tags.hpp"
+#include "performance/engine_switch.hpp"
 #include "generated/material_catalog.hpp"
 #include <generated/material_ps.hpp>
 #include <generated/material_bark_ps.hpp>
@@ -28,7 +29,9 @@ class MaterialFX {
     struct Coordinates { DWORD index=0,transform=0,wrap=0; D3DMATRIX matrix{}; } savedCoordinates_[2];
     DWORD savedFog_ = 0;
     bool active_ = false;
-    bool detailSaved_ = false;
+    // Only undo overrides that were necessary for this exact material.
+    unsigned detailMask_=0, coordinateMask_=0;
+    bool changedTexture_=false, changedFog_=false;
     bool detailFailed_ = false;
     bool detailTexture() {
         if(detail_.p)return true;
@@ -145,10 +148,18 @@ public:
                 ((op!=D3DTOP_SELECTARG2&&(arg1&D3DTA_SELECTMASK)==D3DTA_TEXTURE)||
                  (op!=D3DTOP_SELECTARG1&&(arg2&D3DTA_SELECTMASK)==D3DTA_TEXTURE));
         };
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        const bool compact=performance::engineEnabled();
+#else
+        constexpr bool compact=false;
+#endif
         bool stopped=false;
         for(DWORD stage=0;stage<3;++stage) {
             DWORD values[6]{},coord=0,transform=0,constant=0;
-            for(int k=0;k<6;++k)device_->GetTextureStageState(stage,keys[k],values+k);
+            if (compact && stopped) {p[stage==2?14:2+stage*2][0]=float(D3DTOP_DISABLE);continue;}
+            device_->GetTextureStageState(stage,keys[0],values);
+            if (!compact || values[0]!=D3DTOP_DISABLE)
+                for(int k=1;k<6;++k)device_->GetTextureStageState(stage,keys[k],values+k);
             if(stopped)values[0]=D3DTOP_DISABLE;
             stopped|=values[0]==D3DTOP_DISABLE;
             if(!stage&&stopped)return false;
@@ -190,7 +201,8 @@ public:
             device_->GetTextureStageState(stage,D3DTSS_CONSTANT,&constant);rgba(constant,p[stage==2?16:7+stage]);
         }
         DWORD factor=0;device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor);rgba(factor,p[6]);
-        for(DWORD index=0;index<8;++index) {
+        // The snow shader replaces c11 and c12 with inverse view rows.
+        if (!compact || !snow) for(DWORD index=0;index<8;++index) {
             BOOL enabled=FALSE;D3DLIGHT9 light{};
             if(FAILED(device_->GetLightEnable(index,&enabled))||!enabled||FAILED(device_->GetLight(index,&light))||light.Type!=D3DLIGHT_DIRECTIONAL)continue;
             for(int axis=0;axis<3;++axis)p[11][axis]=-light.Direction.x*view.m[0][axis]-light.Direction.y*view.m[1][axis]-light.Direction.z*view.m[2][axis];
@@ -248,17 +260,23 @@ public:
                 if(FAILED(device_->GetSamplerState(3,DetailStates[i],savedSampler_+i))){savedDetail_.out();return false;}
         }
         active_=true;
-        detailSaved_=detailed;
+        detailMask_=coordinateMask_=0;
+        changedFog_=!compact || savedFog_!=FALSE;
         // SM2a flattens the optional sample: never read a stale client binding,
         // even for materials that do not use the generated detail map.
-        if(FAILED(device_->SetTexture(3,barkMips?texture:(snow||snowDetail)?detail_.p:nullptr))){end();return false;}
+        auto* detail=barkMips?texture:(snow||snowDetail)?detail_.p:nullptr;
+        changedTexture_=!compact || savedDetail_.p!=detail;
+        if(changedTexture_ && FAILED(device_->SetTexture(3,detail))){end();return false;}
         if(detailed) {
             DWORD artSrgb=FALSE,addressU=D3DTADDRESS_WRAP,addressV=D3DTADDRESS_WRAP;
             if(barkMips){device_->GetSamplerState(0,D3DSAMP_SRGBTEXTURE,&artSrgb);
                 device_->GetSamplerState(0,D3DSAMP_ADDRESSU,&addressU);device_->GetSamplerState(0,D3DSAMP_ADDRESSV,&addressV);}
             const DWORD values[]={addressU,addressV,D3DTEXF_LINEAR,D3DTEXF_LINEAR,D3DTEXF_LINEAR,artSrgb,0,0};
-            for(size_t i=0;i<std::size(DetailStates);++i)
+            for(size_t i=0;i<std::size(DetailStates);++i) {
+                if (compact && savedSampler_[i]==values[i])continue;
+                detailMask_|=1u<<i;
                 if(FAILED(device_->SetSamplerState(3,DetailStates[i],values[i]))){end();return false;}
+            }
         }
         D3DMATRIX identity{};identity._11=identity._22=identity._33=identity._44=1;
         if(snow){
@@ -276,31 +294,38 @@ public:
         // It retains the original POSITION/depth calculations for coplanar terrain layers.
         for(int index=0;index<2;++index) {
             const DWORD stage=3+index;
-            if(FAILED(device_->SetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,index?D3DTSS_TCI_CAMERASPACENORMAL:D3DTSS_TCI_CAMERASPACEPOSITION))||
-               FAILED(device_->SetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_COUNT3))||
-               FAILED(device_->SetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&identity))||
-               FAILED(device_->SetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP3+index),0))){end();return false;}
+            const auto &prior=savedCoordinates_[index];
+            DWORD coords=index?D3DTSS_TCI_CAMERASPACENORMAL:D3DTSS_TCI_CAMERASPACEPOSITION;
+            unsigned mask=compact ? unsigned(prior.index!=coords) |
+                (unsigned(prior.transform!=D3DTTFF_COUNT3)<<1) |
+                (unsigned(memcmp(&prior.matrix,&identity,sizeof(identity))!=0)<<2) |
+                (unsigned(prior.wrap!=0)<<3) : 15u;
+            coordinateMask_|=mask<<(index*4);
+            if(((mask&1) && FAILED(device_->SetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,coords)))||
+               ((mask&2) && FAILED(device_->SetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_COUNT3)))||
+               ((mask&4) && FAILED(device_->SetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&identity)))||
+               ((mask&8) && FAILED(device_->SetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP3+index),0)))){end();return false;}
         }
         if(FAILED(device_->SetPixelShader(shader))||FAILED(device_->SetPixelShaderConstantF(0,p[0],PixelConstants))||
-           FAILED(device_->SetRenderState(D3DRS_FOGENABLE,FALSE))){end();return false;}
+           (changedFog_ && FAILED(device_->SetRenderState(D3DRS_FOGENABLE,FALSE)))){end();return false;}
         return true;
     }
     void end() {
         if(!active_)return;
-        device_->SetTexture(3,savedDetail_);savedDetail_.out();
-        if(detailSaved_) {
-            for(size_t i=0;i<std::size(DetailStates);++i)device_->SetSamplerState(3,DetailStates[i],savedSampler_[i]);
-            detailSaved_=false;
-        }
+        if(changedTexture_)device_->SetTexture(3,savedDetail_);
+        savedDetail_.out();
+        if(detailMask_)for(size_t i=0;i<std::size(DetailStates);++i)
+            if(detailMask_&(1u<<i))device_->SetSamplerState(3,DetailStates[i],savedSampler_[i]);
         device_->SetPixelShaderConstantF(0,savedPixel_[0],PixelConstants);
         for(int index=0;index<2;++index) {
             const auto &saved=savedCoordinates_[index];const DWORD stage=3+index;
-            device_->SetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,saved.index);
-            device_->SetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,saved.transform);
-            device_->SetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&saved.matrix);
-            device_->SetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP3+index),saved.wrap);
+            const unsigned mask=coordinateMask_>>(index*4);
+            if(mask&1)device_->SetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,saved.index);
+            if(mask&2)device_->SetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,saved.transform);
+            if(mask&4)device_->SetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&saved.matrix);
+            if(mask&8)device_->SetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP3+index),saved.wrap);
         }
-        device_->SetRenderState(D3DRS_FOGENABLE,savedFog_);
+        if(changedFog_)device_->SetRenderState(D3DRS_FOGENABLE,savedFog_);
         device_->SetPixelShader(nullptr);active_=false;
     }
 };

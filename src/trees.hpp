@@ -1,4 +1,5 @@
 #pragma once
+#include "performance/effect_reads.hpp"
 #include "settings.hpp"
 #include "scene_tags.hpp"
 #include "draw_call.hpp"
@@ -203,14 +204,15 @@ class TreeFX {
         return s.enabled && s.trees && (s.treeBark || s.treeFoliage || (flaris && s.treeWinterFoliage));
     }
     bool begin(const Settings &s, bool flaris = false, const SurfaceDraw &draw = {}) {
+        const performance::EffectReads::Input inputState(device_);
         if (active_ || !enabled(s, flaris)) return false;
         DWORD fvf=0,z=0;D3DMATRIX projection{};
-        if(FAILED(device_->GetFVF(&fvf))||(fvf!=0x112&&fvf!=0x212)||
-           FAILED(device_->GetRenderState(D3DRS_ZENABLE,&z))||!z||
-           FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
+        if(FAILED(inputState.GetFVF(&fvf))||(fvf!=0x112&&fvf!=0x212)||
+           FAILED(inputState.GetRenderState(D3DRS_ZENABLE,&z))||!z||
+           FAILED(inputState.GetTransform(D3DTS_PROJECTION,&projection))||
            std::abs(projection._34)<.00001f||std::abs(projection._44)>.00001f)return false;
         Com<IDirect3DVertexShader9> vs;Com<IDirect3DPixelShader9> ps;
-        if(FAILED(device_->GetVertexShader(vs.out()))||FAILED(device_->GetPixelShader(ps.out()))||vs.p||ps.p)return false;
+        if(FAILED(inputState.GetVertexShader(vs.out()))||FAILED(inputState.GetPixelShader(ps.out()))||vs.p||ps.p)return false;
         Com<IDirect3DBaseTexture9> original;
         if(FAILED(device_->GetTexture(0,original.out()))||!original.p||original->GetType()!=D3DRTYPE_TEXTURE)return false;
         const unsigned id=identify(static_cast<IDirect3DTexture9*>(original.p));

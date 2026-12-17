@@ -292,7 +292,7 @@ public:
     ULONG STDMETHODCALLTYPE Release() noexcept override { return release(); }
     HRESULT STDMETHODCALLTYPE GetDevice(struct IDirect3DDevice9** ppDevice) noexcept override { auto hr = real_->GetDevice(ppDevice); if (SUCCEEDED(hr)) Adopt(ppDevice, owner_); return hr; }
     HRESULT STDMETHODCALLTYPE Capture() noexcept override { auto hr = real_->Capture(); return hr; }
-    HRESULT STDMETHODCALLTYPE Apply() noexcept override { auto hr = real_->Apply(); if(SUCCEEDED(hr)) { auto* rt=RuntimeFor(owner_); if(rt) rt->invalidateDrawState(); } return hr; }
+    HRESULT STDMETHODCALLTYPE Apply() noexcept override { auto hr = real_->Apply(); if(SUCCEEDED(hr)) { auto* rt=RuntimeFor(owner_); if(rt) rt->stateBlockApplied(); } return hr; }
 };
 
 class Proxy_IDirect3DQuery9 final : public IDirect3DQuery9, public ProxyLife {
@@ -370,7 +370,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetLightEnable(DWORD Index, WINBOOL* pEnable) noexcept override { auto hr = real_->GetLightEnable(Index, pEnable); return hr; }
     HRESULT STDMETHODCALLTYPE SetClipPlane(DWORD index, const float *plane) noexcept override { auto hr = real_->SetClipPlane(index, plane); return hr; }
     HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD Index, float* pPlane) noexcept override { auto hr = real_->GetClipPlane(Index, pPlane); return hr; }
-    HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) noexcept override { auto hr = real_->SetRenderState(State, Value); return hr; }
+    HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) noexcept override { auto hr = runtime_->setMaterialState([&](){return real_->SetRenderState(State, Value);}, State, Value); return hr; }
     HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE State, DWORD* pValue) noexcept override { auto hr = real_->GetRenderState(State, pValue); return hr; }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB) noexcept override { auto hr = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(hr)) Adopt(ppSB, self_); return hr; }
     HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override { auto hr = real_->BeginStateBlock(); if(SUCCEEDED(hr)) runtime_->recordingStateBlock(true); return hr; }
@@ -380,9 +380,9 @@ public:
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture) noexcept override { auto hr = real_->GetTexture(Stage, ppTexture); if (SUCCEEDED(hr)) Adopt(ppTexture, self_); return hr; }
     HRESULT STDMETHODCALLTYPE SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) noexcept override { auto hr = real_->SetTexture(Stage, Unwrap(pTexture)); return hr; }
     HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue) noexcept override { auto hr = real_->GetTextureStageState(Stage, Type, pValue); return hr; }
-    HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value) noexcept override { auto hr = real_->SetTextureStageState(Stage, Type, Value); return hr; }
+    HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value) noexcept override { auto hr = runtime_->setMaterialState([&](){return real_->SetTextureStageState(Stage, Type, Value);}, Stage, Type, Value); return hr; }
     HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue) noexcept override { auto hr = real_->GetSamplerState(Sampler, Type, pValue); return hr; }
-    HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value) noexcept override { auto hr = real_->SetSamplerState(Sampler, Type, Value); return hr; }
+    HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value) noexcept override { auto hr = runtime_->setMaterialState([&](){return real_->SetSamplerState(Sampler, Type, Value);}, Sampler, Type, Value); return hr; }
     HRESULT STDMETHODCALLTYPE ValidateDevice(DWORD* pNumPasses) noexcept override { auto hr = real_->ValidateDevice(pNumPasses); return hr; }
     HRESULT STDMETHODCALLTYPE SetPaletteEntries(UINT palette_idx, const PALETTEENTRY *entries) noexcept override { auto hr = real_->SetPaletteEntries(palette_idx, entries); return hr; }
     HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT PaletteNumber, PALETTEENTRY* pEntries) noexcept override { auto hr = real_->GetPaletteEntries(PaletteNumber, pEntries); return hr; }
@@ -558,7 +558,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetLightEnable(DWORD idx, WINBOOL *enable) noexcept override { auto hr = real_->GetLightEnable(idx, enable); return hr; }
     HRESULT STDMETHODCALLTYPE SetClipPlane(DWORD idx, const float *plane) noexcept override { auto hr = real_->SetClipPlane(idx, plane); return hr; }
     HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD idx, float *plane) noexcept override { auto hr = real_->GetClipPlane(idx, plane); return hr; }
-    HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept override { auto hr = real_->SetRenderState(state, value); return hr; }
+    HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept override { auto hr = runtime_->setMaterialState([&](){return real_->SetRenderState(state, value);}, state, value); return hr; }
     HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE state, DWORD *value) noexcept override { auto hr = real_->GetRenderState(state, value); return hr; }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9 **stateblock) noexcept override { auto hr = real_->CreateStateBlock(type, stateblock); if (SUCCEEDED(hr)) Adopt(stateblock, self_); return hr; }
     HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override { auto hr = real_->BeginStateBlock(); if(SUCCEEDED(hr)) runtime_->recordingStateBlock(true); return hr; }
@@ -568,9 +568,9 @@ public:
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD stage, IDirect3DBaseTexture9 **texture) noexcept override { auto hr = real_->GetTexture(stage, texture); if (SUCCEEDED(hr)) Adopt(texture, self_); return hr; }
     HRESULT STDMETHODCALLTYPE SetTexture(DWORD stage, IDirect3DBaseTexture9 *texture) noexcept override { auto hr = real_->SetTexture(stage, Unwrap(texture)); return hr; }
     HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE state, DWORD *value) noexcept override { auto hr = real_->GetTextureStageState(stage, state, value); return hr; }
-    HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE state, DWORD value) noexcept override { auto hr = real_->SetTextureStageState(stage, state, value); return hr; }
+    HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE state, DWORD value) noexcept override { auto hr = runtime_->setMaterialState([&](){return real_->SetTextureStageState(stage, state, value);}, stage, state, value); return hr; }
     HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD sampler_idx, D3DSAMPLERSTATETYPE state, DWORD *value) noexcept override { auto hr = real_->GetSamplerState(sampler_idx, state, value); return hr; }
-    HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD sampler_idx, D3DSAMPLERSTATETYPE state, DWORD value) noexcept override { auto hr = real_->SetSamplerState(sampler_idx, state, value); return hr; }
+    HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD sampler_idx, D3DSAMPLERSTATETYPE state, DWORD value) noexcept override { auto hr = runtime_->setMaterialState([&](){return real_->SetSamplerState(sampler_idx, state, value);}, sampler_idx, state, value); return hr; }
     HRESULT STDMETHODCALLTYPE ValidateDevice(DWORD *pass_count) noexcept override { auto hr = real_->ValidateDevice(pass_count); return hr; }
     HRESULT STDMETHODCALLTYPE SetPaletteEntries(UINT palette_idx, const PALETTEENTRY *entries) noexcept override { auto hr = real_->SetPaletteEntries(palette_idx, entries); return hr; }
     HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT palette_idx, PALETTEENTRY *entries) noexcept override { auto hr = real_->GetPaletteEntries(palette_idx, entries); return hr; }

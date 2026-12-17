@@ -23,7 +23,7 @@ void __fastcall companion(void *,void *) {
     observedDivisor=native_mover_services::companionDivisor;observedTravel=native_mover_services::balloonTravel;observedIdle=native_mover_services::balloonIdle;
 }
 void __fastcall particle(void *,void *,native_mover_services::Vec) { ++particles; }
-void __thiscall shoot(void *,void *,int count) { assert(count==1);++shots; }
+void __fastcall shoot(void *,void *,void *,int count) { assert(count==1);++shots; }
 bool closeEnough(float a,float b) { return std::fabs(a-b)<1e-5f; }
 }
 int main() {
@@ -47,7 +47,7 @@ int main() {
     hybrid_time::frame.legacy=0;particleHook(mover,nullptr,{});assert(particles==0);
     hybrid_time::frame.legacy=3;particleHook(mover,nullptr,{});assert(particles==3);
     assert(hybrid_time::frame.stage==hybrid_time::Stage::World);
-    alignas(16) unsigned char action[512]{};originalShoot=&shoot;originalMelee=originalShoot;
+    alignas(16) unsigned char action[512]{};originalShoot=reinterpret_cast<Shoot>(&shoot);originalMelee=originalShoot;
     uint32_t processIndex=12;processCounter=&processIndex;
     assert(quarterSteps(12,9)==3 && quarterSteps(6,2)==0 && quarterSteps(8,2)==1 && quarterSteps(0,2)==1);
     hybrid_time::frame.legacy=9;field<int>(action,0x90)=2;shootTickHook(action,mover,model);assert(shots==2 && field<int>(action,0x90)==0);

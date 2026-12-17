@@ -4,6 +4,7 @@ void SceneFX::resetShadows(bool release) {
     restoreNativeShadow();
     nativeShadowKept_ = shadowFrame_ = shadowFailed_ = shadowApplied_ = false;
     terrainDraws_ = terrainTriangles_ = actorGap_ = 0;
+    classifiedWorld_=0;
     for (auto &map : shadows_) {
         map.commands.clear();
         map.draws = map.triangles = 0;
@@ -11,6 +12,7 @@ void SceneFX::resetShadows(bool release) {
         if (release) { map.target.clear(); map.depth.out(); map.phaseValid=false; }
     }
     if (!release) return;
+    staticShadows_.reset();
     nativeShadowMap_.out();
     shadowFallback_ = false;
     clearShadowScenery();
@@ -164,10 +166,12 @@ void SceneFX::setupShadows(const Settings &s) {
         std::copy_n(eye_,3,map.lastEye);
         map.phaseValid = true;
     }
+    staticShadows_.start(device_);
     shadowFrame_ = true;
 }
 
 void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, DWORD fvf) {
+    const performance::EffectReads::Input inputState(device_);
     if (!camera_ || !s.shadowsActive() || shadowFailed_ || (!skinned && fvf==0x212 && !s.shadowWorld) ||
         !draw.primitives || (draw.type != D3DPT_TRIANGLELIST && draw.type != D3DPT_TRIANGLESTRIP) ||
         (!skinned && fvf != 0x112 && fvf != 0x212)) return;
@@ -179,21 +183,21 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     const UINT budget = terrain ? 320000 : skinned ? 420000 : 940000;
     if (draws >= (terrain ? MaxTerrainDraws : skinned ? 1536u : 4096u) || draw.primitives > budget-triangles) return;
     DWORD z = 0, write = 0, blend = 0, test = 0, ref = 0;
-    device_->GetRenderState(D3DRS_ZENABLE, &z);
-    device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
-    device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    inputState.GetRenderState(D3DRS_ZENABLE, &z);
+    inputState.GetRenderState(D3DRS_ZWRITEENABLE, &write);
+    inputState.GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    inputState.GetRenderState(D3DRS_ALPHATESTENABLE, &test);
     if (!z || !write || (blend && !test && !terrain)) return;
     D3DMATRIX view{}, projection{};
     D3DVIEWPORT9 vp{};
     UINT frequency = 0;
     Com<IDirect3DPixelShader9> ps;
-    if (FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
-        FAILED(device_->GetStreamSourceFreq(0,&frequency)) || frequency != 1 ||
-        FAILED(device_->GetViewport(&vp)) || vp.X != viewport_.X || vp.Y != viewport_.Y ||
+    if (FAILED(inputState.GetPixelShader(ps.out())) || ps.p ||
+        FAILED(inputState.GetStreamSourceFreq(0,&frequency)) || frequency != 1 ||
+        FAILED(inputState.GetViewport(&vp)) || vp.X != viewport_.X || vp.Y != viewport_.Y ||
         vp.Width != viewport_.Width || vp.Height != viewport_.Height ||
-        FAILED(device_->GetTransform(D3DTS_VIEW,&view)) ||
-        FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))) return;
+        FAILED(inputState.GetTransform(D3DTS_VIEW,&view)) ||
+        FAILED(inputState.GetTransform(D3DTS_PROJECTION,&projection))) return;
     for (int i=0; i<4; ++i)
         for (int j=0; j<4; ++j)
             if (std::abs(projection.m[i][j]-projection_.m[i][j])>.00001f ||
@@ -235,7 +239,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
             if (FAILED(device_->GetVertexShaderConstantF(0,cmd->pose.get(),84))) return;
         }
     } else {
-        if (FAILED(device_->GetTransform(D3DTS_WORLD,&cmd->world))) return;
+        if (FAILED(inputState.GetTransform(D3DTS_WORLD,&cmd->world))) return;
     }
     if (!terrain) {
         D3DSURFACE_DESC info{};
@@ -243,7 +247,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
             cmd->art->GetType() != D3DRTYPE_TEXTURE ||
             FAILED(static_cast<IDirect3DTexture9 *>(cmd->art.p)->GetLevelDesc(0,&info)) ||
             (info.Usage & D3DUSAGE_RENDERTARGET)) return;
-        if (test) device_->GetRenderState(D3DRS_ALPHAREF,&ref);
+        if (test) inputState.GetRenderState(D3DRS_ALPHAREF,&ref);
         cmd->cut = std::clamp(ref/255.f,.08f,.95f);
     }
     cmd->terrain = terrain;
@@ -289,7 +293,7 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
         actorGap_=0;
         cmd->actorOnly=!s.shadowWorld;
     }
-    if (map.commands.size() >= 384) flushSurfaces(true);
+    if (map.commands.size() >= (skinned ? 0u : classifiedWorld_)+384) flushSurfaces(true);
     map.commands.push_back(std::move(cmd));
     ++draws;
     triangles += draw.primitives;
@@ -299,7 +303,9 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
 // placement to the static cache. Recovered commands are already classified.
 void SceneFX::finishShadowGroup() {
     auto &world=shadows_[0];
-    std::erase_if(world.commands,[&](const auto &part) {
+    auto &queue=world.commands;
+    if (classifiedWorld_>=queue.size()) return;
+    queue.erase(std::remove_if(queue.begin()+classifiedWorld_,queue.end(),[&](const auto &part) {
         if (part->actorOnly) {
             --world.draws;
             world.triangles-=part->draw.primitives;
@@ -310,7 +316,8 @@ void SceneFX::finishShadowGroup() {
             part->cacheable=false;
         }
         return false;
-    });
+    }),queue.end());
+    classifiedWorld_=queue.size();
 }
 
 // Reuse existing CPU bounds for native 9x9 terrain patches. Reject only
@@ -427,8 +434,19 @@ void SceneFX::recoverShadowCasters() {
     }
 }
 
-bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
+bool SceneFX::replayShadows(ShadowMap &map, bool actor, bool complete) {
     if (map.commands.empty()) return true;
+    using Match=performance::StaticShadows::Match;
+    const auto match=actor ? Match::Bypass : staticShadows_.check(map,complete,SceneryStamp);
+    auto &stats=performance::effectStats;
+    if (match==Match::Reuse) {map.ready=true;++stats.reused;return true;}
+    if (actor) stats.animated+=DWORD(map.commands.size());
+    else {
+        stats.rigid+=DWORD(map.commands.size());
+        ++stats.worldPass;
+        if(!complete || map.ready)++stats.partial;
+        else if(match==Match::Bypass)++stats.ineligible;
+    }
     auto *d = device_;
     const UINT size = map.size;
     if ((!map.depth.p && FAILED(d->CreateDepthStencilSurface(size,size,D3DFMT_D24X8,
@@ -472,6 +490,7 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
     d->SetVertexShaderConstantF(88,lens,1);
     if (actor) d->SetVertexShaderConstantF(89,map.rows[0],3);
     if (!actor && FAILED(d->SetFVF(0x112))) return false;
+    performance::EffectReplay bindings(d);
     bool skinActive=actor;
     for (const auto &cmd : map.commands) {
         const bool skin=bool(cmd->pose);
@@ -494,16 +513,17 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor) {
                     cmd->placement[i][j] = float(v);
                 }
         }
-        if (FAILED(d->SetVertexShaderConstantF(84,cmd->placement[0],skin ? 4 : 3)) ||
-            FAILED(d->SetPixelShaderConstantF(0,material,1)) || FAILED(d->SetTexture(0,cmd->art)) ||
-            FAILED(d->SetStreamSource(0,cmd->vertices,cmd->offset,cmd->stride))) return false;
+        if (FAILED(bindings.SetVertexShaderConstantF(84,cmd->placement[0],skin ? 4 : 3)) ||
+            FAILED(bindings.SetPixelShaderConstantF(0,material,1)) || FAILED(bindings.SetTexture(0,cmd->art)) ||
+            FAILED(bindings.SetStreamSource(0,cmd->vertices,cmd->offset,cmd->stride))) return false;
         if (draw.indexed) {
-            if (FAILED(d->SetIndices(cmd->indices)) ||
+            if (FAILED(bindings.SetIndices(cmd->indices)) ||
                 FAILED(d->DrawIndexedPrimitive(draw.type,draw.baseVertex,draw.minVertex,draw.vertices,
                                                draw.first,draw.primitives))) return false;
         } else if (FAILED(d->DrawPrimitive(draw.type,draw.first,draw.primitives))) return false;
     }
     map.ready = true;
+    if (match==Match::Rebuild) staticShadows_.rendered();
     return true;
 }
 

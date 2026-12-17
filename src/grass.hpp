@@ -1,4 +1,6 @@
 #pragma once
+#include "performance/effect_buffers.hpp"
+#include "performance/effect_replay.hpp"
 #include "settings.hpp"
 #include "draw_call.hpp"
 #include "state_guard.hpp"
@@ -124,8 +126,8 @@ class GrassFX {
     bool prepareUnderstory(const Settings &);
     bool drawUnderstory(float (&parameters)[17][4]);
     bool target(bool contacts=false);
-    void apply(const Command &,bool heightOnly=false);
-    void replay(const Command &);
+    void apply(const Command &,performance::EffectReplay &,bool heightOnly=false);
+    void replay(const Command &,performance::EffectReplay &);
 public:
     explicit GrassFX(IDirect3DDevice9 *d, std::wstring directory={}):device_(d),plantDirectory_(std::move(directory)){}
     ~GrassFX();
@@ -138,6 +140,7 @@ public:
     void capture(const Settings &,DrawCall,SurfaceDraw={},bool water=false);
     void flush();
     bool pending() const {return !pending_.empty();}
+    bool usesBuffer(performance::EffectBufferWrite write) const {return write.touches(pending_);}
     void draw(const Settings &,bool ownScene=false,bool final=true);
     bool drawBeforeEffect(const Settings &,bool ownScene=false);
     bool replacesNativeCard(const Settings &);

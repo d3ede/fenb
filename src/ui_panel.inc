@@ -334,7 +334,11 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
                 {"pets", g(UiText::PanelClient), g(UiText::OptimizationPets), &s.hidePetEffects, -1, g(UiText::OptimizationPetsTitle)},
                 {"visible-players", g(UiText::ActorVisibility), g(UiText::VisiblePlayers), &s.renderPlayers, -1, g(UiText::VisiblePlayersTitle)},
                 {"visible-monsters", g(UiText::ActorVisibility), g(UiText::VisibleMonsters), &s.renderMonsters, -1, g(UiText::VisibleMonstersTitle)},
-                {"visible-pets", g(UiText::ActorVisibility), g(UiText::VisiblePets), &s.renderPets, -1, g(UiText::VisiblePetsTitle)}};
+                {"visible-pets", g(UiText::ActorVisibility), g(UiText::VisiblePets), &s.renderPets, -1, g(UiText::VisiblePetsTitle)}
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+                ,{"engine-boost",g(UiText::EngineGroup),g(UiText::EngineBoost),&s.engineOptimizations}
+#endif
+                };
     }
     return {};
 }
@@ -752,6 +756,9 @@ void PanelParameters(Runtime &r, int item) {
     }
     if (page == 7)
         switch (item) {
+        case 7:
+            PanelNote(Tr(UiText::EngineBoostHelp));
+            break;
         case 0:
             PanelNote(Tr(UiText::ShopSignHelp));
             {
@@ -1144,7 +1151,7 @@ void PanelEditor(Runtime &r) {
     if(r.editorPage==8)help=Tr(selected==0?UiText::MaterialsCoverage:selected==2?UiText::MaterialSnowNote:
                              selected==3?UiText::MaterialMicroNote:UiText::MaterialReliefHelp);
     if(r.editorPage==3)help=Tr(selected==0?UiText::PanelFXAAHelp:selected==1?UiText::PanelSMAAHelp:UiText::MSAAHelp);
-    if(r.editorPage==7)help=Tr(selected==0?UiText::ShopSignHelp:selected==1?UiText::OptimizationDecorativeHelp:
+    if(r.editorPage==7)help=Tr(selected==7?UiText::EngineBoostHelp:selected==0?UiText::ShopSignHelp:selected==1?UiText::OptimizationDecorativeHelp:
                              selected==2?UiText::OptimizationSkillsHelp:selected==3?UiText::OptimizationPetsHelp:
                              selected==4?UiText::VisiblePlayersHelp:selected==5?UiText::VisibleMonstersHelp:UiText::VisiblePetsHelp);
     if(r.editorPage==5&&selected<2)help=Tr(selected==0?UiText::V2CursorSampleNote:UiText::V2MotionNote);
@@ -1160,7 +1167,7 @@ void PanelEditor(Runtime &r) {
     draw->PopClipRect();
     bool supported = true;
     if(r.editorPage==9)supported=r.grassSupported();
-    if (r.editorPage == 7) {
+    if (r.editorPage == 7 && selected < 7) {
         if (selected == 0)
             supported = r.shopOptimizationSupported();
         if (selected > 0)
@@ -1173,7 +1180,7 @@ void PanelEditor(Runtime &r) {
     if (showEnable) {
         ImGui::SetCursorScreenPos({p.x + w - 34, p.y + 3});
         const bool before = *item.enabled;
-        const bool visibilityItem=r.editorPage==7&&selected>=4;
+        const bool visibilityItem=r.editorPage==7&&selected>=4&&selected<=6;
         ImGui::BeginDisabled((!supported && (visibilityItem?*item.enabled:!*item.enabled)) || (r.editorPage == 3 && !s.enabled));
         SquareSwitch("enabled", *item.enabled, {28, 18});
         Tip(r.editorPage==7?help:Tr(*item.enabled ? UiText::DisableEffect : UiText::EnableEffect),
