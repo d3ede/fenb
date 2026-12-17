@@ -353,6 +353,8 @@ int main() {
     CHECK(!s.unlockFps);
     CHECK(!s.backgroundActivity);
     CHECK(!s.multithreadedAnimation);
+    CHECK(s.engineOptimizations);
+    s.engineOptimizations = false;
     s.unlockFps = true;
     s.backgroundActivity = true;
     s.multithreadedAnimation = true;
@@ -365,6 +367,7 @@ int main() {
     CHECK(s.bloomScale == 4 && s.exposure == 0 && s.gamma == .5f && s.threshold == 1);
     auto path = std::wstring(L"build\\settings-roundtrip.ini");
     s.preset(2);
+    CHECK(!s.engineOptimizations);
     CHECK(s.language == Language::Russian);
     s.enabled = false;
     s.shadows = -.25f;
@@ -421,6 +424,7 @@ int main() {
     CHECK(loaded.language == Language::Russian);
     CHECK(loaded.unlockFps);
     CHECK(loaded.backgroundActivity);
+    CHECK(!loaded.engineOptimizations);
     CHECK(!loaded.preciseWaterDepth);
     CHECK(loaded.msaaSamples == 4 && loaded.fxaa && loaded.smaa && loaded.fxaaStrength == .8f &&
           loaded.nightFoliage == .55f);
