@@ -157,6 +157,10 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'Optimization test build failed'}
     & './build/optimization-test.exe'
     if($LASTEXITCODE){throw 'Optimization test failed'}
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' '-DFENB_ENGINE_OPTIMIZATIONS' 'tests/optimization_test.cpp' '-o' 'build/optimization-engine-test.exe'
+    if($LASTEXITCODE){throw 'Engine optimization controls test build failed'}
+    & './build/optimization-engine-test.exe'
+    if($LASTEXITCODE){throw 'Engine optimization controls test failed'}
     $poseOptions=@()
     if($PoseProfile){$poseOptions+='-DFENB_POSE_PROFILE'}
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' @nativeAsmOptions @poseOptions 'tests/actor_visibility_test.cpp' '-o' 'build/actor-visibility-test.exe'
@@ -234,6 +238,14 @@ if ($Tests) {
     if ($LASTEXITCODE) { throw 'Environment test build failed' }
     & '.\build\environment-test.exe'
     if ($LASTEXITCODE) { throw 'Environment tests failed' }
+    foreach($engine in @(0,1)) {
+        $engineOptions=@()
+        if($engine){$engineOptions+='-DFENB_ENGINE_OPTIMIZATIONS'}
+        & $cxx '-std=c++20' '-O2' '-static' '-Isrc' @engineOptions 'tests/environment_controls_test.cpp' '-ld3d9' '-o' "build/environment-controls-$engine-test.exe"
+        if($LASTEXITCODE){throw 'Environment controls test build failed'}
+        & "./build/environment-controls-$engine-test.exe"
+        if($LASTEXITCODE){throw 'Environment controls test failed'}
+    }
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/fps_limiter_test.cpp' 'src/fps_limiter.cpp' '-lbcrypt' '-lwinmm' '-o' 'build/fps-limiter-test.exe'
     if ($LASTEXITCODE) { throw 'FPS limiter test build failed' }
     & '.\build\fps-limiter-test.exe'

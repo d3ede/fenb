@@ -483,14 +483,11 @@ bool Optimization::effectsSupported() { return bool(optimization_detail::state()
 bool Optimization::petEffectsSupported() { return optimization_detail::state().effects.owners(); }
 bool Optimization::actorVisibilitySupported() { return bool(optimization_detail::state().actors); }
 float Optimization::actorDistanceMaximum() { return optimization_detail::state().actors.maximum(); }
-void Optimization::update(const Settings &requested, bool forceAnimation) {
-    // A disabled graphics preset cannot force actor culling or hide skills.
-    static const Settings unfiltered{};
+void Optimization::update(const Settings &settings, bool forceAnimation) {
+    // Native visibility and effect filters have their own switches, independent of graphics.
 #ifdef FENB_ENGINE_OPTIMIZATIONS
-    const auto &settings = !requested.enabled ? unfiltered : requested;
     const bool parallelAnimation=forceAnimation;
 #else
-    const auto &settings = forceAnimation && !requested.enabled ? unfiltered : requested;
     const bool parallelAnimation=forceAnimation||settings.multithreadedAnimation;
 #endif
     auto &s=optimization_detail::state();if(!s.binding&&!s.effects)return;

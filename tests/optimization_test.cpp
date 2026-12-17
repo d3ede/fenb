@@ -99,6 +99,35 @@ int main() {
     }
     assert(!effectContext);sfxRenderHook(effect.data(),nullptr,&deviceToken);assert(draws==2);
     assert(effect==originalEffect&&actors[1]==originalPet&&decorative==3&&skills==4);
+    // Native controls stay effective when the graphics master or engine boost changes.
+    // Invalid call bytes prevent this fixture from installing a real game hook.
+    auto &shared=state();
+    const auto previousBinding=shared.binding;
+    unsigned char untouchedCall[5]{};
+    shared.binding=binding;shared.binding.call=untouchedCall;
+    {
+        Optimization owner;
+        Settings requested;
+        requested.limitShopSigns=requested.hideDecorativeEffects=requested.hideSkillEffects=requested.hidePetEffects=true;
+        requested.shopSignDistance=35;requested.renderPlayers=requested.renderMonsters=requested.renderPets=false;
+        requested.playerDrawPercent=50;requested.monsterDrawPercent=150;requested.petDrawPercent=75;
+        for(bool enabled:{false,true})for(bool engine:{false,true}) {
+            requested.enabled=enabled;
+            owner.update(requested,engine);
+            assert(shared.owners.size()==1);
+            const auto &active=shared.owners.at(&owner);
+            assert(active.limitShopSigns&&active.shopSignDistance==35);
+            assert(active.hideDecorativeEffects&&active.hideSkillEffects&&active.hidePetEffects);
+            assert(!active.renderPlayers&&!active.renderMonsters&&!active.renderPets);
+            assert(active.playerDrawPercent==50&&active.monsterDrawPercent==150&&active.petDrawPercent==75);
+            assert(!shared.installed);
+        }
+        owner.update(Settings{});
+        assert(shared.owners.empty());
+        assert(!memcmp(untouchedCall,"\0\0\0\0\0",5));
+    }
+    shared.binding=previousBinding;
+    puts("PASS: native filter/visibility/range requests survive disabled graphics and engine changes.");
     puts("PASS: pet/system-pet ownership, player/monster isolation, missing-source fallback, skill independence, scoped virtual rendering and unchanged models/state.");
     puts("PASS: independent native decoration/skill switches, disabled no-op and exact option restoration.");
     puts("PASS: shop-sign range, own sign, stable order, invalid-position fallback, bounded list and exact restoration.");

@@ -6,6 +6,10 @@ The switch defaults to on. FENB applies changes at a frame boundary and saves
 setting. The effects switch, actor visibility controls and Unlock FPS remain
 independent. The existing FENB clock owns simulation timing.
 
+World time and freeze controls also work with image effects disabled or in
+comparison mode. Native shop-sign limits, effect filters and actor visibility
+retain their own switches when image effects or Engine boost are disabled.
+
 ## What runs
 
 - **Input** caches cursor reads and coordinate conversions within a single
