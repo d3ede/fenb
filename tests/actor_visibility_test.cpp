@@ -12,7 +12,7 @@ int __cdecl compare(const void *,const void *){return 0;}
 void __cdecl sort(void *data,size_t count,size_t stride,optimization_detail::Compare cmp) {
     sortedData=data;sortedCount=count;sortedStride=stride;assert(cmp==&compare);
 }
-BOOL __thiscall resolve(void *map,uint32_t id,void **out) {
+BOOL __fastcall resolve(void *map,void *,uint32_t id,void **out) {
     assert(map==&mapToken);if(id<1||id>7)return FALSE;*out=actors[id-1].data();return TRUE;
 }
 #if FENB_NATIVE_X86_ASM
@@ -127,7 +127,7 @@ int main() {
     std::array<float,12> nativeRanges{};nativeRanges.fill(400);
     int quality=0;
     state.actors={&instruction,&sort,&compare,objects,&active,&count,nativeRanges.data(),&instruction,&quality};
-    int flag=0;optimization_detail::EffectsBinding effects{{&instruction,&instruction},reinterpret_cast<optimization_detail::Render>(1),&flag,&flag,&instruction,&resolve,&mapToken};
+    int flag=0;optimization_detail::EffectsBinding effects{{&instruction,&instruction},reinterpret_cast<optimization_detail::Render>(1),&flag,&flag,&instruction,reinterpret_cast<optimization_detail::Resolve>(&resolve),&mapToken};
 #if FENB_NATIVE_X86_ASM
     s=Settings{};s.monsterDrawPercent=200;s.petDrawPercent=50;
     {

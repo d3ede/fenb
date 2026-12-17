@@ -15,8 +15,8 @@ Vec lastControlPosition{};
 bool resetDuringApp=false;
 DWORD actionOffset,goalOffset,targetOffset,selectionOffset,processOffset;
 float speed(void *,float) { return .08f; }
-void __thiscall state(void *a,DWORD mask,float speed) { if(mask==4) native_mover::field<float>(a,0x50)=speed; }
-void __thiscall mover(void *p) {
+void __fastcall state(void *a,void *,DWORD mask,float speed) { if(mask==4) native_mover::field<float>(a,0x50)=speed; }
+void __fastcall mover(void *p,void *) {
     using native_mover::field;
     ++worldCalls;
     assert(hybrid_time::frame.stage==hybrid_time::Stage::World && hybrid_time::frame.ticks<=1.000001f);
@@ -30,32 +30,32 @@ void __thiscall mover(void *p) {
     native_animation::moveHook(model,nullptr,nullptr,1,0);
     native_mover_legacy::processCountHook(p,nullptr);
 }
-void __thiscall sfxProcess(void *p) { assert(hybrid_time::frame.stage==hybrid_time::Stage::Legacy);++native_mover::field<unsigned>(p,0x5f0); }
+void __fastcall sfxProcess(void *p,void *) { assert(hybrid_time::frame.stage==hybrid_time::Stage::Legacy);++native_mover::field<unsigned>(p,0x5f0); }
 void cleanup() {}
-BOOL __thiscall resolve(void *,uint32_t id,void **out) { *out=id==1?actor:id==2?mob:nullptr;return *out!=nullptr; }
-void __thiscall setPos(void *p,const Vec *v) { native_mover::field<Vec>(p,0x160)=*v; }
-void __thiscall processWorld(void *) {
+BOOL __fastcall resolve(void *,void *,uint32_t id,void **out) { *out=id==1?actor:id==2?mob:nullptr;return *out!=nullptr; }
+void __fastcall setPos(void *p,void *,const Vec *v) { native_mover::field<Vec>(p,0x160)=*v; }
+void __fastcall processWorld(void *,void *) {
     native_world::dispatchHook(sourceSfx,nullptr);native_world::dispatchHook(targetSfx,nullptr);
     native_world::dispatchHook(actor,nullptr);native_world::dispatchHook(mob,nullptr);
     native_world::postObjectsHook();
     native_camera::processHook(camera,nullptr,nullptr,4); // Native world's call is suppressed.
 }
-void __thiscall receive(void *) { ++networkCalls; }
-int __thiscall input(void *,int,int,int) {
+void __fastcall receive(void *,void *) { ++networkCalls; }
+int __fastcall input(void *,void *,int,int,int) {
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Input);++inputCalls;
     lastControlPosition=native_mover::field<Vec>(actor,0x160);return 1;
 }
-void __thiscall movePreview(void *p,void *position,float speed,int extra) {
+void __fastcall movePreview(void *p,void *,void *position,float speed,int extra) {
     native_animation::moveHook(p,nullptr,position,speed,extra);
 }
-void __thiscall processCamera(void *p,void *,float factor) {
+void __fastcall processCamera(void *p,void *,void *,float factor) {
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Camera && factor>=1);++cameraCalls;
     native_camera::field<Vec>(p,0x90)=native_mover::field<Vec>(actor,0x160);
 }
-void __thiscall transformCamera(void *p,void *,void *) {
+void __fastcall transformCamera(void *p,void *,void *,void *) {
     auto &quake=native_camera::field<int>(p,0xe0);if(quake>0) --quake;
 }
-HRESULT __thiscall application(void *) {
+HRESULT __fastcall application(void *,void *) {
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Legacy && hybrid_time::frame.ticks==1 && hybrid_time::frame.legacy==1);
     ++counter;++appCalls;
     native_app::receiveHook(reinterpret_cast<void *>(1),nullptr);
@@ -122,13 +122,13 @@ using native_app::field;
 DWORD attackState=0;
 unsigned idleFrames=0,starts=0,completions=0,requests=0,hits=0,cycleHits=0;
 bool hitStop=false;
-int __thiscall canTarget(void *p,void *target) { assert(p==actor && target==mob);return 1; }
-int __thiscall request(void *p,void *target) {
+int __fastcall canTarget(void *p,void *,void *target) { assert(p==actor && target==mob);return 1; }
+int __fastcall request(void *p,void *,void *target) {
     assert(p==window && target==mob && !(field<DWORD>(action,4)&0xff0000u));
     assert(!field<DWORD>(actor,goalOffset));
     ++requests;field<DWORD>(actor,goalOffset)=3;return 1;
 }
-void __thiscall process(void *) {
+void __fastcall process(void *,void *) {
     // Native ordering: goal processing -> state/completion -> animation phase.
     // Selecting idle after completion but before a new request reproduces the
     // high-FPS regression. Native completion retains the finished clip itself.
@@ -153,16 +153,16 @@ void __thiscall process(void *) {
     }
     native_animation::moveHook(model,nullptr,nullptr,1.655077f,0);
 }
-HRESULT __thiscall app(void *) {
+HRESULT __fastcall app(void *,void *) {
     ++counter;
     native_world::legacyWorldHook(world,nullptr);
-    if(!(field<DWORD>(action,4)&0xff0000u) && !field<DWORD>(actor,goalOffset))request(window,mob);
+    if(!(field<DWORD>(action,4)&0xff0000u) && !field<DWORD>(actor,goalOffset))request(window,nullptr,mob);
     return S_OK;
 }
 unsigned run(int fps,DWORD state,bool repeat,bool pause,bool background=false) {
     initialize();attackState=state;hitStop=pause;idleFrames=completions=requests=hits=cycleHits=0;starts=1;
-    native_app::canTarget=&canTarget;native_app::requestTarget=repeat?&request:nullptr;
-    native_world::originalWorld=&process;
+    native_app::canTarget=reinterpret_cast<native_app::TargetCheck>(&canTarget);native_app::requestTarget=repeat?reinterpret_cast<native_app::TargetRequest>(&request):nullptr;
+    native_world::originalWorld=reinterpret_cast<native_world::Process>(&process);
     field<void *>(world,selectionOffset)=mob;field<DWORD>(mob,0x2d4)=77;
     field<DWORD>(actor,targetOffset)=77;field<DWORD>(window,0x2000)=1;
     field<DWORD>(action,4)=state|0xa;field<DWORD>(action,8)=1;

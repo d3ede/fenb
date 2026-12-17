@@ -284,9 +284,16 @@ int main(int argc,char **argv){
         printf("Three-stage terrain coordinates=%d fog=%d: native delta=%u styled delta=%u\n",coordinates,fog,Delta(a,b),Delta(a,styled));
         CHECK(fixture.used&&Delta(a,b)<=2&&Delta(a,styled)>0);
     }
+    // Check used after the styled render. Function argument evaluation order
+    // is unspecified and the native render resets fixture.used.
+    const auto styledDelta=[&](const Settings& style) {
+        const auto plain=fixture.render(off);
+        const auto effect=fixture.render(style);
+        return Delta(plain,effect);
+    };
     // Direct3D stops at the first disabled stage, even if later state is left enabled.
     fixture.two=false;
-    CHECK(Delta(fixture.render(off),fixture.render(neutral))<=2&&fixture.used);
+    CHECK(styledDelta(neutral)<=2&&fixture.used);
     fixture.two=fixture.third=false;fixture.fog=fixture.shadowCoordinates=0;
     for(DWORD type=1;type<=5;++type){
         fixture.art->SetPrivateData(MaterialTag,&type,4,0);
@@ -359,8 +366,8 @@ int main(int argc,char **argv){
     for(UINT y=0;y<64;++y)memcpy((BYTE *)copy.pBits+y*copy.Pitch,(BYTE *)original.pBits+y*original.Pitch,64*4);
     singleLevel->UnlockRect(0);fixture.art->UnlockRect(0);singleLevel->SetPrivateData(MaterialTag,&barkKind,4,0);
     std::swap(singleLevel.p,fixture.art.p);
-    CHECK(Delta(fixture.render(off),fixture.render(neutral))<=2&&fixture.used);
-    CHECK(Delta(fixture.render(off),fixture.render(raised))<=24&&fixture.used);
+    CHECK(styledDelta(neutral)<=2&&fixture.used);
+    CHECK(styledDelta(raised)<=24&&fixture.used);
     std::swap(singleLevel.p,fixture.art.p);
     fixture.followingNative=true;CHECK(Delta(fixture.render(off),fixture.render(raised))<=(msaa?2u:0u));
     fixture.followingNative=fixture.absolute=fixture.coplanar=false;
