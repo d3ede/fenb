@@ -1,4 +1,5 @@
 #include "scene_fx.hpp"
+#include "performance/effect_reads.hpp"
 #include "terrain_capture.hpp"
 #include "sky_cycle.hpp"
 #include "grass_bounds.hpp"
@@ -569,7 +570,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
             recoverShadowCasters();
         }
     }
-    flushSurfaces();
+    flushSurfaces(false,true);
     PointSampler localSampler(device_, 4);
     PointSampler aoSampler(device_, 2);
     PointSampler skySampler(device_, 5);
@@ -961,21 +962,22 @@ void SceneFX::beginFlare(const Settings &s) {
     device_->SetPixelShader(flarePS_);
 }
 void SceneFX::beginGrassDepth(const Settings &s) {
+    const performance::EffectReads::Input inputState(device_);
     if ((!s.ssao && !s.grass) || !camera_ || grassDepthActive_)
         return;
     DWORD z=0, write=0, blend=0, src=0, dst=0, fvf=0;
-    if (FAILED(device_->GetFVF(&fvf)) || (fvf!=0x112 && fvf!=0x102 && fvf!=0x142 && fvf!=0x212) ||
-        FAILED(device_->GetRenderState(D3DRS_ZENABLE,&z)) || !z ||
-        FAILED(device_->GetRenderState(D3DRS_ZWRITEENABLE,&write)) || !write ||
-        FAILED(device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)) || !blend ||
-        FAILED(device_->GetRenderState(D3DRS_SRCBLEND,&src)) || src!=D3DBLEND_SRCALPHA ||
-        FAILED(device_->GetRenderState(D3DRS_DESTBLEND,&dst)) || dst!=D3DBLEND_INVSRCALPHA)
+    if (FAILED(inputState.GetFVF(&fvf)) || (fvf!=0x112 && fvf!=0x102 && fvf!=0x142 && fvf!=0x212) ||
+        FAILED(inputState.GetRenderState(D3DRS_ZENABLE,&z)) || !z ||
+        FAILED(inputState.GetRenderState(D3DRS_ZWRITEENABLE,&write)) || !write ||
+        FAILED(inputState.GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)) || !blend ||
+        FAILED(inputState.GetRenderState(D3DRS_SRCBLEND,&src)) || src!=D3DBLEND_SRCALPHA ||
+        FAILED(inputState.GetRenderState(D3DRS_DESTBLEND,&dst)) || dst!=D3DBLEND_INVSRCALPHA)
         return;
     Com<IDirect3DVertexShader9> vs;
     Com<IDirect3DPixelShader9> ps;
     Com<IDirect3DBaseTexture9> base;
-    if (FAILED(device_->GetVertexShader(vs.out())) || vs.p ||
-        FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
+    if (FAILED(inputState.GetVertexShader(vs.out())) || vs.p ||
+        FAILED(inputState.GetPixelShader(ps.out())) || ps.p ||
         FAILED(device_->GetTexture(0,base.out())) || !base.p || base->GetType()!=D3DRTYPE_TEXTURE)
         return;
     auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
@@ -983,9 +985,9 @@ void SceneFX::beginGrassDepth(const Settings &s) {
     DWORD tag=0, size=4;
     if (FAILED(texture->GetPrivateData(EmitterTag,&tag,&size)) || size!=4 || !(tag&1024))
         return;
-    if (FAILED(device_->GetRenderState(D3DRS_ALPHATESTENABLE,&grassAlphaTest_)) ||
-        FAILED(device_->GetRenderState(D3DRS_ALPHAFUNC,&grassAlphaFunc_)) ||
-        FAILED(device_->GetRenderState(D3DRS_ALPHAREF,&grassAlphaRef_)))
+    if (FAILED(inputState.GetRenderState(D3DRS_ALPHATESTENABLE,&grassAlphaTest_)) ||
+        FAILED(inputState.GetRenderState(D3DRS_ALPHAFUNC,&grassAlphaFunc_)) ||
+        FAILED(inputState.GetRenderState(D3DRS_ALPHAREF,&grassAlphaRef_)))
         return;
     // Keep native depth writes for every visible fragment: later terrain draws
     // and intersecting grass cards depend on them at changing camera angles.
@@ -994,6 +996,7 @@ void SceneFX::beginGrassDepth(const Settings &s) {
     if (grassAlphaTest_ && grassAlphaFunc_!=D3DCMP_ALWAYS &&
         !(grassAlphaFunc_==D3DCMP_GREATEREQUAL && grassAlphaRef_==0))
         return;
+    performance::EffectReads::invalidate();
     grassDepthActive_=true;
     if (FAILED(device_->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE)) ||
         FAILED(device_->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER)) ||
@@ -1365,10 +1368,11 @@ void SceneFX::captureScenery(const Settings &s, SurfaceDraw geometry, DWORD fvf)
 }
 
 void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float distance, bool river) {
+    const performance::EffectReads::Input inputState(device_);
     // A dense town can submit thousands of terrain layers before the first
     // bridge or tree. Bound terrain independently so it cannot starve rigid meshes.
     DWORD fvf = 0;
-    if (river && FAILED(device_->GetFVF(&fvf))) return;
+    if (river && FAILED(inputState.GetFVF(&fvf))) return;
     const bool bank = river && fvf == 0x212;
     auto &count = bank ? bankCount_ : river ? riverCount_ : mirrorCount_;
     auto &triangles = bank ? bankTriangles_ : river ? riverTriangles_ : mirrorTriangles_;
@@ -1381,10 +1385,10 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         draw.primitives > triangleLimit - triangles ||
         (draw.type != D3DPT_TRIANGLELIST && !(river && draw.type == D3DPT_TRIANGLESTRIP))) return;
     DWORD z = 0, write = 0, blend = 0, test = 0;
-    device_->GetRenderState(D3DRS_ZENABLE, &z);
-    device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
-    device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-    device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    inputState.GetRenderState(D3DRS_ZENABLE, &z);
+    inputState.GetRenderState(D3DRS_ZWRITEENABLE, &write);
+    inputState.GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    inputState.GetRenderState(D3DRS_ALPHATESTENABLE, &test);
     if (!z || !write) return;
     bool maskedTerrain = false;
     if (blend && !test) {
@@ -1392,8 +1396,8 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         // layer. Replay its first UV set, never a translucent mask as a wall.
         DWORD src = 0, dst = 0, op = 0, arg = 0;
         if (!bank ||
-            FAILED(device_->GetRenderState(D3DRS_SRCBLEND, &src)) || src != D3DBLEND_SRCALPHA ||
-            FAILED(device_->GetRenderState(D3DRS_DESTBLEND, &dst)) || dst != D3DBLEND_INVSRCALPHA ||
+            FAILED(inputState.GetRenderState(D3DRS_SRCBLEND, &src)) || src != D3DBLEND_SRCALPHA ||
+            FAILED(inputState.GetRenderState(D3DRS_DESTBLEND, &dst)) || dst != D3DBLEND_INVSRCALPHA ||
             FAILED(device_->GetTextureStageState(1, D3DTSS_ALPHAOP, &op))) return;
         if (op != D3DTOP_DISABLE) {
             if (op != D3DTOP_SELECTARG1 && op != D3DTOP_SELECTARG2) return;
@@ -1409,13 +1413,13 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
     D3DVIEWPORT9 vp{};
     UINT frequency = 0;
     D3DSURFACE_DESC info{};
-    if (FAILED(device_->GetVertexShader(vs.out())) || vs.p ||
-        FAILED(device_->GetPixelShader(ps.out())) || ps.p ||
-        FAILED(device_->GetStreamSourceFreq(0, &frequency)) || frequency != 1 ||
-        FAILED(device_->GetViewport(&vp)) || vp.X != viewport_.X || vp.Y != viewport_.Y ||
+    if (FAILED(inputState.GetVertexShader(vs.out())) || vs.p ||
+        FAILED(inputState.GetPixelShader(ps.out())) || ps.p ||
+        FAILED(inputState.GetStreamSourceFreq(0, &frequency)) || frequency != 1 ||
+        FAILED(inputState.GetViewport(&vp)) || vp.X != viewport_.X || vp.Y != viewport_.Y ||
         vp.Width != viewport_.Width || vp.Height != viewport_.Height ||
-        FAILED(device_->GetTransform(D3DTS_VIEW, &view)) ||
-        FAILED(device_->GetTransform(D3DTS_PROJECTION, &projection)) ||
+        FAILED(inputState.GetTransform(D3DTS_VIEW, &view)) ||
+        FAILED(inputState.GetTransform(D3DTS_PROJECTION, &projection)) ||
         FAILED(static_cast<IDirect3DTexture9 *>(art)->GetLevelDesc(0, &info)) ||
         (info.Usage & D3DUSAGE_RENDERTARGET)) return;
     if (!terrain_capture::compatible(view,projection,view_,projection_)) return;
@@ -1428,7 +1432,7 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
             cmd->terrainMask->GetType() != D3DRTYPE_TEXTURE) return;
         cmd->lighting[2][3] = 1.f;
     }
-    if (FAILED(device_->GetTransform(D3DTS_WORLD, &cmd->world)) ||
+    if (FAILED(inputState.GetTransform(D3DTS_WORLD, &cmd->world)) ||
         FAILED(device_->GetStreamSource(0, cmd->vertices.out(), &cmd->offset, &cmd->stride)) ||
         !cmd->vertices.p || cmd->stride < (maskedTerrain ? 40u : 32u) ||
         (draw.indexed && (FAILED(device_->GetIndices(cmd->indices.out())) || !cmd->indices.p))) return;
@@ -1437,11 +1441,11 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
     cmd->draw = draw;
     cmd->art.p = art;
     art->AddRef();
-    device_->GetRenderState(D3DRS_CULLMODE, &cmd->cull);
+    inputState.GetRenderState(D3DRS_CULLMODE, &cmd->cull);
     DWORD lit = 0, ambient = 0, ref = 0;
-    device_->GetRenderState(D3DRS_LIGHTING, &lit);
-    device_->GetRenderState(D3DRS_AMBIENT, &ambient);
-    if (test) device_->GetRenderState(D3DRS_ALPHAREF, &ref);
+    inputState.GetRenderState(D3DRS_LIGHTING, &lit);
+    inputState.GetRenderState(D3DRS_AMBIENT, &ambient);
+    if (test) inputState.GetRenderState(D3DRS_ALPHAREF, &ref);
     auto &light = cmd->lighting;
     light[0][3] = test ? std::max(1u, unsigned(ref & 255)) / 255.f : 0.f;
     light[1][3] = distance;
@@ -1564,6 +1568,8 @@ bool SceneFX::replayMirror(bool river) {
         if (FAILED(device_->SetVertexShaderConstantF(12, single, 1))) return false;
     }
     bool overlay = false;
+    performance::effectStats.mirror+=DWORD(river?riverDraws_.size():mirrorDraws_.size());
+    performance::EffectReplay bindings(device_);
     for (const auto &cmd : (river ? riverDraws_ : mirrorDraws_)) {
         if (overlay != (cmd->terrainMask.p != nullptr)) {
             overlay = !overlay;
@@ -1572,31 +1578,31 @@ bool SceneFX::replayMirror(bool river) {
             if (overlay) {
                 if (!riverLayerVS_.p && FAILED(device_->CreateVertexShader(ShaderRiverLayerVS, riverLayerVS_.out())))
                     return false;
-                device_->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-                device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-                device_->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+                bindings.SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+                bindings.SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                bindings.SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
                 for (auto key : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER})
-                    device_->SetSamplerState(1, key, D3DTEXF_LINEAR);
+                    bindings.SetSamplerState(1, key, D3DTEXF_LINEAR);
                 for (auto key : {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV})
-                    device_->SetSamplerState(1, key, D3DTADDRESS_CLAMP);
-                device_->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+                    bindings.SetSamplerState(1, key, D3DTADDRESS_CLAMP);
+                bindings.SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
             }
             if (FAILED(device_->SetVertexShader(overlay ? riverLayerVS_.p : vs.p)) ||
-                FAILED(device_->SetFVF(overlay ? 0x212 : 0x112))) return false;
-            device_->SetRenderState(D3DRS_ALPHABLENDENABLE, overlay);
-            device_->SetRenderState(D3DRS_COLORWRITEENABLE, overlay ? 7 : 15);
-            device_->SetRenderState(D3DRS_ZFUNC, overlay ? D3DCMP_EQUAL : D3DCMP_LESSEQUAL);
+                FAILED(bindings.SetFVF(overlay ? 0x212 : 0x112))) return false;
+            bindings.SetRenderState(D3DRS_ALPHABLENDENABLE, overlay);
+            bindings.SetRenderState(D3DRS_COLORWRITEENABLE, overlay ? 7 : 15);
+            bindings.SetRenderState(D3DRS_ZFUNC, overlay ? D3DCMP_EQUAL : D3DCMP_LESSEQUAL);
         }
-        if (overlay && FAILED(device_->SetTexture(1, cmd->terrainMask))) return false;
-        device_->SetRenderState(D3DRS_CULLMODE, cmd->cull == D3DCULL_CW ? D3DCULL_CCW :
+        if (overlay && FAILED(bindings.SetTexture(1, cmd->terrainMask))) return false;
+        bindings.SetRenderState(D3DRS_CULLMODE, cmd->cull == D3DCULL_CW ? D3DCULL_CCW :
                                 cmd->cull == D3DCULL_CCW ? D3DCULL_CW : D3DCULL_NONE);
         device_->SetVertexShaderConstantF(0, &cmd->world.m[0][0], 4);
         device_->SetVertexShaderConstantF(4, &cmd->view.m[0][0], 4);
-        device_->SetPixelShaderConstantF(0, cmd->lighting[0], 3);
-        if (FAILED(device_->SetTexture(0, cmd->art)) ||
-            FAILED(device_->SetStreamSource(0, cmd->vertices, cmd->offset, cmd->stride))) return false;
+        bindings.SetPixelShaderConstantF(0, cmd->lighting[0], 3);
+        if (FAILED(bindings.SetTexture(0, cmd->art)) ||
+            FAILED(bindings.SetStreamSource(0, cmd->vertices, cmd->offset, cmd->stride))) return false;
         const auto &draw = cmd->draw;
-        if (draw.indexed && FAILED(device_->SetIndices(cmd->indices))) return false;
+        if (draw.indexed && FAILED(bindings.SetIndices(cmd->indices))) return false;
         for (int layer = 0; layer <= int(paired); ++layer) {
             if (paired) {
                 const float select[] = {float(layer), 1, 0, 0};
@@ -1614,10 +1620,11 @@ bool SceneFX::replayMirror(bool river) {
 }
 
 void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geometry) {
+    const performance::EffectReads::Input inputState(device_);
     if ((!s.surfaceReflections || s.surfaceStrength <= 0) && !s.puddles) return;
     if (!camera_) return;
     DWORD fvf=0,z=0,write=0,test=0,blend=0,src=0,dst=0;
-    device_->GetFVF(&fvf);
+    inputState.GetFVF(&fvf);
     if (fvf != 0x112 && fvf != 0x212) return; // Rigid mesh / native two-UV terrain only.
     Com<IDirect3DBaseTexture9> texture;
     if(FAILED(device_->GetTexture(0,texture.out())) || !texture.p || texture->GetType()!=D3DRTYPE_TEXTURE) return;
@@ -1628,12 +1635,12 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     const unsigned ground=tag&2048?1:tag&4096?2:0;
     if (!kind && s.puddles && ground && fvf==0x212) kind=3+ground;
     if(!kind && (fvf!=0x212 || !surfaceCaptured_)) return;
-    device_->GetRenderState(D3DRS_ZENABLE,&z);
-    device_->GetRenderState(D3DRS_ZWRITEENABLE,&write);
-    device_->GetRenderState(D3DRS_ALPHATESTENABLE,&test);
-    device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
-    device_->GetRenderState(D3DRS_SRCBLEND,&src);
-    device_->GetRenderState(D3DRS_DESTBLEND,&dst);
+    inputState.GetRenderState(D3DRS_ZENABLE,&z);
+    inputState.GetRenderState(D3DRS_ZWRITEENABLE,&write);
+    inputState.GetRenderState(D3DRS_ALPHATESTENABLE,&test);
+    inputState.GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
+    inputState.GetRenderState(D3DRS_SRCBLEND,&src);
+    inputState.GetRenderState(D3DRS_DESTBLEND,&dst);
     // Native foliage can leave alpha testing enabled on opaque terrain layers.
     // Include recognized reflective paving even with puddles disabled.
     const bool bridgeDeck = (tag & 8192) != 0;
@@ -1642,12 +1649,12 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
                                                           dst!=D3DBLEND_INVSRCALPHA))) return;
     Com<IDirect3DVertexShader9> vs;
     Com<IDirect3DPixelShader9> ps;
-    device_->GetVertexShader(vs.out()); device_->GetPixelShader(ps.out());
+    inputState.GetVertexShader(vs.out()); inputState.GetPixelShader(ps.out());
     if(vs.p || ps.p) return;
     D3DMATRIX matrices[3]{};
-    device_->GetTransform(D3DTS_WORLD,matrices);
-    device_->GetTransform(D3DTS_VIEW,matrices+1);
-    device_->GetTransform(D3DTS_PROJECTION,matrices+2);
+    inputState.GetTransform(D3DTS_WORLD,matrices);
+    inputState.GetTransform(D3DTS_VIEW,matrices+1);
+    inputState.GetTransform(D3DTS_PROJECTION,matrices+2);
     if(!terrain_capture::compatible(matrices[1],matrices[2],view_,projection_)) return;
     // A masked layer may use the depth already written by the terrain base.
     // Unknown layers erase reflectivity only through their native coverage.
@@ -1666,7 +1673,7 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     D3DSURFACE_DESC desc{};
     D3DVIEWPORT9 vp{};
     if(FAILED(device_->GetRenderTarget(0,target.out())) || FAILED(target->GetDesc(&desc)) ||
-       FAILED(device_->GetViewport(&vp)) || vp.X!=viewport_.X || vp.Y!=viewport_.Y ||
+       FAILED(inputState.GetViewport(&vp)) || vp.X!=viewport_.X || vp.Y!=viewport_.Y ||
        vp.Width!=viewport_.Width || vp.Height!=viewport_.Height) return;
     if (surfaceMask_.width != desc.Width || surfaceMask_.height != desc.Height) {
         surfaceMaskDepth_.out();
@@ -1699,13 +1706,13 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     memcpy(command->material,material,sizeof(material));
     command->depth[0]=matrices[2]._43;
     DWORD depthBias=0,slopeBias=0;
-    device_->GetRenderState(D3DRS_DEPTHBIAS,&depthBias);
-    device_->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,&slopeBias);
+    inputState.GetRenderState(D3DRS_DEPTHBIAS,&depthBias);
+    inputState.GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,&slopeBias);
     memcpy(command->depth+1,&depthBias,4);memcpy(command->depth+2,&slopeBias,4);
     command->art.p=texture.p;texture->AddRef();
     if(blendMap && (FAILED(device_->GetTexture(1,command->blendMap.out())) || !command->blendMap.p ||
                     command->blendMap->GetType()!=D3DRTYPE_TEXTURE)) return;
-    device_->GetRenderState(D3DRS_CULLMODE,&command->cull);
+    inputState.GetRenderState(D3DRS_CULLMODE,&command->cull);
     const D3DSAMPLERSTATETYPE samplerKeys[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY};
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
         device_->GetSamplerState(sampler,samplerKeys[i],&command->samplers[sampler][i]);
@@ -1727,7 +1734,8 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     flushSurfaces(true);
     StateGuard state(device_);if(!state.valid())return;state.isolateTargets();
     if(!beginSurfaceMask())return;
-    applySurface(*command);
+    performance::EffectReplay bindings(device_,false);
+    applySurface(*command,bindings);
     if(SUCCEEDED(draw())) {
         if(command->blend) {
             device_->SetRenderState(D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_BLUE);
@@ -1774,45 +1782,50 @@ bool SceneFX::beginSurfaceMask() {
     device_->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
     return true;
 }
-void SceneFX::applySurface(const SurfaceCommand &command) {
-    device_->SetRenderState(D3DRS_COLORWRITEENABLE,command.blend?
+void SceneFX::applySurface(const SurfaceCommand &command,performance::EffectReplay &bindings) {
+    bindings.SetRenderState(D3DRS_COLORWRITEENABLE,command.blend?
         D3DCOLORWRITEENABLE_RED|D3DCOLORWRITEENABLE_GREEN|D3DCOLORWRITEENABLE_ALPHA:15);
-    device_->SetFVF(command.fvf);
-    device_->SetTexture(0,command.art);device_->SetTexture(1,command.blendMap);
-    device_->SetVertexShaderConstantF(0,&command.matrices[0].m[0][0],12);
+    bindings.SetFVF(command.fvf);
+    bindings.SetTexture(0,command.art);bindings.SetTexture(1,command.blendMap);
+    bindings.SetVertexShaderConstantF(0,&command.matrices[0].m[0][0],12);
     device_->SetPixelShaderConstantF(0,command.material,1);
     device_->SetPixelShaderConstantF(59,command.depth,1);
     device_->SetPixelShaderConstantF(61,command.puddles,3);
     device_->SetPixelShaderConstantF(11,command.eye,1);
-    device_->SetRenderState(D3DRS_ALPHABLENDENABLE,command.blend);
-    device_->SetRenderState(D3DRS_CULLMODE,command.cull);
+    bindings.SetRenderState(D3DRS_ALPHABLENDENABLE,command.blend);
+    bindings.SetRenderState(D3DRS_CULLMODE,command.cull);
     const D3DSAMPLERSTATETYPE keys[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY};
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
-        device_->SetSamplerState(sampler,keys[i],command.samplers[sampler][i]);
+        bindings.SetSamplerState(sampler,keys[i],command.samplers[sampler][i]);
     if(command.blendMap.p) {
-        device_->SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
-        device_->SetSamplerState(1,D3DSAMP_MIPMAPLODBIAS,0);
-        device_->SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
-        device_->SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
-        device_->SetSamplerState(1,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+        bindings.SetSamplerState(1,D3DSAMP_MAXMIPLEVEL,0);
+        bindings.SetSamplerState(1,D3DSAMP_MIPMAPLODBIAS,0);
+        bindings.SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+        bindings.SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+        bindings.SetSamplerState(1,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
     }
 }
 #include "shadow_fx.inc"
 
-void SceneFX::flushSurfaces(bool deferMirror) {
+void SceneFX::flushSurfaces(bool deferMirror,bool finalPass) {
     // Internal batch limits and UP draws do not mutate buffered meshes. Wait
     // for the remaining receiver layers unless a real write barrier intervenes.
     finishShadowGroup();
-    const bool cast = !shadows_[0].commands.empty() || !shadows_[1].commands.empty();
+    // Internal limits for a different queue need not break a static pass.
+    // Resource writes always enter with deferMirror=false.
+    const bool world = !shadows_[0].commands.empty() && (!deferMirror || !staticShadows_.enabled);
+    const bool cast = world || !shadows_[1].commands.empty();
     if(!cast && surfaceCommands_.empty() && riverDraws_.empty() && (deferMirror || mirrorDraws_.empty()))return;
     StateGuard state(device_);
     if(state.valid()) {
         state.isolateTargets();
+        performance::effectStats.surface+=DWORD(surfaceCommands_.size());
+        performance::EffectReplay bindings(device_,!surfaceCommands_.empty());
         if(!surfaceCommands_.empty() && beginSurfaceMask())for(const auto &command:surfaceCommands_) {
-            applySurface(*command);
-            device_->SetStreamSource(0,command->vertices,command->offset,command->stride);
+            applySurface(*command,bindings);
+            bindings.SetStreamSource(0,command->vertices,command->offset,command->stride);
             const auto &draw=command->draw;
-            if(draw.indexed)device_->SetIndices(command->indices);
+            if(draw.indexed)bindings.SetIndices(command->indices);
             const auto replay=[&] {
                 if(draw.indexed)
                     device_->DrawIndexedPrimitive(draw.type,draw.baseVertex,draw.minVertex,draw.vertices,draw.first,draw.primitives);
@@ -1820,14 +1833,14 @@ void SceneFX::flushSurfaces(bool deferMirror) {
             };
             replay();
             if(command->blend) {
-                device_->SetRenderState(D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_BLUE);
-                device_->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+                bindings.SetRenderState(D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_BLUE);
+                bindings.SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
                 replay();
             }
         }
         if (!deferMirror && !mirrorDraws_.empty() && !replayMirror()) mirrorFailed_ = true;
         if (!riverDraws_.empty() && !replayMirror(true)) riverFailed_ = true;
-        if (cast && !shadowFailed_ && (!replayShadows(shadows_[0],false) || !replayShadows(shadows_[1],true)))
+        if (cast && !shadowFailed_ && ((world && !replayShadows(shadows_[0],false,finalPass)) || !replayShadows(shadows_[1],true)))
             shadowFailed_ = true;
     } else {
         if (!deferMirror && !mirrorDraws_.empty()) mirrorFailed_ = true;
@@ -1835,7 +1848,8 @@ void SceneFX::flushSurfaces(bool deferMirror) {
     }
     if (cast) {
         if (!state.valid()) shadowFailed_ = true;
-        for (auto &map : shadows_) map.commands.clear();
+        if (world) {shadows_[0].commands.clear();classifiedWorld_=0;}
+        shadows_[1].commands.clear();
     }
     if (riverFailed_) riverReady_ = false;
     riverDraws_.clear();
@@ -1890,10 +1904,11 @@ void SceneFX::selectBulbs(float range) {
 }
 
 void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) {
+    const performance::EffectReads::Input inputState(device_);
     if (!localLights(s) || !camera_)
         return;
     DWORD blend = 0, write = 1, source = 0, dest = 0, fvf = 0;
-    device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    inputState.GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     // Cheap geometry filter before hashing. Always require the matching material as well.
     const bool darkon=primitives==582 || primitives==490 || primitives==442 || primitives==76 ||
                       primitives==658 || primitives==566 || primitives==518;
@@ -1901,18 +1916,18 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
     const bool wall=primitives==69 || primitives==75;
     const bool candidate=darkon || single || twin || wall;
     if ((!blend || emitterDraws_>=96) && !candidate) return;
-    device_->GetFVF(&fvf);
+    inputState.GetFVF(&fvf);
     if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZ || !(fvf & D3DFVF_TEXCOUNT_MASK))
         return;
     if (blend) {
-        device_->GetRenderState(D3DRS_DESTBLEND, &dest);
-        device_->GetRenderState(D3DRS_SRCBLEND, &source);
+        inputState.GetRenderState(D3DRS_DESTBLEND, &dest);
+        inputState.GetRenderState(D3DRS_SRCBLEND, &source);
     }
     const bool additive = dest == D3DBLEND_ONE && (source == D3DBLEND_ONE || source == D3DBLEND_SRCALPHA);
     if (!candidate && !additive && !(dest == D3DBLEND_INVSRCALPHA && source == D3DBLEND_SRCALPHA))
         return;
     Com<IDirect3DPixelShader9> ps;
-    device_->GetPixelShader(ps.out());
+    inputState.GetPixelShader(ps.out());
     if (ps.p)
         return;
     Com<IDirect3DBaseTexture9> base;
@@ -1922,19 +1937,19 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
     DWORD emitterTag = 0, tagSize = sizeof(emitterTag);
     base->GetPrivateData(EmitterTag, &emitterTag, &tagSize);
     const bool mask = (emitterTag & 32768) != 0;
-    device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
+    inputState.GetRenderState(D3DRS_ZWRITEENABLE, &write);
     const DWORD fixture=emitterTag >> 16;
     if (fixture) {
         if (!((fixture==1 && darkon) || (fixture==2 && (single || twin)) || (fixture==3 && wall))) return;
         DWORD depth=0;
-        if(fvf!=0x112 || !write || FAILED(device_->GetRenderState(D3DRS_ZENABLE,&depth)) || !depth)return;
+        if(fvf!=0x112 || !write || FAILED(inputState.GetRenderState(D3DRS_ZENABLE,&depth)) || !depth)return;
     } else if (emitterDraws_>=96 || !blend || (!additive && !(mask && dest==D3DBLEND_INVSRCALPHA && source==D3DBLEND_SRCALPHA)) ||
                (write && !mask)) return;
     // Native glows may be submitted after nameplates. They feed the next frame's cached lights;
     // 3D portraits and overlays with a different camera must never supply scene emitters.
     D3DMATRIX nativeView{}, nativeProjection{};
-    if (FAILED(device_->GetTransform(D3DTS_VIEW, &nativeView)) ||
-        FAILED(device_->GetTransform(D3DTS_PROJECTION, &nativeProjection)))
+    if (FAILED(inputState.GetTransform(D3DTS_VIEW, &nativeView)) ||
+        FAILED(inputState.GetTransform(D3DTS_PROJECTION, &nativeProjection)))
         return;
     for (int row = 0; row < 4; ++row)
         for (int col = 0; col < 4; ++col) {
@@ -1944,7 +1959,7 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
                 return;
         }
     D3DMATRIX world{};
-    if (FAILED(device_->GetTransform(D3DTS_WORLD, &world)))
+    if (FAILED(inputState.GetTransform(D3DTS_WORLD, &world)))
         return;
     // Recover the world anchor before comparing billboard layers or prioritizing sources.
     for (int axis = 0; axis < 3; ++axis)
@@ -1966,8 +1981,8 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
         return;
     }
     DWORD lighting = 0, test = 0, transform = 0, coordinate = 0;
-    device_->GetRenderState(D3DRS_LIGHTING, &lighting);
-    device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+    inputState.GetRenderState(D3DRS_LIGHTING, &lighting);
+    inputState.GetRenderState(D3DRS_ALPHATESTENABLE, &test);
     device_->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
     device_->GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coordinate);
     if ((!mask && (lighting || test)) || transform || coordinate)
@@ -2008,8 +2023,8 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
         if (((operations[i] & 15) > 3 && (operations[i] & 15) != 6) || operations[i] > 63)
             return;
     DWORD factor = 0xffffffff, constant = 0xffffffff, srgb = 0;
-    device_->GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
-    device_->GetRenderState(D3DRS_SRGBWRITEENABLE, &srgb);
+    inputState.GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
+    inputState.GetRenderState(D3DRS_SRGBWRITEENABLE, &srgb);
     device_->GetTextureStageState(0, D3DTSS_CONSTANT, &constant);
     auto rgba = [](DWORD packed, float *out) {
         out[0] = float((packed >> 16) & 255) / 255;

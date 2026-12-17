@@ -1,5 +1,9 @@
 #pragma once
 #include "common.hpp"
+#include "performance/phase_metrics.hpp"
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+#include "performance/performance.hpp"
+#endif
 #include "native_binding.hpp"
 #include "hybrid_time.hpp"
 #include "native_patch.hpp"
@@ -204,6 +208,7 @@ inline void advanceTrails(void *p) {
 }
 inline void __fastcall moveHook(void *p,void *,void *soundPosition,float speed,int silent) {
     if(!active()) { originalMove(p,soundPosition,speed,silent);return; }
+    fphase::Scope phase(fphase::Animation);fphase::add(fphase::Animations);
     const auto attr=attributes(p);
     if(!field<int>(p,0x94)) {
         const float old=field<float>(p,0xa4),current=field<float>(p,0xa0);
@@ -213,9 +218,13 @@ inline void __fastcall moveHook(void *p,void *,void *soundPosition,float speed,i
     }
     const float delta=ticks();
     advancePhase(p,speed,delta);advanceTrails(p);advanceBlend(p,delta);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    performance::observeAnimation(p,table,boneEntry);
+#endif
 }
 inline void __fastcall baseMoveHook(void *p,void *,void *unused,float speed,int extra) {
     if(!active()) { originalBaseMove(p,unused,speed,extra);return; }
+    fphase::Scope phase(fphase::Animation);fphase::add(fphase::Animations);
     advancePhase(p,speed,ticks());
 }
 inline void nativeSound(int sound,void *position) {

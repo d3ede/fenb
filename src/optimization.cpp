@@ -1,7 +1,11 @@
 #include "optimization.hpp"
+#include "performance/phase_metrics.hpp"
 #include "native_binding.hpp"
 #include "actor_visibility.hpp"
 #include "render_pose.hpp"
+#include "performance/performance.hpp"
+
+bool performance::nativePoses() { return render_pose::control.installed; }
 #ifdef FENB_FRAME_PROFILE
 #include "frame_profile.hpp"
 #endif
@@ -136,6 +140,7 @@ struct OwnerScope {
     ~OwnerScope(){effectContext=previous;}
 };
 void __fastcall sfxRenderHook(void *effect,void *,void *device) {
+    fphase::Scope phase(fphase::Effects);
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Scope time(frame_profile::Effects);
 #endif
@@ -252,7 +257,13 @@ struct Filter {
     }
     ~Filter() { if(original){*binding.data=original;*binding.size=count;} }
 };
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+#include "performance/scene_timing.inc"
+#endif
 struct State {
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    SceneTiming timing;
+#endif
     Binding binding=discover();
     EffectsBinding effects=discoverEffects();
     ActorBinding actors=binding?discoverActors(effects):ActorBinding{};
@@ -269,6 +280,38 @@ struct State {
 #endif
 };
 State &state() { static State value;return value; }
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+void __fastcall timeDraw(void* world,void*,void* font){
+    fphase::Scope scope(fphase::Gather);
+    state().timing.draw(world,font);
+}
+void __cdecl timeSort(void* obj,size_t n,size_t width,Compare compare){
+    fphase::Scope scope(fphase::Sort);
+    fphase::add(fphase::SortItems,DWORD(n));
+    state().timing.sort(obj,n,width,compare);
+}
+void SceneTiming::update(bool enable){
+    if(!enable){
+        if(connected){sortHook.clear();drawHooks.clear();connected=sorted=false;}
+        attempted=false;return;
+    }
+    if(connected||attempted)return;
+    attempted=true;
+    if(!draw&&!locate(native_patch::image()))return;
+    auto add=[](native_patch::Set& set,unsigned char* at,void* orig,void* probe){
+        unsigned char before[5];std::memcpy(before,at,sizeof before);
+        DWORD disp;std::memcpy(&disp,before+1,4);
+        return before[0]==0xe8&&uintptr_t(at)+5+disp==uintptr_t(orig)&&set.call(at,before,probe);
+    };
+    for(auto at:calls)if(!add(drawHooks,at,reinterpret_cast<void*>(draw),reinterpret_cast<void*>(&timeDraw))){
+        drawHooks.clear();return;
+    }
+    if(!(connected=drawHooks.apply())){drawHooks.clear();return;}
+    if(sort&&add(sortHook,sortSite,reinterpret_cast<void*>(sort),reinterpret_cast<void*>(&timeSort)))
+        sorted=sortHook.apply();
+    if(!sorted)sortHook.clear();
+}
+#endif
 Settings combined(const std::map<const Optimization *,Settings> &owners) {
     Settings result;
     const auto distance=[](float &value,float next){if(next>0)value=value>0?std::min(value,next):next;};
@@ -339,6 +382,7 @@ bool patchActorDistance(native_patch::Set &patches,const ActorBinding &actors) {
 #endif
 }
 void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare compare) {
+    fphase::Scope phase(fphase::Sort);fphase::add(fphase::SortItems,DWORD(count));
     const auto &binding=state().actors;
     if(effectContext&&effectContext->actors&&objects==binding.data&&stride==sizeof(void *)&&
        count<=5000&&*binding.size==int(count)&&compare==binding.compare) {
@@ -360,6 +404,7 @@ void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare comp
 #endif
 }
 void __fastcall renderHook(void *dialog,void *,void *render2D) {
+    fphase::Scope phase(fphase::Signs);
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Scope time(frame_profile::Signs);
 #endif
@@ -379,6 +424,7 @@ void __fastcall renderHook(void *dialog,void *,void *render2D) {
     } else shared.binding.render(dialog,render2D);
 }
 void __fastcall effectsHook(void *world,void *,void *font) {
+    fphase::Scope phase(fphase::Gather);
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Scope time(frame_profile::Gather);
 #endif
@@ -437,21 +483,42 @@ bool Optimization::effectsSupported() { return bool(optimization_detail::state()
 bool Optimization::petEffectsSupported() { return optimization_detail::state().effects.owners(); }
 bool Optimization::actorVisibilitySupported() { return bool(optimization_detail::state().actors); }
 float Optimization::actorDistanceMaximum() { return optimization_detail::state().actors.maximum(); }
-void Optimization::update(const Settings &settings) {
+void Optimization::update(const Settings &requested, bool forceAnimation) {
+    // A disabled graphics preset cannot force actor culling or hide skills.
+    static const Settings unfiltered{};
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    const auto &settings = !requested.enabled ? unfiltered : requested;
+    const bool parallelAnimation=forceAnimation;
+#else
+    const auto &settings = forceAnimation && !requested.enabled ? unfiltered : requested;
+    const bool parallelAnimation=forceAnimation||settings.multithreadedAnimation;
+#endif
     auto &s=optimization_detail::state();if(!s.binding&&!s.effects)return;
     std::lock_guard lock(s.mutex);
-    if((settings.multithreadedAnimation&&animationSupported())||(settings.limitShopSigns&&s.binding)||((settings.hideDecorativeEffects||settings.hideSkillEffects)&&s.effects)||
+    if((parallelAnimation&&animationSupported())||(settings.limitShopSigns&&s.binding)||((settings.hideDecorativeEffects||settings.hideSkillEffects)&&s.effects)||
        (settings.hidePetEffects&&s.effects.owners())||(s.actors&&actor_visibility::changed(settings)))
-        s.owners[this]=settings;
+    {
+        auto &owner=s.owners[this];
+        owner=settings;
+        owner.multithreadedAnimation = parallelAnimation;
+    }
     else s.owners.erase(this);
     const auto merged=optimization_detail::combined(s.owners);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    s.timing.update(parallelAnimation&&!s.effects);
+#endif
     const bool models=s.actors&&actor_visibility::changed(merged);
 #ifdef FENB_FRAME_PROFILE
     const bool trace=profiling && frame_profile::active;
 #else
     constexpr bool trace=false;
 #endif
+    // A validated sign renderer can time the original call without filtering.
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    const bool shops=merged.limitShopSigns||models||trace||parallelAnimation;
+#else
     const bool shops=merged.limitShopSigns||models||trace;
+#endif
     auto &poses=render_pose::control;
     const bool animation=merged.multithreadedAnimation&&animationSupported();
     if(!animation)poses.disable();

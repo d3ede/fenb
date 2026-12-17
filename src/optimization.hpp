@@ -14,5 +14,5 @@ class Optimization {
     bool petEffectsSupported();
     bool actorVisibilitySupported();
     float actorDistanceMaximum();
-    void update(const Settings &);
+    void update(const Settings &, bool forceAnimation = false);
 };

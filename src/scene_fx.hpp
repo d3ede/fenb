@@ -1,4 +1,7 @@
 #pragma once
+#include "performance/effect_buffers.hpp"
+#include "performance/effect_replay.hpp"
+#include "performance/shadow_reuse.hpp"
 #include "depth_copy.hpp"
 #include "character_light.hpp"
 #include "settings.hpp"
@@ -83,6 +86,7 @@ class SceneFX {
     static constexpr UINT MaxTerrainDraws = 8192;
     float actorOrigin_[3]{};
     unsigned actorGap_ = 0;
+    size_t classifiedWorld_=0;
     void finishShadowGroup();
     void recoverShadowCasters();
     ShadowMap shadows_[2]; // scenery and animated meshes
@@ -100,7 +104,8 @@ class SceneFX {
     float shadowNight_ = 0, shadowWarmth_ = 0;
     void resetShadows(bool release);
     void setupShadows(const Settings &);
-    bool replayShadows(ShadowMap &, bool actor);
+    performance::StaticShadows staticShadows_;
+    bool replayShadows(ShadowMap &, bool actor, bool complete=false);
     IDirect3DTexture9 *shadeWorld(IDirect3DTexture9 *, const Settings &);
     Target surfaceMask_, surfaceOutput_;
     Com<IDirect3DSurface9> surfaceMaskDepth_;
@@ -200,7 +205,7 @@ class SceneFX {
     void captureMirror(SurfaceDraw, IDirect3DBaseTexture9 *, float distance, bool river = false);
     bool replayMirror(bool river = false);
     bool beginSurfaceMask();
-    void applySurface(const SurfaceCommand &);
+    void applySurface(const SurfaceCommand &,performance::EffectReplay &);
     Com<IDirect3DPixelShader9> aoPS_, rayPS_, raySourcePS_, compositePS_, lumaPS_, reducePS_, adaptPS_, skyPS_;
     Com<IDirect3DPixelShader9> dofPS_;
     Com<IDirect3DVertexShader9> skyVS_;
@@ -365,7 +370,16 @@ class SceneFX {
     void finishRiver(const ParticleDraw &, const D3DMATRIX (&)[3], IDirect3DTexture9 *depth);
     IDirect3DTexture9 *riverReflection() const { return riverReady_ ? riverColor_.texture.p : nullptr; }
     IDirect3DTexture9 *riverPlane() const { return riverReady_ ? riverLevel_.texture.p : nullptr; }
-    void flushSurfaces(bool deferMirror = false);
+    void flushSurfaces(bool deferMirror = false, bool finalPass = false);
+    bool deferBufferWrite(performance::EffectBufferWrite write) {
+        if (write.touches(shadows_[0].commands) || write.touches(shadows_[1].commands) ||
+            write.touches(surfaceCommands_) || write.touches(mirrorDraws_) ||
+            write.touches(riverDraws_)) return false;
+        // A real write used to close the chain of adjacent armor pieces.
+        // Preserve that boundary even when the GPU replay can wait.
+        if (!shadows_[0].commands.empty()) finishShadowGroup();
+        return true;
+    }
     bool pendingSurfaces() const { return !shadows_[0].commands.empty() || !shadows_[1].commands.empty() || !surfaceCommands_.empty() || !mirrorDraws_.empty() || !riverDraws_.empty(); }
     size_t bytes() const;
     bool depthReady() const {

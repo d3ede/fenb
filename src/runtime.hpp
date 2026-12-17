@@ -1,7 +1,13 @@
 #pragma once
+#include "performance/effect_buffers.hpp"
+#include "performance/effect_reads.hpp"
 #include "settings.hpp"
+#include "performance/material_states.hpp"
 #include "fps_limiter.hpp"
 #include "environment.hpp"
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+#include "performance/asset_prefetch.hpp"
+#endif
 #include "optimization.hpp"
 #include "draw_call.hpp"
 #include "depth_policy.hpp"
@@ -34,8 +40,12 @@ class Runtime {
     void afterPresent(HRESULT result);
     void beforeReset();
     void afterReset(HRESULT result);
-    void scene(bool begin) {
+    void scene(bool begin,IUnknown* wrapped=nullptr) {
+        ++performance::draws.sceneBoundaries;
+        materialStates_.invalidate();
         inScene_ = begin;
+        if(begin&&wrapped&&canStreamParticleFan()&&bypassDrawEffects())materialStates_.attach(wrapped);
+        else materialStates_.detach();
     }
     bool inScene() const {
         return inScene_;
@@ -43,9 +53,47 @@ class Runtime {
     bool canStreamParticleFan() const {
         return streamParticleFans_ && inScene_ && !recordingStateBlock_ && !lost_;
     }
-    void recordingStateBlock(bool active) {
-        if (streamParticleFans_)
-            recordingStateBlock_ = active;
+    void stateBlockApplied(const performance::RecordedStates* state=nullptr) {
+        if(!state||!state->valid||!state->scalar)invalidateDrawState();
+        materialStates_.restore(canStreamParticleFan()&&bypassDrawEffects()?state:nullptr);
+    }
+    bool matches(const performance::RecordedStates& b) const {
+        return canStreamParticleFan()&&bypassDrawEffects()&&materialStates_.matches(b);
+    }
+    void captured(performance::RecordedStates& b) {
+        ++performance::draws.captures;
+        if (!canStreamParticleFan() || !bypassDrawEffects()) {
+            // Capture before the first label can precede finishWorld. D3D9
+            // changes values, never the recorded scalar mask. Keep the
+            // mask usable but do not infer any values from the effect pass.
+            if (b.valid && b.scalar) {
+                for (unsigned i=0;i<b.count;++i) b.fields[i].known=false;
+                b.captured=true;
+            } else b.valid=false;
+            return;
+        }
+        if(b.complete)b.valid=true;
+        materialStates_.save(b);b.captured=true;
+    }
+    void blockCreated(performance::RecordedStates* b,D3DSTATEBLOCKTYPE type){
+        if(!b)return;
+        b->complete=type==D3DSBT_ALL;
+        if(b->complete)captured(*b);
+    }
+    template<class Write, class... Args>
+    HRESULT setMaterialState(Write write, Args... args) {
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        if (streamParticleFans_ && (recordingStateBlock_ || (inScene_ && !lost_)))
+            return materialStates_.set(write,args...);
+#endif
+        return write();
+    }
+    bool recordingCommands()const{return recordingStateBlock_;}
+    void recordingStateBlock(bool active,performance::RecordedStates* block=nullptr) {
+        if (!streamParticleFans_) return;
+        recordingStateBlock_=active;
+        if(active)materialStates_.begin();
+        else materialStates_.end(block);
     }
     Settings settings;
     Updater updater;
@@ -108,15 +156,25 @@ class Runtime {
 #ifdef FENB_DIAGNOSTICS
         return false;
 #else
-        return !settings.enabled && !effectsSeen_;
+        if (!settings.enabled) return !effectsSeen_;
+        // finishWorld has already resolved depth and post-processing. Only
+        // pretransformed vertices qualify. A preview, an unknown block or a
+        // late XYZ particle still goes through the normal effects path.
+        return hudStarted_ && canStreamParticleFan() && shaderKnown_ && !vertexShaderActive_ &&
+               fvfKnown_ && (drawFVF_ & D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW;
 #endif
+    }
+    bool shareEffectReads() const {
+        return settings.enabled && canStreamParticleFan() && !hudStarted_ && !compare &&
+               shaderKnown_ && !vertexShaderActive_ && fvfKnown_ &&
+               (drawFVF_==0x112 || drawFVF_==0x212);
     }
     void targetCleared(DWORD flags, DWORD rectangles);
     void environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count);
     bool beforeWaterDraw(UINT upStride, DrawCall,ParticleDraw={});
     void afterWaterDraw(bool up = false, bool indexed = false);
     void emitterDraw(DrawCall, SurfaceDraw = {});
-    void surfaceBarrier();
+    void surfaceBarrier(performance::EffectBufferWrite write={});
     void drawFVF(DWORD value) {
         drawFVF_ = value;
         fvfKnown_ = true;
@@ -183,7 +241,8 @@ class Runtime {
     bool cursorHidden_ = false;
     unsigned cursorHideCalls_ = 0;
     bool lost_ = false, inScene_ = false, subclassed_ = false;
-    bool streamParticleFans_ = false, recordingStateBlock_ = false;
+    void applyEngineSwitch();
+    bool engineCapable_ = false, streamParticleFans_ = false, recordingStateBlock_ = false;
     std::recursive_mutex mutex_;
     bool forwardedKeys_[256]{};
     bool hotkeyHeld_ = false;
@@ -200,5 +259,9 @@ class Runtime {
     bool sawWorld_ = false, hudStarted_ = false, sawScreenSpace_ = false;
     bool effectsSeen_ = true;
     bool flaris_ = false;
+    performance::MaterialStates materialStates_;
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    performance::assets::Cache assetCache_;
+#endif
 };
 void DrawPanel(Runtime &runtime);

@@ -102,7 +102,25 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.h
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" scene
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/smaa.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp" smaa
   DEPENDS shaderc shaders/shadow.hlsl shaders/scene.hlsl shaders/smaa.hlsl vendor/smaa/SMAA.hlsl)
-add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp src/generated/proxies.cpp
+# The native adapters use x86 MSVC inline assembly and structured exceptions.
+set(FENB_ENGINE_DEFAULT OFF)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  set(FENB_ENGINE_DEFAULT ON)
+endif()
+option(FENB_ENGINE_OPTIMIZATIONS "Enable x86 engine and D3D9 optimizations" ${FENB_ENGINE_DEFAULT})
+if(FENB_ENGINE_OPTIMIZATIONS AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  message(FATAL_ERROR "FENB_ENGINE_OPTIMIZATIONS requires 32-bit MSVC.")
+endif()
+set(FENB_PROXIES src/generated/proxies.cpp)
+if(FENB_ENGINE_OPTIMIZATIONS)
+  set(FENB_PROXIES "${CMAKE_CURRENT_BINARY_DIR}/generated/submission-proxies.cpp")
+  set_source_files_properties("${FENB_PROXIES}" PROPERTIES COMPILE_OPTIONS "/Ob3")
+  add_custom_command(OUTPUT "${FENB_PROXIES}"
+    COMMAND "${FENB_NODE_EXECUTABLE}" tools/submit-proxies.mjs src/generated/proxies.cpp "${FENB_PROXIES}"
+    DEPENDS tools/submit-proxies.mjs src/generated/proxies.cpp
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" VERBATIM)
+endif()
+add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp "${FENB_PROXIES}"
   src/settings.cpp src/runtime.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp"
@@ -148,6 +166,30 @@ if(FENB_DIAGNOSTICS)
   target_sources(d3d9 PRIVATE src/pipeline_probe.cpp)
   target_compile_definitions(d3d9 PRIVATE FENB_DIAGNOSTICS)
   target_link_libraries(d3d9 PRIVATE bcrypt)
+endif()
+if(FENB_ENGINE_OPTIMIZATIONS)
+  set(gear_includes "#pragma once\n")
+  set(gear_table "static const DWORD* const gearPrograms[]={\n")
+  foreach(prefix Equipment EquipmentFog EquipmentWide EquipmentFogWide)
+    set(equipment_profile ps_3_0)
+    if(prefix MATCHES "^EquipmentFog")
+      set(equipment_profile ps_2_0)
+    endif()
+    foreach(mode Modulate TextureAlpha Double DoubleAlpha Texture TextureOnly Quad QuadAlpha Add AddAlpha Factor FactorAlpha Diffuse DiffuseAlpha)
+      set(entry "${prefix}${mode}")
+      set(out "${CMAKE_CURRENT_BINARY_DIR}/generated/${entry}.hpp")
+      add_custom_command(OUTPUT "${out}"
+        COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/equipment.hlsl" "${out}" "${entry}" "${equipment_profile}"
+        DEPENDS shaderc shaders/equipment.hlsl VERBATIM)
+      target_sources(d3d9 PRIVATE "${out}")
+      string(APPEND gear_includes "#include \"${entry}.hpp\"\n")
+      string(APPEND gear_table "Shader${entry},\n")
+    endforeach()
+  endforeach()
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/gear_programs.hpp" CONTENT "${gear_includes}${gear_table}};\n")
+  target_sources(d3d9 PRIVATE src/performance/equipment.cpp src/performance/performance.cpp
+                                src/performance/submission.cpp)
+  target_compile_definitions(d3d9 PRIVATE FENB_ENGINE_OPTIMIZATIONS)
 endif()
 if(MSVC)
   target_sources(d3d9 PRIVATE src/fenb-msvc.def)

@@ -1,5 +1,6 @@
 #pragma once
 #include "native_animation.hpp"
+#include "performance/phase_metrics.hpp"
 #include "native_mover.hpp"
 #include "native_mover_legacy.hpp"
 #include "native_mover_services.hpp"
@@ -76,8 +77,10 @@ template<class Move,class Continue> HRESULT run(void *application,float *elapsed
     const auto frame=hybrid_time::frame;
     const float renderElapsed=*elapsed;
     HRESULT result=S_OK;
-    native_app::updateClocks();native_app::receiveAll();
+    native_app::updateClocks();
+    {fphase::Scope phase(fphase::Receive);native_app::receiveAll();}
     for(unsigned i=0;i<frame.legacy && alive();++i) {
+        fphase::Scope phase(fphase::Legacy);fphase::add(fphase::LegacySteps);
 #ifdef FENB_FRAME_PROFILE
         frame_profile::Scope time(frame_profile::Legacy);
 #endif
@@ -90,14 +93,16 @@ template<class Move,class Continue> HRESULT run(void *application,float *elapsed
         // ControlPlayer also maintains native movement transitions and packets.
         // Background input is filtered at the polling boundary, not by omitting
         // the entire control path and leaving client/server movement stale.
-        native_app::heldInput();
+        {fphase::Scope phase(fphase::Input);native_app::heldInput();}
         continuousSubsteps(frame,[&]() {
             if(!alive()) return;
+            fphase::Scope phase(fphase::World);fphase::add(fphase::WorldSteps);
             const auto attack=native_app::captureAutoAttack();
             native_world::continuousWorld();
             if(alive()) native_app::continueAutoAttack(attack);
         },native_app::processCounter);
         if(alive()) {
+            fphase::Scope phase(fphase::Camera);
             hybrid_time::Scope input(hybrid_time::Stage::Input);
             if(!background)native_camera::applyKeyboard(native_world::activeWndWorld());
             native_camera::processCurrent(native_world::getDevice());

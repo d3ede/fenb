@@ -1,5 +1,6 @@
 #pragma once
 #include "common.hpp"
+#include "performance/phase_metrics.hpp"
 #ifdef FENB_FRAME_PROFILE
 #include "frame_profile.hpp"
 #endif
@@ -153,11 +154,16 @@ inline void __fastcall dispatchHook(void *object,void *) {
     frame_profile::Scope objectTime(type==5?frame_profile::Movers:type==3?frame_profile::UpdateSfx:
                                     type==4?frame_profile::Items:frame_profile::OtherUpdate);
 #endif
+    if(type==5) {
+        fphase::Scope phase(fphase::Mover);fphase::add(fphase::Movers);
+        process(object);
+        if(afterObject)afterObject(object);
+        return;
+    }
     if(type!=3) {
         const WORD alpha=field<WORD>(object,0x2bc);
         if(type==4 && process==originalItem && baseObjectProcess) itemStep(object);else process(object);
-        if(type==5) { if(afterObject) afterObject(object); }
-        else updateAlpha(object,alpha);
+        updateAlpha(object,alpha);
         return;
     }
     const unsigned count=hybrid_time::frame.legacy;
@@ -176,6 +182,7 @@ inline void __fastcall dispatchHook(void *object,void *) {
     if(sfxRefresh) followerQueue.push_back(object);
 }
 inline void flushFollowers() {
+    fphase::Scope phase(fphase::Followers);
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Scope time(frame_profile::Followers);
 #endif

@@ -2,6 +2,7 @@
 #include "settings.hpp"
 #include "character_light.hpp"
 #include "scene_tags.hpp"
+#include "performance/engine_switch.hpp"
 #include "generated/sfx_catalog.hpp"
 #include <generated/sfx_shaders.hpp>
 #include <bcrypt.h>
@@ -192,6 +193,7 @@ class SfxFX {
     // A full D3DSBT_ALL block per particle restores render targets and stalls the driver.
     bool active_ = false, wakeState_ = false;
     float savedVertex_[13][4]{}, savedPixel_[11][4]{};
+    bool compactState_=false;
     DWORD savedFog_ = 0, savedFilters_[2]{}, savedWakeSampler_[4]{}, savedDestination_ = 0;
     Com<IDirect3DBaseTexture9> savedTexture_;
     static constexpr D3DSAMPLERSTATETYPE filters_[] = {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER};
@@ -571,14 +573,26 @@ class SfxFX {
         }
         device_->SetVertexShader(vertexShader);
         device_->SetPixelShader(shader);
-        device_->SetVertexShaderConstantF(0, &clip.m[0][0], 4);
-        device_->SetVertexShaderConstantF(4, &uv.m[0][0], 4);
-        device_->SetVertexShaderConstantF(8, &worldView.m[0][0], 4);
-        device_->SetVertexShaderConstantF(12, layout, 1);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        compactState_=!wake && performance::engineEnabled();
+#endif
+        if(compactState_){
+            float rows[13][4];
+            memcpy(rows,&clip,sizeof(clip));
+            memcpy(rows+4,&uv,sizeof(uv));
+            memcpy(rows+8,&worldView,sizeof(worldView));
+            memcpy(rows+12,layout,sizeof(rows[12]));
+            device_->SetVertexShaderConstantF(0,rows[0],13);
+        } else {
+            device_->SetVertexShaderConstantF(0, &clip.m[0][0], 4);
+            device_->SetVertexShaderConstantF(4, &uv.m[0][0], 4);
+            device_->SetVertexShaderConstantF(8, &worldView.m[0][0], 4);
+            device_->SetVertexShaderConstantF(12, layout, 1);
+        }
         device_->SetPixelShaderConstantF(0, c[0], 11);
-        device_->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        device_->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-        device_->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        if(!compactState_ || savedFog_)device_->SetRenderState(D3DRS_FOGENABLE, FALSE);
+        for(int i=0;i<2;++i)if(!compactState_ || savedFilters_[i]!=D3DTEXF_LINEAR)
+            device_->SetSamplerState(0,filters_[i],D3DTEXF_LINEAR);
         if (wake) {
             device_->SetTexture(1, background_);
             device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
@@ -612,9 +626,9 @@ class SfxFX {
         device_->SetPixelShader(nullptr);
         device_->SetVertexShaderConstantF(0, savedVertex_[0], 13);
         device_->SetPixelShaderConstantF(0, savedPixel_[0], 11);
-        device_->SetRenderState(D3DRS_FOGENABLE, savedFog_);
-        for (int i = 0; i < 2; ++i)
-            device_->SetSamplerState(0, filters_[i], savedFilters_[i]);
+        if(!compactState_ || savedFog_)device_->SetRenderState(D3DRS_FOGENABLE, savedFog_);
+        for(int i=0;i<2;++i)if(!compactState_ || savedFilters_[i]!=D3DTEXF_LINEAR)
+            device_->SetSamplerState(0,filters_[i],savedFilters_[i]);
         if (wakeState_) {
             device_->SetTexture(1, savedTexture_);
             savedTexture_.out();

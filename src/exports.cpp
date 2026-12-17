@@ -1,4 +1,5 @@
 #include "proxy.hpp"
+#include "performance/performance.hpp"
 #include "mod_layout.hpp"
 #include "mod_update.hpp"
 #include "version.hpp"
@@ -19,8 +20,18 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {
     return TRUE;
 }
 // ABI v1 consumes one owned factory reference and replaces it in place.
-extern "C" void WINAPI FlyffMod_WrapDirect3D9(IDirect3D9** result) {Adopt(result,nullptr);}
-extern "C" void WINAPI FlyffMod_WrapDirect3D9Ex(IDirect3D9Ex** result) {Adopt(result,nullptr);}
+extern "C" void WINAPI FlyffMod_WrapDirect3D9(IDirect3D9** result) {
+    Adopt(result,nullptr);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    performance::wrap(result, AttachProxyView);
+#endif
+}
+extern "C" void WINAPI FlyffMod_WrapDirect3D9Ex(IDirect3D9Ex** result) {
+    Adopt(result,nullptr);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+    if(result && *result) performance::initializeInput();
+#endif
+}
 
 extern "C" BOOL WINAPI FlyffMod_GetUpdateInfo(mod_update::Info *info) noexcept {
 #if defined(FENB_DIAGNOSTICS) || defined(FENB_POSE_PROFILE) || defined(FENB_FRAME_PROFILE)

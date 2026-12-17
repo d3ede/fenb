@@ -1,5 +1,6 @@
 #pragma once
 #include "native_binding.hpp"
+#include "performance/phase_metrics.hpp"
 
 // Run the existing game loop on its window thread while the inactive message
 // wait or a lost DX9 device would otherwise prevent FrameMove from running.
@@ -83,6 +84,7 @@ inline int64_t remaining100ns(int64_t now) {
 }
 inline void waitNext() {
     const auto left=remaining100ns(counter());if(!left)return;
+    fphase::Scope phase(fphase::Wait);
     const auto timer=std::atomic_load(&wakeTimer);
     LARGE_INTEGER deadline;deadline.QuadPart=-left;
     if(timer && SetWaitableTimer(timer->handle,&deadline,0,nullptr,nullptr,FALSE)) {
@@ -103,7 +105,7 @@ inline BOOL WINAPI getMessageHook(LPMSG message,HWND window,UINT first,UINT end)
         if(!eligible() || !background())break;
         waitNext(); // Wake for real messages; never fabricate window/focus/input events.
     }
-    resetSchedule();return original(message,window,first,end);
+    resetSchedule();fphase::Scope phase(fphase::Wait);return original(message,window,first,end);
 }
 inline BOOL __fastcall canRenderHook(void *app,void *) {
     // An inactive visible window still needs the complete native Render/Present
@@ -124,7 +126,7 @@ inline HRESULT __fastcall environmentHook(void *app,void *) {
     }
     return result;
 }
-inline void WINAPI sleepHook(DWORD duration) { Sleep(eligible() ? std::min(duration,DWORD(16)) : duration); }
+inline void WINAPI sleepHook(DWORD duration) { fphase::Scope phase(fphase::Wait);Sleep(eligible() ? std::min(duration,DWORD(16)) : duration); }
 inline bool replaceImport(const Binding &scan,DWORD reference,DWORD import,void *hook) {
     auto *site=scan.address(reference),*slot=scan.address(import);
     if(!site || !slot)return false;
