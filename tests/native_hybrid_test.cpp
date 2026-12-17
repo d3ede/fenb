@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "native_hybrid.hpp"
 #include <cassert>
 #include <cstdio>
@@ -15,8 +16,8 @@ Vec lastControlPosition{};
 bool resetDuringApp=false;
 DWORD actionOffset,goalOffset,targetOffset,selectionOffset,processOffset;
 float speed(void *,float) { return .08f; }
-void __fastcall state(void *a,void *,DWORD mask,float speed) { if(mask==4) native_mover::field<float>(a,0x50)=speed; }
-void __fastcall mover(void *p,void *) {
+void FENB_TEST_THISCALL state(void *a FENB_TEST_EDX,DWORD mask,float speed) { if(mask==4) native_mover::field<float>(a,0x50)=speed; }
+void FENB_TEST_THISCALL mover(void *p FENB_TEST_EDX) {
     using native_mover::field;
     ++worldCalls;
     assert(hybrid_time::frame.stage==hybrid_time::Stage::World && hybrid_time::frame.ticks<=1.000001f);
@@ -30,32 +31,32 @@ void __fastcall mover(void *p,void *) {
     native_animation::moveHook(model,nullptr,nullptr,1,0);
     native_mover_legacy::processCountHook(p,nullptr);
 }
-void __fastcall sfxProcess(void *p,void *) { assert(hybrid_time::frame.stage==hybrid_time::Stage::Legacy);++native_mover::field<unsigned>(p,0x5f0); }
+void FENB_TEST_THISCALL sfxProcess(void *p FENB_TEST_EDX) { assert(hybrid_time::frame.stage==hybrid_time::Stage::Legacy);++native_mover::field<unsigned>(p,0x5f0); }
 void cleanup() {}
-BOOL __fastcall resolve(void *,void *,uint32_t id,void **out) { *out=id==1?actor:id==2?mob:nullptr;return *out!=nullptr; }
-void __fastcall setPos(void *p,void *,const Vec *v) { native_mover::field<Vec>(p,0x160)=*v; }
-void __fastcall processWorld(void *,void *) {
+BOOL FENB_TEST_THISCALL resolve(void * FENB_TEST_EDX,uint32_t id,void **out) { *out=id==1?actor:id==2?mob:nullptr;return *out!=nullptr; }
+void FENB_TEST_THISCALL setPos(void *p FENB_TEST_EDX,const Vec *v) { native_mover::field<Vec>(p,0x160)=*v; }
+void FENB_TEST_THISCALL processWorld(void * FENB_TEST_EDX) {
     native_world::dispatchHook(sourceSfx,nullptr);native_world::dispatchHook(targetSfx,nullptr);
     native_world::dispatchHook(actor,nullptr);native_world::dispatchHook(mob,nullptr);
     native_world::postObjectsHook();
     native_camera::processHook(camera,nullptr,nullptr,4); // Native world's call is suppressed.
 }
-void __fastcall receive(void *,void *) { ++networkCalls; }
-int __fastcall input(void *,void *,int,int,int) {
+void FENB_TEST_THISCALL receive(void * FENB_TEST_EDX) { ++networkCalls; }
+int FENB_TEST_THISCALL input(void * FENB_TEST_EDX,int,int,int) {
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Input);++inputCalls;
     lastControlPosition=native_mover::field<Vec>(actor,0x160);return 1;
 }
-void __fastcall movePreview(void *p,void *,void *position,float speed,int extra) {
+void FENB_TEST_THISCALL movePreview(void *p FENB_TEST_EDX,void *position,float speed,int extra) {
     native_animation::moveHook(p,nullptr,position,speed,extra);
 }
-void __fastcall processCamera(void *p,void *,void *,float factor) {
+void FENB_TEST_THISCALL processCamera(void *p FENB_TEST_EDX,void *,float factor) {
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Camera && factor>=1);++cameraCalls;
     native_camera::field<Vec>(p,0x90)=native_mover::field<Vec>(actor,0x160);
 }
-void __fastcall transformCamera(void *p,void *,void *,void *) {
+void FENB_TEST_THISCALL transformCamera(void *p FENB_TEST_EDX,void *,void *) {
     auto &quake=native_camera::field<int>(p,0xe0);if(quake>0) --quake;
 }
-HRESULT __fastcall application(void *,void *) {
+HRESULT FENB_TEST_THISCALL application(void * FENB_TEST_EDX) {
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Legacy && hybrid_time::frame.ticks==1 && hybrid_time::frame.legacy==1);
     ++counter;++appCalls;
     native_app::receiveHook(reinterpret_cast<void *>(1),nullptr);
@@ -122,13 +123,13 @@ using native_app::field;
 DWORD attackState=0;
 unsigned idleFrames=0,starts=0,completions=0,requests=0,hits=0,cycleHits=0;
 bool hitStop=false;
-int __fastcall canTarget(void *p,void *,void *target) { assert(p==actor && target==mob);return 1; }
-int __fastcall request(void *p,void *,void *target) {
+int FENB_TEST_THISCALL canTarget(void *p FENB_TEST_EDX,void *target) { assert(p==actor && target==mob);return 1; }
+int FENB_TEST_THISCALL request(void *p FENB_TEST_EDX,void *target) {
     assert(p==window && target==mob && !(field<DWORD>(action,4)&0xff0000u));
     assert(!field<DWORD>(actor,goalOffset));
     ++requests;field<DWORD>(actor,goalOffset)=3;return 1;
 }
-void __fastcall process(void *,void *) {
+void FENB_TEST_THISCALL process(void * FENB_TEST_EDX) {
     // Native ordering: goal processing -> state/completion -> animation phase.
     // Selecting idle after completion but before a new request reproduces the
     // high-FPS regression. Native completion retains the finished clip itself.
@@ -153,10 +154,10 @@ void __fastcall process(void *,void *) {
     }
     native_animation::moveHook(model,nullptr,nullptr,1.655077f,0);
 }
-HRESULT __fastcall app(void *,void *) {
+HRESULT FENB_TEST_THISCALL app(void * FENB_TEST_EDX) {
     ++counter;
     native_world::legacyWorldHook(world,nullptr);
-    if(!(field<DWORD>(action,4)&0xff0000u) && !field<DWORD>(actor,goalOffset))request(window,nullptr,mob);
+    if(!(field<DWORD>(action,4)&0xff0000u) && !field<DWORD>(actor,goalOffset))request(window FENB_TEST_EDX_ARG,mob);
     return S_OK;
 }
 unsigned run(int fps,DWORD state,bool repeat,bool pause,bool background=false) {

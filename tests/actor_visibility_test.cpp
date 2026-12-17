@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "optimization.cpp"
 #include "render_pose_checks.hpp"
 #include <cassert>
@@ -12,7 +13,7 @@ int __cdecl compare(const void *,const void *){return 0;}
 void __cdecl sort(void *data,size_t count,size_t stride,optimization_detail::Compare cmp) {
     sortedData=data;sortedCount=count;sortedStride=stride;assert(cmp==&compare);
 }
-BOOL __fastcall resolve(void *map,void *,uint32_t id,void **out) {
+BOOL FENB_TEST_THISCALL resolve(void *map FENB_TEST_EDX,uint32_t id,void **out) {
     assert(map==&mapToken);if(id<1||id>7)return FALSE;*out=actors[id-1].data();return TRUE;
 }
 #if FENB_NATIVE_X86_ASM

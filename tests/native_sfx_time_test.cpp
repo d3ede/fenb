@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "native_hybrid.hpp"
 #include "fixed_step.hpp"
 #include <cassert>
@@ -6,11 +7,11 @@ void Log(const char *) {}
 namespace {
 struct Model { alignas(16) unsigned char bytes[512]{};unsigned calls=0;float angle=0; };
 unsigned endAt=0,destroyed=0;
-BOOL __fastcall process(void *p,void *) {
+BOOL FENB_TEST_THISCALL process(void *p FENB_TEST_EDX) {
     auto &model=*static_cast<Model *>(p);++model.calls;model.angle+=3;
     return ++native_sfx_time::field<WORD>(p,0x150)>=endAt && endAt!=0;
 }
-void *__fastcall destroy(void *p,void *,unsigned flags) { assert(flags==1);++destroyed;return p; }
+void *FENB_TEST_THISCALL destroy(void *p FENB_TEST_EDX,unsigned flags) { assert(flags==1);++destroyed;return p; }
 void start(const hybrid_time::Frame &frame) {
     hybrid_time::frame=frame;hybrid_time::frame.thread=GetCurrentThreadId();
     native_sfx_time::beginFrame(hybrid_time::frame);

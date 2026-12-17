@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "native_app.hpp"
 #include <cassert>
 #include <cstdio>
@@ -10,17 +11,17 @@ int targetChecks=0,targetRequests=0;
 bool targetAllowed=true;
 bool expired=true;
 void *expectedWindow=nullptr;
-void __fastcall receive(void *,void *) { ++receives; }
-int __fastcall control(void *window,void *,int flags,int x,int y) {
+void FENB_TEST_THISCALL receive(void * FENB_TEST_EDX) { ++receives; }
+int FENB_TEST_THISCALL control(void *window FENB_TEST_EDX,int flags,int x,int y) {
     ++controls;assert(window==expectedWindow && flags==0 && x==123 && y==456);
     assert(hybrid_time::frame.stage==hybrid_time::Stage::Input);return 7;
 }
-void __fastcall move(void *,void *,void *sound,float speed,int extra) {
+void FENB_TEST_THISCALL move(void * FENB_TEST_EDX,void *sound,float speed,int extra) {
     ++previews;assert(!sound && speed==1 && extra==0 && hybrid_time::frame.stage==hybrid_time::Stage::World);
 }
-BOOL __fastcall timeout(void *,void *) { ++timeouts;return expired; }
-int __fastcall canAttack(void *,void *,void *) { ++targetChecks;return targetAllowed; }
-int __fastcall attack(void *,void *,void *) { ++targetRequests;return 1; }
+BOOL FENB_TEST_THISCALL timeout(void * FENB_TEST_EDX) { ++timeouts;return expired; }
+int FENB_TEST_THISCALL canAttack(void * FENB_TEST_EDX,void *) { ++targetChecks;return targetAllowed; }
+int FENB_TEST_THISCALL attack(void * FENB_TEST_EDX,void *) { ++targetRequests;return 1; }
 #if FENB_NATIVE_X86_ASM
 using Flow=int(__cdecl *)();
 struct StackPair { DWORD before,after; };

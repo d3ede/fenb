@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "optimization.cpp"
 #include <cassert>
 #include <cstdio>
@@ -6,12 +7,12 @@ namespace {
 alignas(4) std::array<unsigned char,0x320> actors[5]{};
 unsigned resolves=0,draws=0;
 int mapToken=0,deviceToken=0;
-BOOL __fastcall resolveOwner(void *map,void *,uint32_t id,void **out) {
+BOOL FENB_TEST_THISCALL resolveOwner(void *map FENB_TEST_EDX,uint32_t id,void **out) {
     assert(map==&mapToken);++resolves;
     if(id<1||id>5)return FALSE;
     *out=actors[id-1].data();return TRUE;
 }
-void __fastcall drawEffect(void *effect,void *,void *device) { assert(effect&&device==&deviceToken);++draws; }
+void FENB_TEST_THISCALL drawEffect(void *effect FENB_TEST_EDX,void *device) { assert(effect&&device==&deviceToken);++draws; }
 }
 int main() {
     using namespace optimization_detail;

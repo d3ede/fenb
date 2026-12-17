@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "native_background.hpp"
 #include <cassert>
 #include <cstdio>
@@ -9,8 +10,8 @@ bool world=true,deviceLost=false,moveBeforeLoss=false,stoppedTimer=false;
 HRESULT environmentResult=S_OK,moveResult=S_OK;
 bool ready() { return world; }
 HRESULT step(void *p) { assert(p==app);++updates;++native_background::moves;return moveResult; }
-BOOL __fastcall canRender(void *p,void *) { assert(p==app);return FALSE; }
-HRESULT __fastcall environment(void *p,void *) {
+BOOL FENB_TEST_THISCALL canRender(void *p FENB_TEST_EDX) { assert(p==app);return FALSE; }
+HRESULT FENB_TEST_THISCALL environment(void *p FENB_TEST_EDX) {
     assert(p==app);++environments;
     if(FAILED(environmentResult))return environmentResult;
     if((!deviceLost && !stoppedTimer) || moveBeforeLoss)step(p);

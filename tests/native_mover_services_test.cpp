@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "native_mover_services.hpp"
 #include <cassert>
 #include <cstdio>
@@ -23,7 +24,7 @@ void __fastcall companion(void *,void *) {
     observedDivisor=native_mover_services::companionDivisor;observedTravel=native_mover_services::balloonTravel;observedIdle=native_mover_services::balloonIdle;
 }
 void __fastcall particle(void *,void *,native_mover_services::Vec) { ++particles; }
-void __fastcall shoot(void *,void *,void *,int count) { assert(count==1);++shots; }
+void FENB_TEST_THISCALL shoot(void * FENB_TEST_EDX,void *,int count) { assert(count==1);++shots; }
 bool closeEnough(float a,float b) { return std::fabs(a-b)<1e-5f; }
 }
 int main() {

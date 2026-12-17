@@ -1,3 +1,4 @@
+#include "native_test_abi.hpp"
 #include "refinement_trail.hpp"
 #include "native_skate.hpp"
 #include "native_skate_particles.hpp"
@@ -6,9 +7,7 @@
 void Log(const char*){}
 namespace {
 int renderCalls=0;
-// x86 MSVC has no free-standing __thiscall definitions. Consume the spare
-// EDX argument and use the same ECX and stack layout as the original.
-BOOL __fastcall nativeRender(void *model,void *,void *device,void *matrix){
+BOOL FENB_TEST_THISCALL nativeRender(void *model FENB_TEST_EDX,void *device,void *matrix){
     assert(native_refinement::current&&native_refinement::current->model==model);
     assert(device==reinterpret_cast<void*>(2)&&matrix==reinterpret_cast<void*>(3));
     if(native_refinement::positionAvailable){
