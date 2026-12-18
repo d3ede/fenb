@@ -103,10 +103,14 @@ bool SceneFX::programs() {
 void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool backbufferClear,
                          uint64_t worldKey, bool water, bool paving, bool fastFrame) {
     if (fastFrame != fastFrame_) {
+        surfaceTrace_.clear();
         clearShadowScenery();
         shadowHistory_ = {};
     }
     fastFrame_ = fastFrame;
+    // The water shader already samples a depth trace and the reflected sky.
+    // Avoid maintaining a second full set of bank and scenery submissions.
+    if (fastFrame_) water = false;
     if (!backbufferClear) {
         ++sceneryFrame_;
         shadowFallback_ = shadowFrame_ && !shadowApplied_;
@@ -184,7 +188,7 @@ void SceneFX::invalidate() {
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
     commandPool_.release();
-    surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear();
+    surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceTrace_.clear();
     surfaceVS_.out(); surfaceMaskPS_.out(); surfacePS_.out(); surfaceResolvePS_.out(); puddleRipplePS_.out();
     smaa_.invalidate();
     endSky();
@@ -248,7 +252,7 @@ void SceneFX::releasePost() {
     releaseMirror();
     terrainCloudCoverage_.clear();
     surfaceCommands_.clear();
-    surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceCaptured_ = false;
+    surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceTrace_.clear(); surfaceCaptured_ = false;
     skyEnvironment_.out();
     smaa_.invalidate();
     depth_.invalidate();
@@ -298,7 +302,7 @@ size_t SceneFX::bytes() const {
     if (surfaceMaskDepth_.p) n += size_t(surfaceMask_.width) * surfaceMask_.height * 4;
     n += riverSamples_.bytes() + (sampleDepth_.p ? riverSamples_.width * riverSamples_.height * 2 : 0);
     n += riverLevel_.bytes() + riverBlocks_.bytes() + riverColor_.bytes() * (riverDepth_.p ? 2 : 1);
-    return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes() +
+    return n + localField_.bytes() + surfaceMask_.bytes() + surfaceOutput_.bytes() + surfaceTrace_.bytes() +
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
 void SceneFX::observe(const Settings &s) {
@@ -420,7 +424,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) releaseMirror();
     if ((!s.surfaceReflections || s.surfaceStrength<=0) && !s.puddles) {
         surfaceCommands_.clear();
-        surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceCaptured_ = false;
+        surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear(); surfaceTrace_.clear(); surfaceCaptured_ = false;
     }
     if (!localLights(s) && (sourceOriginValid_ || cachedBulbs_ || localField_.texture.p || emitterColor_[0].texture.p)) {
         for (auto &t : emitterColor_)
@@ -538,6 +542,8 @@ bool SceneFX::pass(Target &t, IDirect3DPixelShader9 *ps, IDirect3DTexture9 *imag
         FAILED(device_->SetPixelShader(ps)) || FAILED(device_->SetTexture(0, image)) ||
         FAILED(device_->SetTexture(1, depth)) || FAILED(device_->SetTexture(2, mask)))
         return false;
+    if (ps == surfaceResolvePS_.p && fastFrame_ &&
+        FAILED(device_->SetTexture(4,depth_.texture()))) return false;
     if (ps == shadowVisibilityPS_.p && previousMask_.texture.p &&
         FAILED(device_->SetTexture(4, previousMask_.texture))) return false;
     if (ps == surfacePS_.p && mirrorReady_ &&
@@ -706,9 +712,12 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         device_->SetPixelShaderConstantF(58,environment,1);
         device_->SetTexture(7,skyEnvironment_);
         PointSampler maskSampler(device_, 2);
-        // Reuse the composite target for the trace, then resolve before any HUD draws.
-        if (pass(output_, surfacePS_, input, depth_.texture(), surfaceMask_.texture) &&
-            pass(surfaceOutput_, surfaceResolvePS_, output_.texture, input, surfaceMask_.texture)) {
+        // Only the reflection is low frequency. Keep the receiver, its mask
+        // and the composite at the real viewport resolution.
+        const bool reduced = fastFrame_ && surfaceTrace_.make(device_, (output_.width+1)/2, (output_.height+1)/2);
+        auto &trace = reduced ? surfaceTrace_ : output_;
+        if (pass(trace, surfacePS_, input, depth_.texture(), surfaceMask_.texture) &&
+            pass(surfaceOutput_, surfaceResolvePS_, trace.texture, input, surfaceMask_.texture)) {
 #ifdef FENB_DIAGNOSTICS
             if(probe_)probe_->surface(input,surfaceMask_.texture,depth_.texture(),surfaceOutput_.surface);
 #endif
@@ -1157,7 +1166,7 @@ void SceneFX::finishRiver(const ParticleDraw &call, const D3DMATRIX (&matrices)[
         }
         flushSurfaces();
     }
-    if (writeRiverLevel(call, matrices, depth)) levelWritten_ = true;
+    if (!fastFrame_ && writeRiverLevel(call, matrices, depth)) levelWritten_ = true;
 }
 
 // A native frustum cut can remove a whole rigid object while its reflection
@@ -1627,6 +1636,20 @@ bool SceneFX::replayMirror(bool river) {
     return true;
 }
 
+bool SceneFX::outsideSurface(const Settings &s, SurfaceDraw geometry, const D3DMATRIX &model, const D3DMATRIX &view) const {
+    Com<IDirect3DVertexBuffer9> buffer;
+    UINT offset=0,stride=0;
+    const int64_t first=geometry.indexed ? int64_t(geometry.baseVertex)+geometry.minVertex : geometry.first;
+    D3DMATRIX projection{};
+    if (FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection)) ||
+        !terrain_capture::compatible(view,projection,view_,projection_)) return false;
+    auto world=model;
+    terrain_capture::alignWorld(world,view,view_);
+    const float region[]={eye_[0],eye_[2],std::max(36.f,s.surfaceDistance)};
+    return SUCCEEDED(device_->GetStreamSource(0,buffer.out(),&offset,&stride)) && buffer.p &&
+           grass_bounds::outside(buffer,offset,stride,first,geometry.vertices,world,region);
+}
+
 void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geometry) {
     const performance::EffectReads::Input inputState(device_);
     if ((!s.surfaceReflections || s.surfaceStrength <= 0) && !s.puddles) return;
@@ -1666,16 +1689,7 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     if(!terrain_capture::compatible(matrices[1],matrices[2],view_,projection_)) return;
     // Restrict the receiver mask to nearby streets. Cull by the entire
     // vertex range, including eraser layers, never just a patch origin.
-    if (fastFrame_ && geometry.primitives) {
-        Com<IDirect3DVertexBuffer9> buffer;
-        UINT offset=0,stride=0;
-        const int64_t first=geometry.indexed ? int64_t(geometry.baseVertex)+geometry.minVertex : geometry.first;
-        auto world=matrices[0];
-        terrain_capture::alignWorld(world,matrices[1],view_);
-        const float region[]={eye_[0],eye_[2],std::max(36.f,s.surfaceDistance)};
-        if (SUCCEEDED(device_->GetStreamSource(0,buffer.out(),&offset,&stride)) && buffer.p &&
-            grass_bounds::outside(buffer,offset,stride,first,geometry.vertices,world,region)) return;
-    }
+    if (fastFrame_ && geometry.primitives && outsideSurface(s,geometry,matrices[0],matrices[1])) return;
     // A masked layer may use the depth already written by the terrain base.
     // Unknown layers erase reflectivity only through their native coverage.
     bool blendMap=false;

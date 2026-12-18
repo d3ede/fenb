@@ -153,6 +153,8 @@ class Runtime {
     // A hotkey can change the switch inside a frame. Once an effect could
     // have started, retain all normal teardown paths until the next reset.
     bool directCharacters() const;
+    bool directMesh(SurfaceDraw geometry, bool &prop);
+    HRESULT drawProp(SurfaceDraw geometry);
     bool bypassDrawEffects() const {
 #ifdef FENB_DIAGNOSTICS
         return false;
@@ -167,6 +169,11 @@ class Runtime {
                fvfKnown_ && (drawFVF_ & D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW;
 #endif
     }
+    // Only the single-threaded submission proxy can open a run. Every
+    // unrelated COM call (including getters and resource writes) closes it.
+    inline static thread_local Runtime *fanOwner = nullptr;
+    static void finishFans();
+    bool drawFan(HRESULT &result);
     bool shareEffectReads() const {
         return settings.enabled && canStreamParticleFan() && !hudStarted_ && !compare &&
                shaderKnown_ && (vertexShaderActive_ ? settings.shadowsActive() :

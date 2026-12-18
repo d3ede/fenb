@@ -188,6 +188,17 @@ class SfxFX {
     UINT width_ = 0, height_ = 0;
     bool camera_ = false, snapshot_ = false, used_ = false;
     unsigned draws_ = 0;
+    struct FanState {
+        D3DMATRIX view,projection;
+        float c[11][4];
+        unsigned material;
+        bool lights;
+        IDirect3DTexture9 *texture=nullptr; // bound at stage 0 until the next proxy boundary
+    } fan_{};
+    static void unpack(DWORD value,float *out) {
+        for(int i=0;i<3;++i) out[i]=float((value>>(16-i*8))&255)/255;
+        out[3]=float(value>>24)/255;
+    }
     D3DMATRIX view_{}, projection_{};
     D3DVIEWPORT9 viewport_{};
     // Material replacement never changes targets, transforms, streams or the vertex declaration.
@@ -379,7 +390,7 @@ class SfxFX {
         return snapshot_;
     }
     bool begin(const Settings &s, bool waterVisible, bool canSnapshot = true,ParticleDraw draw={},
-               CharacterLight *light=nullptr) {
+               CharacterLight *light=nullptr, bool allowFan=false) {
         if ((!s.sfx && !(s.waterActive() && s.wakeStrength() > 0 && waterVisible)) || !camera_ || active_ || captured_)
             return false;
         const performance::EffectReads::Input inputState(device_);
@@ -501,13 +512,8 @@ class SfxFX {
         c[2][1] = float(operations[5]);
         c[2][2] = src == D3DBLEND_SRCALPHA ? 1.f : 0.f;
         c[2][3] = s.sceneQuality ? 1.f : 0.f;
-        auto rgba = [](DWORD value, float *out) {
-            for (int i = 0; i < 3; ++i)
-                out[i] = float((value >> (16 - i * 8)) & 255) / 255;
-            out[3] = float(value >> 24) / 255;
-        };
-        rgba(factor, c[3]);
-        rgba(constant, c[4]);
+        unpack(factor, c[3]);
+        unpack(constant, c[4]);
         c[5][2] = c[5][3] = 1;
         if (transform) {
             if (std::abs(uv._12) + std::abs(uv._21) < .00001f) {
@@ -540,7 +546,7 @@ class SfxFX {
         inputState.GetRenderState(D3DRS_FOGSTART, &start);
         inputState.GetRenderState(D3DRS_FOGEND, &end);
         inputState.GetRenderState(D3DRS_FOGDENSITY, &density);
-        rgba(packed, c[8]);
+        unpack(packed, c[8]);
         c[9][0] = fog && mode ? 1.f : 0.f;
         c[9][1] = float(mode);
         memcpy(&c[9][2], &start, 4);
@@ -604,7 +610,46 @@ class SfxFX {
             device_->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
             device_->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         }
+#if defined(FENB_ENGINE_OPTIMIZATIONS) && !defined(FENB_DIAGNOSTICS)
+        if (allowFan && compactState_ && fvf==0x102 && !draw.data && !draw.buffered.indexed &&
+            !draw.buffered.first && draw.type==D3DPT_TRIANGLEFAN && draw.primitives==2 &&
+            material!=3 && kind!=5 && !native_refinement::current) {
+            DWORD tag=0, size=sizeof(tag);
+            if (!light || (SUCCEEDED(texture->GetPrivateData(EmitterTag,&tag,&size)) && size==sizeof(tag) && !(tag&1))) {
+                fan_.view=view;
+                fan_.projection=projection;
+                memcpy(fan_.c,c,sizeof(c));
+                fan_.material=material;
+                fan_.texture=texture;
+                fan_.lights=light && s.localLighting && s.characterLights && s.sfxAura>0 &&
+                            material>=7 && material<=10;
+            }
+        }
+#endif
         ++draws_;
+        return true;
+    }
+    bool keepFan() const { return active_ && fan_.texture; }
+    bool nextFan(const Settings &s, CharacterLight &light, HRESULT &result) {
+        if (!keepFan() || native_refinement::current) return false;
+        D3DMATRIX world{};
+        DWORD factor=0;
+        if (FAILED(device_->GetTransform(D3DTS_WORLD,&world)) ||
+            FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor))) return false;
+        auto worldView=multiply(world,fan_.view), clip=multiply(worldView,fan_.projection);
+        auto &c=fan_.c;
+        unpack(factor,c[3]);
+        if(c[6][2]<6) c[6][3]=1.f/(1+std::max(0.f,float(draws_)-64)*.015f);
+        if(c[6][2]==7) c[7][3]=float(GetTickCount64()%120000)*(6.28318530718f/120000);
+        if (FAILED(device_->SetVertexShaderConstantF(0,clip.m[0],4)) ||
+            FAILED(device_->SetVertexShaderConstantF(8,worldView.m[0],4)) ||
+            FAILED(device_->SetPixelShaderConstantF(3,c[3],5))) return false;
+        if (fan_.lights) {
+            ParticleDraw draw{D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};
+            sampleGlow(light,draw,0x102,worldView,fan_.texture,c,s,fan_.material);
+        }
+        ++draws_;
+        result=device_->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
         return true;
     }
     bool skipNativeDraw()const{return captured_;}
@@ -614,6 +659,7 @@ class SfxFX {
         if(captured_)trailLift_=std::min(.4f,height*.48f);
     }
     void end(bool up = false, bool indexed = false) {
+        fan_.texture=nullptr;
         if(captured_){
             // Skipped UP calls must retain the D3D9 stream/index-clearing contract.
             if(up){device_->SetStreamSource(0,nullptr,0,0);if(indexed)device_->SetIndices(nullptr);}

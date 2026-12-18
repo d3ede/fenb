@@ -234,7 +234,9 @@ static int run(int argc,wchar_t** argv){
     IDirect3DQuery9* fence=nullptr;DX(d->CreateQuery(D3DQUERYTYPE_EVENT,&fence));
     LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);double ms=1000./double(freq.QuadPart);
     FILE* csv=nullptr;REQUIRE(!fopen_s(&csv,"frames.csv","w"));
-    fprintf(csv,"iteration,view,draws,submit_ms,complete_ms\n");
+    const bool throughput=GetEnvironmentVariableW(L"FENB_REPLAY_THROUGHPUT",nullptr,0)!=0;
+    fprintf(csv,"%s",throughput ? "iteration,views,route_ms\n" :
+                                   "iteration,view,draws,submit_ms,complete_ms\n");
     // Give each DLL a full route at a time. Never include a wait in the
     // measured interval or overlap GPU work from the two replay devices.
     HANDLE turns[2]{};
@@ -248,23 +250,43 @@ static int run(int argc,wchar_t** argv){
             REQUIRE(turns[i]);
         }
     }
+    char cpuIndex[12]{};
+    if(const DWORD size=GetEnvironmentVariableA("FENB_REPLAY_CPU",cpuIndex,sizeof(cpuIndex))){
+        REQUIRE(size<sizeof(cpuIndex));
+        char *end=nullptr;
+        const auto index=strtoul(cpuIndex,&end,10);
+        REQUIRE(end!=cpuIndex && !*end && index<sizeof(DWORD_PTR)*8);
+        REQUIRE(SetThreadAffinityMask(GetCurrentThread(),DWORD_PTR(1)<<index));
+    }
+    long long routeStart=0;
     for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){
         if(!i&&turns[side])REQUIRE(WaitForSingleObject(turns[side],30000)==WAIT_OBJECT_0);
         MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
         REQUIRE(!IsWindowVisible(w)&&GetForegroundWindow()!=w);
         drawCount=0;
         auto start=tick();
+        if(!i)routeStart=start;
         DX(d->BeginScene());
         for(auto p:frames[i])execute(*p);
         finishWorld();
         DX(d->EndScene());auto cpu=tick();
+        // Measure pipelined throughput separately from isolated frame latency.
+        // Drain the GPU only at the end of the route, before handing it off.
+        if(throughput){
+            DX(d->Present(nullptr,nullptr,nullptr,nullptr));
+            if(i+1<h.frames)continue;
+        }
         DX(fence->Issue(D3DISSUE_END));
         HRESULT result;
         while((result=fence->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE){REQUIRE((tick()-cpu)*ms<5000);Sleep(0);}
         DX(result);
-        if(k>=0)fprintf(csv,"%d,%u,%lu,%.6f,%.6f\n",k,i,drawCount,(cpu-start)*ms,(tick()-start)*ms);
-        if(k==samples-1)snapshot(h,i);
-        DX(d->Present(nullptr,nullptr,nullptr,nullptr));
+        if(throughput){
+            if(k>=0)fprintf(csv,"%d,%lu,%.6f\n",k,h.frames,(tick()-routeStart)*ms);
+        } else {
+            if(k>=0)fprintf(csv,"%d,%u,%lu,%.6f,%.6f\n",k,i,drawCount,(cpu-start)*ms,(tick()-start)*ms);
+            if(k==samples-1)snapshot(h,i);
+            DX(d->Present(nullptr,nullptr,nullptr,nullptr));
+        }
         if(i+1==h.frames&&turns[1-side])REQUIRE(SetEvent(turns[1-side]));
     }
     for(auto handle:turns)if(handle)CloseHandle(handle);

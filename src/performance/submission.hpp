@@ -378,6 +378,7 @@ class Submission {
         checked = false;
         broken = false;
     }
+    bool nativeBindings() const { return kind==Kind::empty || kind==Kind::indexed; }
     bool pending() const {
         return kind != Kind::empty;
     }

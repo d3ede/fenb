@@ -87,6 +87,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
 #endif
 }
 Runtime::~Runtime() {
+    if (fanOwner==this) finishFans();
 #ifdef FENB_FRAME_PROFILE
     frame_profile::release(this);
 #endif
@@ -469,7 +470,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         !particle.data && sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ &&
         (vertexShaderActive_ || (fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212))))
         effects_->sceneFX().captureShadow(settings, particle.buffered, vertexShaderActive_, drawFVF_);
-    if (!lost_ && !hudStarted_ && settings.enabled && !compare && !particle.data &&
+    if (!fastFrame_ && !lost_ && !hudStarted_ && settings.enabled && !compare && !particle.data &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         effects_->sceneFX().captureScenery(settings, particle.buffered, drawFVF_);
@@ -478,7 +479,9 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
         CharacterLight light;
         if (sfx_->begin(settings, waterDraws > 0, !hudStarted_,hudStarted_?ParticleDraw{}:particle,
-                        hudStarted_ || !effects_->sceneFX().localLights(settings) ? nullptr : &light) && light.power > 0)
+                        hudStarted_ || !effects_->sceneFX().localLights(settings) ? nullptr : &light,
+                        fastFrame_ && canStreamParticleFan() && sawWorld_ && !hudStarted_ &&
+                        shaderKnown_ && !(flaris_ && settings.flarisSummer)) && light.power > 0)
             effects_->sceneFX().addCharacterLight(light);
         if(sfx_->skipNativeDraw()&&sawWorld_&&settings.hasGroundVegetation()) {
             // Armor mist is translucent and is submitted when its native
@@ -540,13 +543,27 @@ void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
         effects_->sceneFX().beginSky(settings,
                                      water_->materialTag(static_cast<IDirect3DTexture9 *>(texture.p)));
 }
+void Runtime::finishFans() {
+    if (auto *owner=fanOwner) {
+        fanOwner=nullptr;
+        owner->sfx_->end();
+    }
+}
+bool Runtime::drawFan(HRESULT &result) {
+    CharacterLight light;
+    if (!sfx_->nextFan(settings,light,result)) return false;
+    if (light.power>0) effects_->sceneFX().addCharacterLight(light);
+    if (FAILED(result)) finishFans();
+    return true;
+}
 void Runtime::afterWaterDraw(bool up, bool indexed) {
     skateParticles_->end();
     materials_->end();
     effects_->sceneFX().restoreNativeShadow();
     trees_->end();
     season_->end();
-    sfx_->end(up,indexed);
+    if (sfx_->keepFan() && !up && !indexed) fanOwner=this;
+    else sfx_->end(up,indexed);
     effects_->sceneFX().endSky();
     effects_->sceneFX().endTerrainCloud();
     effects_->sceneFX().endFoliage();
@@ -579,6 +596,66 @@ void Runtime::surfaceBarrier(performance::EffectBufferWrite write) {
     scene.flushSurfaces();
     grass_->flush();
     if(ownScene)device_->EndScene();
+}
+// Let plain fixed-function meshes use the same submission queue as the
+// native renderer. Only trust classifications already established by the
+// effect handlers. The texture mutation path invalidates all these tags.
+bool Runtime::directMesh(SurfaceDraw geometry, bool &prop) {
+#ifdef FENB_DIAGNOSTICS
+    return false;
+#else
+    if (!fastFrame_ || !geometry.primitives || !geometry.vertices ||
+        !fvfKnown_ || (drawFVF_!=0x112 && drawFVF_!=0x212) ||
+        !shaderKnown_ || vertexShaderActive_ || !settings.enabled || compare ||
+        !canStreamParticleFan() || !sawWorld_ || hudStarted_ || !targetKnown_ ||
+        !sceneBackbuffer_ || drawTarget_!=sceneBackbuffer_ || (flaris_ && settings.flarisSummer)) return false;
+    auto &scene=effects_->sceneFX();
+    if (!scene.observedCamera() || scene.skyCovered()) return false;
+    Com<IDirect3DBaseTexture9> tex;
+    if (FAILED(device_->GetTexture(0,tex.out())) || !tex.p || tex->GetType()!=D3DRTYPE_TEXTURE) return false;
+    auto read=[&](const GUID &key,DWORD &v) {
+        DWORD n=sizeof(v);
+        return SUCCEEDED(tex->GetPrivateData(key,&v,&n)) && n==sizeof(v);
+    };
+    DWORD flags=0,tree=0,ground=0,material=0;
+    // Reflective receivers, light sources, HUD hints and alpha fades always
+    // require the full pipeline. Opaque foliage still needs its exact style.
+    prop=drawFVF_==0x112;
+    if (!read(EmitterTag,flags) || (flags!=4 && !(prop && flags && !(flags & ~(2u|1024u)))) ||
+        !read(TreeTag,tree) || (!prop && tree)) return false;
+    if (settings.hasGroundCover() && !grass_->dormant(settings) &&
+        (!read(GrassTag,ground) || grass_->needsGroundDraw(ground,settings))) return false;
+    DWORD blend=0;
+    if (FAILED(device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)) ||
+        (blend && (prop || grass_->awaitingTranslucency()))) return false;
+    if (prop) return true;
+    if (settings.materials || (flaris_ && (settings.winterGround || settings.winterProps))) {
+        if (!read(MaterialTag,material)) return false;
+        if (flaris_ && (material>>8) && (settings.winterGround || settings.winterProps)) return false;
+    }
+    const bool layer=scene.needsSurfaceLayer() && (settings.surfaceReflections || settings.puddles);
+    const bool relief=settings.materials && settings.materialStrength>0 && (material&255);
+    if (layer || relief) {
+        D3DMATRIX model{},view{};
+        if (FAILED(device_->GetTransform(D3DTS_WORLD,&model)) || FAILED(device_->GetTransform(D3DTS_VIEW,&view)) ||
+            !scene.outsideSurface(settings,geometry,model,view)) return false;
+    }
+    if (settings.sfx || settings.waterActive()) sfx_->observe();
+    return true;
+#endif
+}
+HRESULT Runtime::drawProp(SurfaceDraw g) {
+    if (settings.sfx || settings.waterActive()) sfx_->observe();
+    auto &scene=effects_->sceneFX();
+    const bool tree=trees_->begin(settings,flaris_,g);
+    auto *foliage=trees_->nativeFoliage();
+    if (!tree || foliage) scene.beginFoliage(settings,foliage);
+    if (!tree) materials_->begin(settings,flaris_,true);
+    const HRESULT hr=device_->DrawIndexedPrimitive(g.type,g.baseVertex,g.minVertex,g.vertices,g.first,g.primitives);
+    materials_->end();
+    trees_->end();
+    scene.endFoliage();
+    return hr;
 }
 bool Runtime::directCharacters() const {
     // Stay on the regular path until ground cover has been submitted in order.

@@ -319,6 +319,59 @@ int main(int argc, char **argv) {
         CHECK(nativeFan(7,2) && sampled.kind==7 && sampled.color[2]==1 && sampled.power>0);
         CHECK(nativeFan(9,4) && sampled.power==0);
         CHECK(nativeFan(1,2) && sampled.power==0);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        {
+            // Different world matrices and texture factors, same art and pipeline.
+            // Compare all pixels and the restored native device, including constants.
+            Com<IDirect3DVertexBuffer9> stream;
+            const float quad[4][5]={{-.32f,.32f,0,0,0},{.32f,.32f,0,1,0},
+                                    {.32f,-.32f,0,1,1},{-.32f,-.32f,0,0,1}};
+            CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(quad),D3DUSAGE_WRITEONLY,0x102,
+                                                  D3DPOOL_MANAGED,stream.out(),nullptr)));
+            void *data=nullptr;
+            CHECK(SUCCEEDED(stream->Lock(0,0,&data,0)));
+            memcpy(data,quad,sizeof(quad));
+            CHECK(SUCCEEDED(stream->Unlock()));
+            ParticleDraw fan{D3DPT_TRIANGLEFAN,2};
+            fan.buffered={D3DPT_TRIANGLEFAN,0,2};
+            std::vector<DWORD> reference,empty;
+            for (bool reuse : {false,true}) {
+                CHECK(nativeFan(1,2));
+                CHECK(SUCCEEDED(d->SetStreamSource(0,stream,0,20)));
+                d->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_TFACTOR);
+                d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_TFACTOR);
+                d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff000000,1,0);
+                if (!reuse) empty=Read(d);
+                CHECK(SUCCEEDED(d->BeginScene()));
+                MistStateSnapshot before{},after{};
+                CHECK(before.read(d));
+                for (int j=0;j<4;++j) {
+                    auto transform=id;
+                    transform._41=(j-1.5f)*.38f;
+                    d->SetTransform(D3DTS_WORLD,&transform);
+                    d->SetRenderState(D3DRS_TEXTUREFACTOR,0x40ff2050u+j*0x30001002u);
+                    if (!reuse || !j) {
+                        CHECK(sfx.begin(settings,false,true,fan,nullptr,reuse));
+                        CHECK(sfx.keepFan()==reuse);
+                        CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2)));
+                        if (!reuse) sfx.end();
+                    } else {
+                        HRESULT hr=E_FAIL;
+                        CharacterLight light;
+                        CHECK(sfx.nextFan(settings,light,hr) && SUCCEEDED(hr));
+                    }
+                }
+                sfx.end();
+                CHECK(!sfx.keepFan());
+                d->SetTransform(D3DTS_WORLD,&id);
+                CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+                CHECK(SUCCEEDED(d->EndScene()));
+                if (!reuse) {reference=Read(d); CHECK(!reference.empty() && reference!=empty);}
+                else CHECK(reference==Read(d));
+            }
+            d->SetStreamSource(0,nullptr,0,0);
+        }
+#endif
         material(8);
         settings.sfxWeaponCustomColor=false;
         float previous=0;

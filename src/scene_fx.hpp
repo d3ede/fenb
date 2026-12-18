@@ -121,7 +121,7 @@ class SceneFX {
     performance::StaticShadows staticShadows_;
     bool replayShadows(ShadowMap &, bool actor, bool complete=false);
     IDirect3DTexture9 *shadeWorld(IDirect3DTexture9 *, const Settings &);
-    Target surfaceMask_, surfaceOutput_;
+    Target surfaceMask_, surfaceOutput_, surfaceTrace_;
     Com<IDirect3DSurface9> surfaceMaskDepth_;
     Com<IDirect3DVertexShader9> surfaceVS_;
     Com<IDirect3DPixelShader9> surfaceMaskPS_, surfacePS_, surfaceResolvePS_, puddleRipplePS_;
@@ -380,6 +380,9 @@ class SceneFX {
     }
     bool localLights(const Settings &s) const { return s.localLighting && s.localStrength > 0 && lampWeight_ > 0; }
     void captureEmitter(const Settings &, DrawCall, UINT primitives = 0);
+    bool observedCamera() const { return camera_; }
+    bool needsSurfaceLayer() const { return surfaceCaptured_; }
+    bool outsideSurface(const Settings &, SurfaceDraw, const D3DMATRIX &, const D3DMATRIX &) const;
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureScenery(const Settings &, SurfaceDraw, DWORD fvf);
     void observeShadowTarget(IDirect3DSurface9 *);

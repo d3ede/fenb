@@ -30,6 +30,17 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     // The effect snapshot contains no resources, world matrix across draws,
     // stream bindings or shader constants. Unknown calls always terminate it.
     let boundary='performance::EffectReads::barrier(); ';
+    // Preserve native order. Only world and tint can change within a
+    // particle run. Even a getter must see the original native pipeline.
+    let fan='if(Runtime::fanOwner)Runtime::finishFans(); ';
+    if(dev && (name==='SetTransform'||name==='SetRenderState')){
+        const key=name==='SetTransform'?'D3DTS_WORLD':'D3DRS_TEXTUREFACTOR';
+        fan='if(Runtime::fanOwner && (Runtime::fanOwner!=runtime_.get() || '+args[0]+'!='+key+'))Runtime::finishFans(); ';
+    }
+    if(dev && name==='DrawPrimitive'){
+        const [type,first,n]=args;
+        fan='if(Runtime::fanOwner){HRESULT r; if(Runtime::fanOwner==runtime_.get() && '+type+'==D3DPT_TRIANGLEFAN && !'+first+' && '+n+'==2 && runtime_->drawFan(r))return r; Runtime::finishFans();} ';
+    }
     if(dev){
         if(name in draw || ['DrawIndexedPrimitiveUP','SetTexture','SetStreamSource',
              'SetIndices','SetVertexShaderConstantF','SetPixelShaderConstantF'].includes(name))boundary='';
@@ -45,7 +56,7 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     };
     if(block&&(name==='Apply'||name==='Capture')){
         touched++;
-        return line.split('noexcept override {')[0]+'noexcept override { '+boundary+'return performance::BlockFlow::'+
+        return line.split('noexcept override {')[0]+'noexcept override { '+fan+boundary+'return performance::BlockFlow::'+
             name.toLowerCase()+'(RuntimeFor(owner_),real_,shadow_); }';
     }
     if(type==='IDirect3DIndexBuffer9'&&name==='Lock'){
@@ -105,6 +116,13 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
         }
         if(name in draw){
             pre='if(!runtime_->bypassDrawEffects()) {batch_.flush();batch_.forget();} else batch_.enterOverlay(); ';
+            if(name==='DrawIndexedPrimitive'){
+                const [type,base,lo,count,start,n]=args;
+                const geometry='{'+[type,start,n,lo,count,base,'true'].join(',')+'}';
+                pre='bool prop=false; if(batch_.nativeBindings() && runtime_->directMesh('+geometry+',prop)) {'+
+                    'if(prop){batch_.flush();batch_.forget();return runtime_->drawProp('+geometry+');} '+
+                    'batch_.enterOverlay();return batch_.indexed('+args.join(',')+');} '+pre;
+            }
             change('real_->'+name+'(', 'batch_.'+draw[name]+'(');
             if(name==='DrawPrimitive')
                 change('particle_buffer::drawSystemFan(real_)','(batch_.flush(),batch_.forget(),particle_buffer::drawSystemFan(real_))');
@@ -113,7 +131,7 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     if(dev&&!['SetRenderState','SetTextureStageState','SetSamplerState','BeginStateBlock','EndStateBlock'].includes(name))
         pre='if(runtime_->recordingCommands())++performance::RecordedStates::otherCommands; '+pre;
     pre='if(performance::MaterialStates::pendingRestore)performance::BlockFlow::settle(); '+pre;
-    return line.replace('noexcept override { ','noexcept override { '+boundary+pre);
+    return line.replace('noexcept override { ','noexcept override { '+fan+boundary+pre);
 }).join('\n');
 if(touched!==52)throw Error('Unexpected forwarding surface '+touched);
 fs.writeFileSync(output,'#include "performance/submission_blocks.hpp"\n'+file);

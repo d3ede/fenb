@@ -25,7 +25,7 @@ const result=fs.readFileSync(path,'utf8').split('\n').map(line=>{
     if(buffer&&name==='Unlock')code='tapeUpload_.commit();';
     if(device&&/^Draw(Indexed)?Primitive(UP)?$/.test(name)){
         draws++;
-        code='if(tape::recorder.running){performance::Submission::barrier();tape::recorder.draw(real_,'+args+');}';
+        code='if(tape::recorder.running){Runtime::finishFans();performance::Submission::barrier();tape::recorder.draw(real_,'+args+');}';
     }
     if(device&&name==='Clear')code='tape::recorder.clear(real_,'+args+');';
     if(device&&/^Reset(Ex)?$/.test(name))code='tape::recorder.close(true);';

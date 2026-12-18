@@ -503,7 +503,7 @@ bool GrassFX::initialize(const Settings &s){
 void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool water){
     const performance::EffectReads::Input inputState(device_);
     if(flaris_&&s.flarisSummer)winter_=false;
-    if(!enabled_||failed_||!s.enabled||(rendered_&&(!snowFrame_||snowRendered_||snowFailed_)))return;
+    if(!enabled_||failed_||!s.enabled||dormant(s)||(rendered_&&(!snowFrame_||snowRendered_||snowFailed_)))return;
     const bool snow=snowAllowed(s)&&!snowFailed_;
     if(!s.grass&&!snow&&(!s.hasUnderstory()||uint32_t(worldKey_)==understory::AzriaWorldId))return;
     DWORD fvf=0,z=0,write=0,blend=0,src=0,dst=0;
