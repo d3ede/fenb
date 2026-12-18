@@ -36,6 +36,22 @@ def measure(args, tape, dll, path, effects, turns=()):
     env = dict(os.environ, PATH=str(args.ini.resolve().parent)+os.pathsep+os.environ['PATH'])
     for key in ('FENB_REPLAY_SYSTEM_FANS', 'FENB_REPLAY_STATIC_VIEW'):
         env.pop(key, None)
+    env.pop('FENB_REPLAY_ON12', None)
+    if args.on12_after and path.name == 'after':
+        env['FENB_REPLAY_ON12'] = '1'
+    env.pop('FENB_REPLAY_RESIDENT', None)
+    if args.resident or (args.resident_after and path.name == 'after'):
+        env['FENB_REPLAY_RESIDENT'] = '1'
+    for key in ('DRIVER', 'NO_RASTER', 'TRAIL_WARMUP', 'ALTERNATE'):
+        env.pop('FENB_REPLAY_' + key, None)
+    if path.name == 'after':
+        if args.driver_after:
+            env['FENB_REPLAY_DRIVER'] = '1'
+        if args.states_after:
+            env['FENB_REPLAY_NO_RASTER'] = '1'
+    env.pop('FENB_REPLAY_ONLINE', None)
+    if args.online_after and path.name == 'after':
+        env['FENB_REPLAY_ONLINE'] = '1'
     env.pop('FENB_REPLAY_COMPACT', None)
     if args.compact_after and path.name == 'after':
         env['FENB_REPLAY_COMPACT'] = '1'
@@ -50,7 +66,7 @@ def measure(args, tape, dll, path, effects, turns=()):
     if args.exclude_after and path.name == 'after' and args.exclude_after != 'poses':
         env['FENB_REPLAY_EXCLUDE'] = args.exclude_after
     env.pop('FENB_REPLAY_NO_POSES', None)
-    if args.no_poses or (args.exclude_after == 'poses' and path.name == 'after'):
+    if args.no_poses or ((args.exclude_after == 'poses' or args.skip_poses_after) and path.name == 'after'):
         env['FENB_REPLAY_NO_POSES'] = '1'
     env.pop('FENB_REPLAY_REPEAT_INPUTS', None)
     if args.repeat_inputs:
@@ -70,13 +86,23 @@ def measure(args, tape, dll, path, effects, turns=()):
     if result.returncode or b'headless=1' not in result.stdout:
         raise RuntimeError(result.stdout[-512:], result.stderr[-512:], result.returncode)
     checks = {k.decode():int(v) for k,v in re.findall(
-        rb'(measured_inputs|model_scopes|poses|mismatched|ready|fallback|disabled|excluded|replaced|repeated)=(\d+)',result.stdout)}
+        rb'(measured_inputs|model_scopes|poses|mismatched|ready|fallback|disabled|excluded|replaced|repeated|resident_versions|resident_bytes)=(\d+)',result.stdout)}
+    if 'FENB_REPLAY_RESIDENT' in env and not checks.get('resident_versions'):
+        raise RuntimeError('No preloaded snapshots')
     if path.name == 'after':
+        if args.on12_after and b'on12=1' not in result.stdout:
+            raise RuntimeError('No D3D9On12 backend')
+        if args.driver_after and b'driver_only=1' not in result.stdout:
+            raise RuntimeError('Replay does not support a driver-only control')
+        if args.states_after and b'no_raster=1' not in result.stdout:
+            raise RuntimeError('Replay does not support state-only control')
+        if args.online_after and b'online=1' not in result.stdout:
+            raise RuntimeError('No online input filtering')
         if args.compact_after and 'replaced' not in checks:
             raise RuntimeError('Replay does not support input compaction')
         if args.half_after and b'half_size=1' not in result.stdout:
             raise RuntimeError('Replay does not support half-resolution diagnostics')
-        if args.exclude_after == 'poses' and not (checks.get('poses') and checks.get('disabled')):
+        if (args.exclude_after == 'poses' or args.skip_poses_after) and not (checks.get('poses') and checks.get('disabled')):
             raise RuntimeError('Expected recorded pose work to be disabled')
         if args.exclude_after and args.exclude_after != 'poses' and not checks.get('excluded'):
             raise RuntimeError('Expected excluded draws')
@@ -91,7 +117,8 @@ def measure(args, tape, dll, path, effects, turns=()):
                                              for i, r in enumerate(rows)):
             raise RuntimeError('Incomplete route')
         times = [float(r['route_ms']) / args.views for r in rows]
-        return dict(dll=sha(dll), replay=checks, fps=1000 / statistics.mean(times),
+        cycles = [int(r['cycles']) / args.views for r in rows] if 'cycles' in rows[0] else None
+        return dict(dll=sha(dll), replay=checks, route_cycles=cycles, fps=1000 / statistics.mean(times),
                     median_ms=statistics.median(times), route_mean_ms=times,
                     p95_ms=float(np.percentile(times, 95)))
     times = [float(r['complete_ms']) for r in rows]
@@ -116,12 +143,22 @@ def main():
                         help='turn off engine optimizations only in the before arm')
     parser.add_argument('--system-fans', action='store_true', help='model system-memory XYZ/UV quads on old tapes only')
     parser.add_argument('--after-ini', type=Path, help='optional second FENB.ini for paired setting comparisons')
+    parser.add_argument('--on12-after', action='store_true', help='test D3D9On12 in the second arm')
+    parser.add_argument('--resident', action='store_true', help='preload complete per-view texture snapshots')
+    parser.add_argument('--resident-after', action='store_true', help='preload snapshots only in the second arm')
+    parser.add_argument('--driver-after', action='store_true',
+                        help='send the second stream directly to D3D9 without loading FENB')
+    parser.add_argument('--states-after', action='store_true',
+                        help='measure only state, setup and upload work in the second arm')
+    parser.add_argument('--online-after', action='store_true', help='include state filtering in measured replay time')
     parser.add_argument('--compact-after', action='store_true',
                         help='prune redundant state commands offline in the second arm, verify the images')
     parser.add_argument('--half-after', action='store_true', help='halve both output dimensions in the second arm')
     parser.add_argument('--fan-texture', type=int, help='limit --exclude-after fans to a texture ID in this tape')
-    parser.add_argument('--exclude-after', choices=['fans','terrain','rigid','shader','mesh','poses'],
+    parser.add_argument('--exclude-after', choices=['fans','terrain','rigid','shader','mesh','poses','replicas','groups','groupsfx'],
                         help='diagnostic omission in the second arm, only for throughput tests')
+    parser.add_argument('--skip-poses-after', action='store_true',
+                        help='omit pose work alongside diagnostic group exclusions in the second arm')
     parser.add_argument('--no-poses', action='store_true', help='omit recorded CPU pose work in both runs')
     parser.add_argument('--repeat-inputs', action='store_true', help='synthetic repeated state and binding submissions')
     parser.add_argument('--static-view', type=int, help='repeat one zero-based view, excluding recorded resource uploads')
@@ -131,8 +168,24 @@ def main():
     parser.add_argument('--reverse', action='store_true', help='start each paired run with the second build')
     parser.add_argument('--cpu', type=int, choices=range(32), metavar='0..31', help='pin only the replay thread to a logical processor')
     args = parser.parse_args()
-    if args.compact_after and (not args.paired or args.half_after or args.exclude_after or args.after_ini or args.repeat_inputs):
-        parser.error('compaction requires --paired with identical replay inputs')
+    if args.on12_after and not args.paired:
+        parser.error('backend comparison requires --paired')
+    if args.resident_after and (args.resident or not args.paired):
+        parser.error('use --resident-after in paired tests without --resident')
+    if (args.resident or args.resident_after) and args.static_view is not None:
+        parser.error('the static view already preloads its resources')
+    if args.driver_after and (not args.paired or not args.no_effects or args.after_ini or args.half_after):
+        parser.error('the driver control requires --paired --no-effects with default settings')
+    if args.states_after and (not args.paired or not args.throughput or args.exclude_after or args.half_after):
+        parser.error('the state control requires paired throughput without exclusions or scaling')
+    if args.online_after and (not args.paired or args.compact_after or args.exclude_after or args.repeat_inputs):
+        parser.error('online filtering requires paired raw inputs')
+    grouped = args.exclude_after in ('groups', 'groupsfx')
+    if args.skip_poses_after and not grouped:
+        parser.error('--skip-poses-after requires a grouped exclusion')
+    if args.compact_after and (not args.paired or args.half_after or (args.exclude_after and not grouped)
+                               or args.after_ini or args.repeat_inputs):
+        parser.error('compaction requires paired raw inputs or a grouped diagnostic exclusion')
     if args.fan_texture is not None and (args.exclude_after != 'fans' or not 1 <= args.fan_texture <= 100000):
         parser.error('--fan-texture requires --exclude-after fans and a positive tape texture ID')
     if args.half_after and (not args.paired or not args.throughput or args.exclude_after or args.after_ini):
@@ -161,6 +214,16 @@ def main():
                   legacy_system_fans=args.system_fans, static_view=args.static_view,
                   samples_per_view=args.samples, paired=args.paired, reverse=args.reverse,
                   no_poses=args.no_poses, repeat_inputs=args.repeat_inputs, throughput=args.throughput, cpu=args.cpu, delta=[])
+    if args.resident or args.resident_after:
+        report['resident'] = 'both' if args.resident else 'after'
+    if args.driver_after:
+        report['driver_after'] = True
+    if args.states_after:
+        report['states_after'] = True
+    if args.skip_poses_after:
+        report['skip_poses_after'] = True
+    if args.online_after:
+        report['online_after'] = True
     if args.compact_after:
         report['compact_after'] = True
     if args.half_after:
@@ -202,6 +265,10 @@ def main():
             if i == args.keep_view:
                 for name, p in zip(('before', 'after'), paths):
                     shutil.copyfile(p, args.out/f'{name}-{i}.raw')
+    if args.on12_after:
+        report['on12_after'] = True
+    if args.driver_after:
+        report['after']['dll'] = None
     (args.out/'report.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf8')
     ratio = (report['after']['fps'] / report['before']['fps'] if args.throughput else
              report['before']['median_ms'] / report['after']['median_ms'])

@@ -712,7 +712,7 @@ int main(int argc, char **argv) {
         auto saved=settings;settings=Settings{};settings.sfx=true;settings.sceneQuality=true;
         flatBackground=true;
         auto clouds=[&](bool continuous,float amount,float phase=17,bool buffered=false,bool separateModels=false,
-                        unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false,bool reuse=false)->int {
+                        unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false,bool reuse=false,bool batch=false)->int {
             sfx.beginFrame(true);background();setup();
             Com<IDirect3DVertexBuffer9> fan;
             if(buffered){
@@ -771,9 +771,12 @@ int main(int argc, char **argv) {
                     d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_CCW);
                 }
                 MistStateSnapshot beforeState{},afterState{};CHECK(beforeState.read(d));
+                if(batch)sfx.enableTrailBatch();
                 if(scope.context.finish){SfxFXFixture::cloudPhase(sfx,phase);scope.context.finish(scope.context.consumer);scope.context.finish=nullptr;}
-                CHECK(!sfx.keepFan());
+                CHECK(sfx.keepFan()==batch);
+                if(batch && (model+1<modelsCount || (separateModels && !owner)))continue;
                 if (reuse) sfx.end();
+                CHECK(!sfx.keepFan());
                 CHECK(afterState.read(d));CHECK(!memcmp(&beforeState,&afterState,sizeof(beforeState)));
                 d->SetRenderState(D3DRS_LIGHTING,FALSE);d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
                 d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
@@ -807,6 +810,13 @@ int main(int argc, char **argv) {
             CHECK(plain==Read(d));
             CHECK(performance::trailStats.captured-before.captured==24);
             CHECK(performance::trailStats.reused-before.reused==(split?20:22));
+            // Adjacent models share the same validated vertex stream. No
+            // original state can be observed before the batch is drained.
+            before=performance::trailStats;
+            CHECK(clouds(true,1,17,true,split,2,6,0,false,true,true)==0);
+            CHECK(plain==Read(d));
+            CHECK(performance::trailStats.captured-before.captured==24);
+            CHECK(performance::trailStats.reused-before.reused==23);
         }
         auto before=performance::trailStats;
         CHECK(clouds(true,1,17,true,false,1,160,0,false,true)==0);

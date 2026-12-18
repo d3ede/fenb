@@ -4,6 +4,9 @@
 #include "state_guard.hpp"
 #include "trail_geometry.hpp"
 #include <array>
+#ifdef FENB_FRAME_LAB
+#include "trail_timing.hpp"
+#endif
 
 namespace refinement_trail {
 inline constexpr unsigned MaxSprites=512,MaxVertices=MaxSprites*6;
@@ -199,6 +202,9 @@ inline bool extract(const ParticleDraw &draw,DWORD fvf,const D3DMATRIX &world,
 // Merge paired emitters at the same fade stage, then resample their own path.
 // Absolute world positions are rebuilt from current native particles each render.
 inline void merge(std::vector<Puff>&puffs){
+#ifdef FENB_FRAME_LAB
+    trail_timing::Timer timer(trail_timing::Merge);
+#endif
     std::stable_sort(puffs.begin(),puffs.end(),[](const Puff&a,const Puff&b){return a.color[3]>b.color[3];});
     const float tolerance=.5f/255.f;
     for(size_t i=0;i<puffs.size();++i)for(size_t j=i+1;j<puffs.size();){

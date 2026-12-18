@@ -300,6 +300,9 @@ void Runtime::applyEngineSwitch() {
 #endif
 }
 void Runtime::afterPresent(HRESULT result) {
+#ifdef FENB_FRAME_LAB
+    trail_timing::stats.present();
+#endif
     fphase::Scope phase(fphase::Fenb);
     {fphase::Scope join(fphase::PoseJoin);optimization_.finishAnimations();}
     std::lock_guard lock(mutex_);
@@ -550,6 +553,9 @@ void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
         effects_->sceneFX().beginSky(settings,
                                      water_->materialTag(static_cast<IDirect3DTexture9 *>(texture.p)));
 }
+bool Runtime::batchingTrail() const {
+    return sfx_->batchingTrail();
+}
 bool Runtime::sameFanTexture(IDirect3DBaseTexture9 *texture) const {
     return sfx_->sameTexture(texture);
 }
@@ -587,7 +593,10 @@ void Runtime::afterWaterDraw(bool up, bool indexed) {
     effects_->sceneFX().restoreNativeShadow();
     trees_->end();
     season_->end();
-    if (sfx_->keepFan() && !up && !indexed) fanOwner=this;
+    if (sfx_->keepFan() && !up && !indexed) {
+        fanOwner=this;
+        sfx_->enableTrailBatch();
+    }
     else sfx_->end(up,indexed);
     effects_->sceneFX().endSky();
     effects_->sceneFX().endTerrainCloud();

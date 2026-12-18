@@ -176,6 +176,7 @@ class Runtime {
     // unrelated COM call (including getters and resource writes) closes it.
     inline static thread_local Runtime *fanOwner = nullptr;
     static void finishFans();
+    bool batchingTrail() const;
     bool sameFanTexture(IDirect3DBaseTexture9 *texture) const;
     bool sameFanStream(IDirect3DVertexBuffer9 *stream) const;
     bool drawFan(HRESULT &result);

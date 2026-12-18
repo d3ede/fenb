@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <set>
 #pragma comment(lib,"d3d9.lib")
 #pragma comment(lib,"user32.lib")
 using namespace tape;
@@ -22,6 +23,7 @@ struct Object {
     Op op{};
     IUnknown* obj=nullptr;
     DWORD size=0,index=0;
+    const Packet *descriptor=nullptr;
 };
 static std::vector<Object> objects;
 template<class T> T* get(DWORD id,Op op){
@@ -37,6 +39,8 @@ static bool assumeSystemFans, halfSize;
 static DWORD originalWidth, originalHeight;
 using ModelMarker=void (__cdecl *)(unsigned,const float *);
 static ModelMarker modelMarker=nullptr;
+static void __cdecl ignoreModel(unsigned,const float*) {}
+static bool noRaster=false;
 static unsigned modelPackets=0, inputPackets=0;
 static const BYTE* bytes(const Packet& p){return reinterpret_cast<const BYTE*>(&p+1);}
 template<class T> const T* value(const Packet& p){
@@ -88,6 +92,7 @@ static void create(const Packet& p){
         update(p);break;
     }
     case Texture:{
+        o.descriptor=&p;
         REQUIRE(p.b&&p.c&&p.b<=16384&&p.c<=16384&&p.e<=16&&p.size==24);
         IDirect3DTexture9* t=nullptr;
         DX(d->CreateTexture(p.b,p.c,p.e,0,D3DFORMAT(p.d),D3DPOOL_MANAGED,&t,nullptr));o.obj=t;
@@ -152,17 +157,59 @@ static void parse(const BYTE* tape,const Header& h){
         });
     }
 }
+// Only prepare complete single-level snapshots that are not bound at
+// update time. The recorded render target's production is outside the tape.
+// Swapping the backing resource preserves per-view pixels without a CPU
+// upload or a write-after-read stall on every loop through the route.
+static std::unordered_map<const Packet*,IUnknown*> resident;
+static std::unordered_map<DWORD,IUnknown*> original;
+static void prepareSnapshots(){
+    std::unordered_map<DWORD,DWORD> slots;
+    std::vector<bool> unsafe(objects.size());
+    size_t bytes=0;
+    for(int pass=0;pass<2;++pass)for(auto &frame:frames)for(auto p:frame){
+        if(p->op==Bind)slots[p->a]=*value<DWORD>(*p);
+        if(p->op!=Level || !pass)continue;
+        REQUIRE(p->a<objects.size() && objects[p->a].descriptor);
+        for(auto [slot,id]:slots)if(id==p->a)unsafe[id]=true;
+        if(p->b || objects[p->a].descriptor->e!=1)unsafe[p->a]=true;
+    }
+    for(auto &frame:frames)for(auto p:frame)if(p->op==Level && !unsafe[p->a]){
+        auto &o=objects[p->a];
+        bytes+=p->size;
+        REQUIRE(bytes<=(96u<<20) && resident.size()<256);
+        original.emplace(p->a,o.obj);
+        o.obj=nullptr;
+        create(*o.descriptor);
+        level(*p);
+        resident.emplace(p,o.obj);
+    }
+    REQUIRE(!resident.empty());
+    printf("resident_versions=%u resident_bytes=%u\n",unsigned(resident.size()),unsigned(bytes));
+}
 static void execute(const Packet& p){
     auto data=bytes(p);
     auto x=p.size>=4?*value<DWORD>(p):0;
     if(p.op>=VF&&p.op<=PB){
         REQUIRE(p.b&&p.b<=256&&p.size==p.b*((p.op==VB||p.op==PB)?4:16));
     }
+    // A diagnostic control for the cost of state and upload traffic alone.
+    // Preserve documented binding side effects of the two UP calls.
+    if(noRaster && p.op>=Draw && p.op<=ImmediateIndexed){
+        if(p.op==Immediate || p.op==ImmediateIndexed)DX(d->SetStreamSource(0,nullptr,0,0));
+        if(p.op==ImmediateIndexed)DX(d->SetIndices(nullptr));
+        return;
+    }
     switch(p.op){
     case Bones:pose_lab::use(p);break;
     case Model:modelMarker(p.a,p.size?value<float>(p):nullptr);break;
     case Mesh:case Patch:update(p);break;
-    case Level:level(p);break;
+    case Level:{
+        const auto it=resident.find(&p);
+        if(it!=resident.end())objects[p.a].obj=it->second;
+        else level(p);
+        break;
+    }
     case Clear:DX(d->Clear(0,nullptr,p.a,p.b,std::bit_cast<float>(p.c),p.d));break;
     case Render:DX(d->SetRenderState(D3DRENDERSTATETYPE(p.a),x));break;
     case Stage:DX(d->SetTextureStageState(p.a,D3DTEXTURESTAGESTATETYPE(p.b),x));break;
@@ -269,6 +316,70 @@ static Commands repeatedInputs(const Commands &commands) {
     return result;
 }
 
+// An online replay control. Resources are owned by the tape, and there are
+// no getters on this stream. No prepass, allocations or saved decisions from
+// another frame. Preserve the order of the last writes for each draw.
+struct OnlineInputs {
+    static constexpr unsigned unknown=1408, stream=1392, index=1393;
+    struct Slot { const Packet *last=nullptr; unsigned position=0; };
+    Slot slots[unknown]{};
+    struct Pending { const Packet *cmd; Slot *slot; };
+    Pending queue[256];
+    unsigned count=0;
+    static unsigned key(const Packet &p) {
+        switch(p.op){
+        case Render: return p.a<256 ? p.a : unknown;
+        case Stage: return p.a<8 && p.b<64 ? 256+p.a*64+p.b : unknown;
+        case Sampler: return p.a<16 && p.b<16 ? 768+p.a*16+p.b : unknown;
+        case Transform:return p.a<320 ? 1024+p.a : unknown;
+        case Bind: return p.a<16 ? 1344+p.a : unknown;
+        case Material:return 1360;
+        case VS:return 1361;
+        case PS:return 1362;
+        case Fvf:case Decl:return 1363;
+        case Stream:return stream;
+        case Index:return index;
+        default:return unknown;
+        }
+    }
+    void flush(){
+        for(unsigned i=0;i<count;++i){
+            auto [p,slot]=queue[i];
+            if(!p)continue;
+            slot->position=0;
+            auto last=slot->last;
+            if(last && last->op==p->op && last->size==p->size &&
+               (p->size==4? *value<DWORD>(*last)==*value<DWORD>(*p):
+                            !memcmp(bytes(*last),bytes(*p),p->size)))continue;
+            execute(*p);
+            slot->last=p;
+        }
+        count=0;
+    }
+    void run(const Commands& commands){
+        for(auto p:commands){
+            unsigned k=key(*p);
+            if(k!=unknown){
+                if(count==std::size(queue))flush();
+                auto &slot=slots[k];
+                if(slot.position)queue[slot.position-1].cmd=nullptr;
+                queue[count++]={p,&slot};
+                slot.position=count;
+                continue;
+            }
+            if(count)flush();
+            execute(*p);
+            if(p->op==Immediate || p->op==ImmediateIndexed){
+                slots[stream].last=nullptr;
+                if(p->op==ImmediateIndexed)slots[index].last=nullptr;
+            }
+            if(p->op==Level)
+                for(unsigned i=1344;i<1360;++i)slots[i].last=nullptr;
+        }
+        flush();
+    }
+};
+
 // An optimistic lower bound on D3D9 input traffic. Do all analysis outside
 // the timed loop. Preserve the order of surviving writes and every draw.
 // The mod can observe intermediate changes, so verify images independently.
@@ -337,7 +448,9 @@ static void excludeDraws() {
     if(!size)return;
     REQUIRE(size<sizeof(option));
     const std::string group(option);
-    REQUIRE(group=="fans" || group=="rigid" || group=="shader" || group=="terrain" || group=="mesh");
+    const bool groups=group=="groups" || group=="groupsfx";
+    REQUIRE(groups || group=="replicas" || group=="fans" || group=="rigid" || group=="shader" ||
+            group=="terrain" || group=="mesh");
     DWORD onlyTexture=0;
     char textureId[16]{};
     if(auto n=GetEnvironmentVariableA("FENB_REPLAY_FAN_TEXTURE",textureId,sizeof(textureId))){
@@ -349,15 +462,41 @@ static void excludeDraws() {
     }
     unsigned removed=0;
     for(auto &frame:frames) {
-        DWORD fvf=0,texture=0;
+        DWORD fvf=0,texture=0,decl=0,vs=0,ps=0,index=0;
+        std::array<DWORD,3> stream{};
+        const Packet *previous=nullptr;
+        using MaterialKey=std::array<DWORD,7>;
+        MaterialKey lastKey{};
+        std::array<DWORD,3> lastStream{};
+        DWORD lastIndex=0;
+        std::set<MaterialKey> seen;
         bool shader=false;
         std::erase_if(frame,[&](const Packet *p){
-            if(p->op==Fvf)fvf=*value<DWORD>(*p);
-            if(p->op==Decl)fvf=0;
+            if(p->op==Fvf){fvf=*value<DWORD>(*p);decl=0;}
+            if(p->op==Decl){fvf=0;decl=*value<DWORD>(*p);}
             if(p->op==Bind && p->a==0)texture=*value<DWORD>(*p);
-            if(p->op==VS)shader=*value<DWORD>(*p)!=0;
+            if(p->op==VS){vs=*value<DWORD>(*p);shader=vs!=0;}
+            if(p->op==PS)ps=*value<DWORD>(*p);
+            if(p->op==Stream){REQUIRE(p->size==sizeof(stream));memcpy(stream.data(),bytes(*p),sizeof(stream));}
+            if(p->op==Index)index=*value<DWORD>(*p);
+            if(p->op==Clear || p->op==Immediate || p->op==ImmediateIndexed ||
+               (p->op==Patch && (p->a==lastIndex || p->a==lastStream[0])) ||
+               (p->op==Level && p->a==lastKey[6]))previous=nullptr;
             const bool indexed=p->op==Indexed;
             const bool fan=p->op==Draw && !shader && fvf==0x102 && p->a==D3DPT_TRIANGLEFAN && p->c==2;
+            // Optimistic cost experiments only. Omitted draws contribute
+            // neither geometry nor pixels. Never use these keys for merging.
+            if(indexed || p->op==Draw){
+                const MaterialKey key={DWORD(p->op),p->a,fvf,decl,vs,ps,texture};
+                const bool replica=group=="replicas" && indexed && previous && key==lastKey &&
+                    stream==lastStream && index==lastIndex && !memcmp(previous,p,sizeof(Packet));
+                previous=indexed?p:nullptr;
+                lastStream=stream;lastIndex=index;lastKey=key;
+                if(replica || (groups && (indexed || (group=="groupsfx" && fan)) && !seen.insert(key).second)){
+                    ++removed;
+                    return true;
+                }
+            }
             const bool skip=(group=="fans" && fan && (!onlyTexture || onlyTexture==texture)) || (indexed && (
                 (group=="shader" && shader) || (group=="terrain" && !shader && fvf==0x212) ||
                 (group=="rigid" && !shader && fvf==0x112) || group=="mesh"));
@@ -390,6 +529,17 @@ static void snapshot(const Header& h,UINT i){
     for(DWORD y=0;y<h.height;y++)REQUIRE(fwrite(static_cast<BYTE*>(r.pBits)+size_t(y)*r.Pitch,4,h.width,out)==h.width);
     fclose(out);DX(sys->UnlockRect());rt->Release();sys->Release();
 }
+IDirect3D9 *create9On12(HMODULE system) {
+    // D3D9On12 uses the default D3D12 device and queue when both are omitted.
+    struct Options {
+        BOOL enabled;
+        IUnknown *device, *queues[2];
+        UINT count, nodeMask;
+    } options{TRUE, nullptr, {}, 0, 0};
+    using Create = IDirect3D9 *(WINAPI *)(UINT, Options *, UINT);
+    const auto create = reinterpret_cast<Create>(GetProcAddress(system, "Direct3DCreate9On12"));
+    return create ? create(D3D_SDK_VERSION, &options, 1) : nullptr;
+}
 static int run(int argc,wchar_t** argv){
     REQUIRE(argc==3||argc==5);
     const int samples=std::clamp(_wtoi(argv[2]),1,400);
@@ -413,15 +563,40 @@ static int run(int argc,wchar_t** argv){
     REQUIRE(RegisterClassW(&c));
     HWND w=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,c.lpszClassName,L"",WS_POPUP,0,0,256,256,nullptr,nullptr,c.hInstance,nullptr);
     REQUIRE(w&&!IsWindowVisible(w)&&GetForegroundWindow()!=w);
-    auto api=Direct3DCreate9(D3D_SDK_VERSION);REQUIRE(api);
-    auto lib=LoadLibraryW(L".\\mods\\FENB.dll");REQUIRE(lib);
-    auto adopt=reinterpret_cast<void(WINAPI*)(IDirect3D9**)>(GetProcAddress(lib,"FlyffMod_WrapDirect3D9"));REQUIRE(adopt);adopt(&api);
+    const bool on12=GetEnvironmentVariableW(L"FENB_REPLAY_ON12",nullptr,0)!=0;
+    auto api=on12?create9On12(GetModuleHandleW(L"d3d9.dll")):Direct3DCreate9(D3D_SDK_VERSION);
+    REQUIRE(api);
+    // Verify the actual backend before wrapping the device.
+    if(on12){
+        IDirect3DDevice9 *probe=nullptr;
+        D3DPRESENT_PARAMETERS test{};
+        test.Windowed=TRUE;test.SwapEffect=D3DSWAPEFFECT_DISCARD;test.hDeviceWindow=w;
+        test.BackBufferWidth=16;test.BackBufferHeight=16;
+        DX(api->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&test,&probe));
+        constexpr GUID bridge={0xe7fda234,0xb589,0x4049,{0x94,0x0d,0x88,0x78,0x97,0x75,0x31,0xc8}};
+        IUnknown *check=nullptr;
+        DX(probe->QueryInterface(bridge,reinterpret_cast<void**>(&check)));
+        check->Release();probe->Release();
+        puts("on12=1");
+    }
+    if(GetEnvironmentVariableW(L"FENB_REPLAY_DRIVER",nullptr,0)){
+        modelMarker=ignoreModel;
+        puts("driver_only=1");
+    }else{
+        auto lib=LoadLibraryW(L".\\mods\\FENB.dll");REQUIRE(lib);
+        auto adopt=reinterpret_cast<void(WINAPI*)(IDirect3D9**)>(GetProcAddress(lib,"FlyffMod_WrapDirect3D9"));REQUIRE(adopt);adopt(&api);
+        modelMarker=reinterpret_cast<ModelMarker>(GetProcAddress(lib,"FENBLabModel"));
+    }
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.hDeviceWindow=w;
     pp.BackBufferWidth=h.width;pp.BackBufferHeight=h.height;pp.EnableAutoDepthStencil=TRUE;
     pp.AutoDepthStencilFormat=D3DFMT_D24S8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     DX(api->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&d));
     assumeSystemFans=GetEnvironmentVariableW(L"FENB_REPLAY_SYSTEM_FANS",nullptr,0)!=0;
-    modelMarker=reinterpret_cast<ModelMarker>(GetProcAddress(lib,"FENBLabModel"));
+    noRaster=GetEnvironmentVariableW(L"FENB_REPLAY_NO_RASTER",nullptr,0)!=0;
+    if(noRaster){
+        REQUIRE(GetEnvironmentVariableW(L"FENB_REPLAY_THROUGHPUT",nullptr,0));
+        puts("no_raster=1");
+    }
     parse(ptr,h);
     printf("measured_inputs=%u model_scopes=%u\n",inputPackets,modelPackets);
     char selected[12]{};
@@ -447,11 +622,15 @@ static int run(int argc,wchar_t** argv){
         }
         for(auto& frame:frames)frame=commands;
     }
+    if(GetEnvironmentVariableW(L"FENB_REPLAY_RESIDENT",nullptr,0)){
+        REQUIRE(!GetEnvironmentVariableW(L"FENB_REPLAY_STATIC_VIEW",nullptr,0));
+        prepareSnapshots();
+    }
     IDirect3DQuery9* fence=nullptr;DX(d->CreateQuery(D3DQUERYTYPE_EVENT,&fence));
     LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);double ms=1000./double(freq.QuadPart);
     FILE* csv=nullptr;REQUIRE(!fopen_s(&csv,"frames.csv","w"));
     const bool throughput=GetEnvironmentVariableW(L"FENB_REPLAY_THROUGHPUT",nullptr,0)!=0;
-    fprintf(csv,"%s",throughput ? "iteration,views,route_ms\n" :
+    fprintf(csv,"%s",throughput ? "iteration,views,route_ms,cycles\n" :
                                    "iteration,view,draws,submit_ms,complete_ms\n");
     // Give each DLL a full route at a time. Never include a wait in the
     // measured interval or overlap GPU work from the two replay devices.
@@ -476,20 +655,27 @@ static int run(int argc,wchar_t** argv){
     }
     if (GetEnvironmentVariableW(L"FENB_REPLAY_REPEAT_INPUTS",nullptr,0))
         for (auto &frame:frames) frame=repeatedInputs(frame);
-    if(GetEnvironmentVariableW(L"FENB_REPLAY_COMPACT",nullptr,0))compactInputs();
+    const bool online=GetEnvironmentVariableW(L"FENB_REPLAY_ONLINE",nullptr,0)!=0;
+    if(online)puts("online=1");
     excludeDraws();
+    if(GetEnvironmentVariableW(L"FENB_REPLAY_COMPACT",nullptr,0))compactInputs();
     pose_lab::init();
     long long routeStart=0;
+    ULONG64 cycleStart=0;
     for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){
         if(!i&&turns[side])REQUIRE(WaitForSingleObject(turns[side],30000)==WAIT_OBJECT_0);
         MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
         REQUIRE(!IsWindowVisible(w)&&GetForegroundWindow()!=w);
         drawCount=0;
         auto start=tick();
-        if(!i)routeStart=start;
+        if(!i){
+            routeStart=start;
+            REQUIRE(QueryThreadCycleTime(GetCurrentThread(),&cycleStart));
+        }
         pose_lab::dispatch(i);
         DX(d->BeginScene());
-        for(auto p:frames[i])execute(*p);
+        if(online)OnlineInputs{}.run(frames[i]);
+        else for(auto p:frames[i])execute(*p);
         if(modelPackets)modelMarker(0,nullptr);
         finishWorld();
         DX(d->EndScene());auto cpu=tick();
@@ -504,7 +690,11 @@ static int run(int argc,wchar_t** argv){
         while((result=fence->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE){REQUIRE((tick()-cpu)*ms<5000);Sleep(0);}
         DX(result);
         if(throughput){
-            if(k>=0)fprintf(csv,"%d,%lu,%.6f\n",k,h.frames,(tick()-routeStart)*ms);
+            if(k>=0){
+                ULONG64 cycles=0;
+                REQUIRE(QueryThreadCycleTime(GetCurrentThread(),&cycles));
+                fprintf(csv,"%d,%lu,%.6f,%llu\n",k,h.frames,(tick()-routeStart)*ms,cycles-cycleStart);
+            }
         } else {
             if(k>=0)fprintf(csv,"%d,%u,%lu,%.6f,%.6f\n",k,i,drawCount,(cpu-start)*ms,(tick()-start)*ms);
             if(k==samples-1)snapshot(h,i);
@@ -515,6 +705,8 @@ static int run(int argc,wchar_t** argv){
     for(auto handle:turns)if(handle)CloseHandle(handle);
     pose_lab::finish();
     fclose(csv);fence->Release();
+    for(auto [id,obj]:original)objects[id].obj=obj;
+    for(auto [packet,obj]:resident)obj->Release();
     for(auto& o:objects)if(o.obj)o.obj->Release();
     d->Release();api->Release();DestroyWindow(w);
     UnmapViewOfFile(ptr);CloseHandle(mapping);CloseHandle(file);
