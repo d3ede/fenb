@@ -44,6 +44,9 @@ class SfxFX {
     float trailLift_=0;
     void finishTrail() {
         if(!trailContext_)return;
+        // The native model can end without a D3D command. Never retain its
+        // art or accept a later scope reusing the same stack address.
+        if(captured_) fan_.texture=nullptr;
         refinement_trail::Vec origin{trailContext_->origin[0],trailContext_->origin[1],trailContext_->origin[2]};
         std::span<const refinement_trail::Vec> motion;
         if(rememberTrailMotion_&&trailContext_->hasOrigin) {
@@ -617,7 +620,28 @@ class SfxFX {
             sampleGlow(*light,draw,fvf,worldView,texture,c,s,material);
         const bool fullTexture=std::abs(c[5][0])+std::abs(c[5][1])+std::abs(c[5][2]-1)+std::abs(c[5][3]-1)<.00001f;
         if(refinement&&fullTexture&&captureTrail(draw,fvf,world,texture,c,src,dst)){
-            captured_=true;++draws_;return true;
+            captured_=true;
+#if defined(FENB_ENGINE_OPTIMIZATIONS) && !defined(FENB_DIAGNOSTICS)
+            ++performance::trailStats.captured;
+            // Live clients group refinement particles by model. A D3D-only
+            // replay lacks that scope. Keep the same per-particle tint, light
+            // and world position, and still emit one connected trail per model.
+            if(allowFan && performance::engineEnabled() && fvf==0x102 && !draw.data &&
+               !draw.buffered.indexed && !draw.buffered.first &&
+               draw.type==D3DPT_TRIANGLEFAN && draw.primitives==2) {
+                DWORD tag=0, size=sizeof(tag);
+                if(!light || (SUCCEEDED(texture->GetPrivateData(EmitterTag,&tag,&size)) &&
+                              size==sizeof(tag) && !(tag&1))) {
+                    fan_.view=view;
+                    memcpy(fan_.c,c,sizeof(c));
+                    fan_.material=material;
+                    fan_.texture=texture;
+                    fan_.lights=light && s.localLighting && s.characterLights && s.sfx && s.sfxAura>0;
+                }
+            }
+#endif
+            ++draws_;
+            return true;
         }
         auto &shader=softWake ? wakePS_ : refinement ? refinementPS_ : aura ? auraPS_ : ps_;
         const DWORD *code=softWake ? ShaderWakePS : refinement ? ShaderRefinementPS : aura ? ShaderAuraPS : ShaderSfxPS;
@@ -683,16 +707,31 @@ class SfxFX {
         ++draws_;
         return true;
     }
-    bool keepFan() const { return active_ && fan_.texture; }
+    bool keepFan() const { return (active_ || captured_) && fan_.texture; }
     bool nextFan(const Settings &s, CharacterLight &light, HRESULT &result) {
-        if (!keepFan() || native_refinement::current) return false;
+        if (!keepFan()) return false;
+        if (captured_) {
+            if (!trailContext_ || trailContext_!=native_refinement::current ||
+                trailArt_.p!=fan_.texture || trailPuffs_.size()>=256) return false;
+        } else if (native_refinement::current) return false;
         D3DMATRIX world{};
         DWORD factor=0;
         if (FAILED(device_->GetTransform(D3DTS_WORLD,&world)) ||
             FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor))) return false;
-        auto worldView=multiply(world,fan_.view), clip=multiply(worldView,fan_.projection);
         auto &c=fan_.c;
         unpack(factor,c[3]);
+        if(captured_) {
+            ParticleDraw draw{D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};
+            if(!captureTrail(draw,0x102,world,fan_.texture,c,trailSource_,D3DBLEND_ONE))return false;
+            if(fan_.lights)
+                sampleGlow(light,draw,0x102,multiply(world,fan_.view),fan_.texture,c,s,fan_.material);
+            ++draws_;
+            ++performance::trailStats.captured;
+            ++performance::trailStats.reused;
+            result=D3D_OK;
+            return true;
+        }
+        auto worldView=multiply(world,fan_.view), clip=multiply(worldView,fan_.projection);
         if(c[6][2]<6) c[6][3]=1.f/(1+std::max(0.f,float(draws_)-64)*.015f);
         if(c[6][2]==7) c[7][3]=float(GetTickCount64()%120000)*(6.28318530718f/120000);
         if (FAILED(device_->SetVertexShaderConstantF(0,clip.m[0],4)) ||

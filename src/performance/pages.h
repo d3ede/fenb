@@ -86,6 +86,7 @@ struct Status {
     performance::EffectStats effects;
     performance::PassTotals passes;
     performance::FanStats fans;
+    performance::TrailStats trails;
 };
 static_assert(offsetof(Status, detail) == 2641 * 4);
 static_assert(offsetof(Status, draw) == 31 * 4);
@@ -231,6 +232,7 @@ struct Pool {
         status->draw = performance::draws;
         status->effects = performance::effectStats;
         status->fans = performance::fanStats;
+        status->trails = performance::trailStats;
         status->flags = unsigned(supported) | (unsigned(stopped) << 1) | (unsigned(lost) << 2);
         InterlockedIncrement(&status->sequence);
     }

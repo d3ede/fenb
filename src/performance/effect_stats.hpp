@@ -13,4 +13,9 @@ struct FanStats {
     DWORD sfxChecks = 0, system = 0, managed = 0, uploads = 0, mirrored = 0, nativeSaved = 0;
 };
 inline constinit thread_local FanStats fanStats{};
+struct TrailStats {
+    DWORD magic = 0x314c5254; // TRL1
+    DWORD captured = 0, reused = 0;
+};
+inline constinit thread_local TrailStats trailStats{};
 }

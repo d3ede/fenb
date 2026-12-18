@@ -659,7 +659,7 @@ int main(int argc, char **argv) {
         auto saved=settings;settings=Settings{};settings.sfx=true;settings.sceneQuality=true;
         flatBackground=true;
         auto clouds=[&](bool continuous,float amount,float phase=17,bool buffered=false,bool separateModels=false,
-                        unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false)->int {
+                        unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false,bool reuse=false)->int {
             sfx.beginFrame(true);background();setup();
             Com<IDirect3DVertexBuffer9> fan;
             if(buffered){
@@ -691,15 +691,26 @@ int main(int argc, char **argv) {
                                   {-.035f,-.10f,0,color,0,1},{.035f,-.10f,0,color,1,1}};
                     ParticleDraw geometry{D3DPT_TRIANGLESTRIP,2,particle,sizeof(V)};
                     if(buffered){geometry={D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};d->SetRenderState(D3DRS_TEXTUREFACTOR,color);}
-                    CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{}));
+                    if (reuse && sfx.keepFan()) {
+                        CharacterLight light{};
+                        HRESULT hr=E_FAIL;
+                        if(sfx.nextFan(settings,light,hr)){
+                            CHECK(SUCCEEDED(hr) && sfx.skipNativeDraw());
+                            continue;
+                        }
+                        sfx.end();
+                    }
+                    CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{},nullptr,reuse));
                     if(continuous&&settings.sfxSmoothAura)CHECK(SfxFXFixture::captured(sfx,d));
                     if(grassHeight>0)sfx.grassClearance(grassHeight);
                     if(!sfx.skipNativeDraw()){
                         if(buffered)d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
                         else d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,particle,sizeof(V));
                     }
-                    sfx.end(!buffered);
-                    CHECK(!sfx.skipNativeDraw());
+                    if(!sfx.keepFan()) {
+                        sfx.end(!buffered);
+                        CHECK(!sfx.skipNativeDraw());
+                    }
                 }
                 CHECK(!continuous || !settings.sfxSmoothAura || scope.context.finish);
                 if(scope.context.finish&&modelsCount==1){
@@ -708,6 +719,8 @@ int main(int argc, char **argv) {
                 }
                 MistStateSnapshot beforeState{},afterState{};CHECK(beforeState.read(d));
                 if(scope.context.finish){SfxFXFixture::cloudPhase(sfx,phase);scope.context.finish(scope.context.consumer);scope.context.finish=nullptr;}
+                CHECK(!sfx.keepFan());
+                if (reuse) sfx.end();
                 CHECK(afterState.read(d));CHECK(!memcmp(&beforeState,&afterState,sizeof(beforeState)));
                 d->SetRenderState(D3DRS_LIGHTING,FALSE);d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
                 d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
@@ -731,6 +744,22 @@ int main(int argc, char **argv) {
         unsigned filled=0;
         for(UINT y=65;y<150;++y)filled+=((mist[y*W+W/2]&255)>(strips[y*W+W/2]&255)+2);
         CHECK(filled>60); // No empty stripe between the two native emitters.
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        // Model boundaries are not guaranteed to include a native state call.
+        for (auto split : {false,true}) {
+            CHECK(clouds(true,1,17,true,split,2,6)==0);
+            auto plain=Read(d);
+            auto before=performance::trailStats;
+            CHECK(clouds(true,1,17,true,split,2,6,0,false,true)==0);
+            CHECK(plain==Read(d));
+            CHECK(performance::trailStats.captured-before.captured==24);
+            CHECK(performance::trailStats.reused-before.reused==(split?20:22));
+        }
+        auto before=performance::trailStats;
+        CHECK(clouds(true,1,17,true,false,1,160,0,false,true)==0);
+        CHECK(performance::trailStats.captured-before.captured==320);
+        CHECK(performance::trailStats.reused-before.reused==318);
+#endif
         CHECK(clouds(true,1,17,true,true)==0);const auto separateMist=Read(d);
         unsigned separateFilled=0;
         for(UINT y=65;y<150;++y)separateFilled+=((separateMist[y*W+W/2]&255)>(strips[y*W+W/2]&255)+2);

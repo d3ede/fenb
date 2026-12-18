@@ -111,6 +111,7 @@ PASS_NAMES = ("unknown", "offscreen", "screen", "fans", "indexed", "other")
 FAN_NAMES = ("sfxChecks", "system", "managed", "uploads", "mirrored", "nativeSaved")
 PASS_OFFSET = SIZE + 12 * 4  # EFX1
 EXTRA_SIZE = PASS_OFFSET + (14 + 7) * 4
+TRAIL_SIZE = EXTRA_SIZE + 12
 
 
 def rendering(a, b):
@@ -135,6 +136,9 @@ def rendering(a, b):
                                drawUs=round(passes[i+7] / passes[0], 2))
     fans = delta(PASS_OFFSET + 14 * 4, 0x314E4146, 6)
     frames = (b[3] - a[3]) & 0xFFFFFFFF
+    trails = delta(EXTRA_SIZE, 0x314C5254, 2)
+    if trails and frames:
+        result["trailPerFrame"] = dict(captured=round(trails[0]/frames, 2), reused=round(trails[1]/frames, 2))
     if fans and frames:
         result["perFrame"] = {k: round(n / frames, 2) for k, n in zip(FAN_NAMES, fans)}
     return result
@@ -173,7 +177,7 @@ class Snapshot:
 
 
 def map_history(kernel, h):
-    for size in (EXTRA_SIZE, SIZE, OLD_SIZE, BASE * 4):
+    for size in (TRAIL_SIZE, EXTRA_SIZE, SIZE, OLD_SIZE, BASE * 4):
         page = kernel.MapViewOfFile(c.c_void_p(h), 4, 0, 0, size)
         if page:
             return page, size

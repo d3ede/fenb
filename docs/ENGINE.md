@@ -86,3 +86,8 @@ count eligible stream checks, uploads counts managed copies, and mirrored
 counts draws served from that copy. Reuse requires an exact match against
 the last complete write. Without effects, nativeSaved counts calls eliminated
 by combining adjacent unlit quads. Partial writes invalidate both paths.
+
+A separate trailPerFrame pair counts captured refinement particles and
+those which reused the current model's validated SFX state. A D3D-only
+recording lacks these native model boundaries. Check the real counters or
+the scoped SFX fixture when testing this path.

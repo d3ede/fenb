@@ -53,6 +53,7 @@ def extended(n):
     page += bytes(48)
     page += struct.pack("<14I", 0x31535046, n, *([2 * n] * 6), *([40 * n] * 6))
     page += struct.pack("<7I", 0x314E4146, *([62 * n] * 6))
+    page += struct.pack("<3I", 0x314C5254, 93*n, 31*n)
     return Snapshot(page)
 
 
@@ -60,5 +61,6 @@ assert not rendering(Snapshot(build(108)), extended(3))
 detail = rendering(extended(2), extended(5))
 assert detail["samples"] == 3 and detail["screen"] == {"calls": 2, "drawUs": 40}
 assert detail["perFrame"]["mirrored"] == 2
+assert detail["trailPerFrame"] == {"captured": 3, "reused": 1}
 assert not rendering(extended(3), extended(3))
 print("PASS historical and current fields, mismatched frames, short mappings, wrap and sums")
