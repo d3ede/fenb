@@ -2,8 +2,10 @@
 #include "common.hpp"
 #include "format.hpp"
 #include "scene_tags.hpp"
+#include "native_refinement.hpp"
 #include <memory>
 #include <mutex>
+#include <optional>
 
 namespace tape {
 // This header is compiled only into the explicit lab target. Mirror client
@@ -66,6 +68,7 @@ struct Recorder {
     std::unordered_map<void*,Asset> ids;
     std::vector<IUnknown*> retained;
     DWORD lastCheck=0, next=0, count=0, interval=0;
+    DWORD frameBones=0,bones=0;
     bool running=false, hud=false, world=false, failed=false;
     // Resolve beside the game even if a launcher selects another CWD.
     wchar_t root[MAX_PATH]{},request[MAX_PATH]{},temp[MAX_PATH]{},output[MAX_PATH]{},statusFile[MAX_PATH]{};
@@ -106,9 +109,12 @@ struct Recorder {
         if(cmd.size)write(ptr,cmd.size);
         DWORD pad=0;write(&pad,align4(cmd.size)-cmd.size);
     }
+#include "inputs.inc"
     void close(bool abort=false) noexcept {
         if(!file)return;
-        running=false;
+        lab::captureInputs=running=inputs=false;
+        try{native_refinement::request(this,false);}catch(...){abort=true;}
+        modelIds.clear();
         if(!abort && !failed && info.frames && info.draws && !fseek(file,0,SEEK_SET)){
             if(fwrite(&info,1,sizeof(info),file)!=sizeof(info))abort=true;
         }else abort=true;
@@ -118,8 +124,8 @@ struct Recorder {
         if(abort)DeleteFileW(temp);
         FILE* status=nullptr;
         if(!_wfopen_s(&status,statusFile,L"wb")){
-            fprintf(status,"%s frames=%lu draws=%lu resources=%lu missing=%lu skipped=%lu bytes=%lu limit=%lu\n",
-                abort?"aborted":"complete",info.frames,info.draws,info.assets,info.missing,info.skipped,info.bytes,info.bounded);
+            fprintf(status,"%s frames=%lu draws=%lu resources=%lu missing=%lu skipped=%lu bytes=%lu limit=%lu inputs=%u unseen=%u models=%u poses=%lu\n",
+                abort?"aborted":"complete",info.frames,info.draws,info.assets,info.missing,info.skipped,info.bytes,info.bounded,writes,unseen,scopes,bones);
             fclose(status);
         }
         for(auto p:retained)p->Release();
@@ -128,11 +134,12 @@ struct Recorder {
     }
     void present(IDirect3DDevice9* d,bool effects) noexcept {
         const DWORD now=GetTickCount();
+        if(paths())lab::session.boundary(d,root,effects,running,info.frames+1);
         if(file){
             if(device!=d)return;
             if(running) {
-                if(!failed)emit({End});
-                running=false;
+                if(!failed){if(scope)emit({Model});emit({End});}
+                lab::captureInputs=running=inputs=false;
                 ++info.frames;
                 if(info.bytes>limit*3/4)info.bounded=1;
                 if(failed||info.bounded||info.frames>=count){close();return;}
@@ -159,9 +166,12 @@ struct Recorder {
             if(!DeleteFileW(request)){close(true);return;}
             setvbuf(file,reinterpret_cast<char*>(io.data()),_IOFBF,io.size());
             device=d;info={};info.width=desc.Width;info.height=desc.Height;
-            failed=false;write(&info,sizeof(info));
+            info.format=2;
+            failed=false;bones=writes=unseen=scopes=0;write(&info,sizeof(info));
+            try{native_refinement::request(this,true);}catch(...){close(true);return;}
         }
-        running=true;hud=world=hadVS=hadPS=false;values.clear();
+        frameBones=0;
+        lab::captureInputs=running=true;scope=0;inputs=hud=world=hadVS=hadPS=false;values.clear();
         emit({Frame,0,info.frames,now});
         emit({Clear,0,clearFlags|D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,color,std::bit_cast<DWORD>(depth),stencil});
     }
@@ -395,8 +405,9 @@ struct Recorder {
     void submit(IDirect3DDevice9* d,Packet cmd,const void* ptr=nullptr) noexcept {
         if(failed||device!=d||hud||!mainTarget(d))return;
         try{
+            group();
             if(!snapshot(d,cmd)){if(!hud)++info.skipped;return;}
-            emit(cmd,ptr);++info.draws;
+            emit(cmd,ptr);++info.draws;inputs=world;
             if(cmd.op==Immediate||cmd.op==ImmediateIndexed){
                 values.erase(DWORD(Stream)<<24);
                 if(cmd.op==ImmediateIndexed)values.erase(DWORD(Index)<<24);
@@ -421,6 +432,7 @@ struct Recorder {
         if(!indices||!points||!ib||!vb||ib>(8u<<20)||vb>(8u<<20)){++info.skipped;return;}
         Packet cmd{ImmediateIndexed,align4(DWORD(ib))+DWORD(vb),type,first,vertexCount,n,DWORD(fmt),stride};
         try{
+            group();
             if(!snapshot(d,cmd)){if(!hud)++info.skipped;return;}
             std::vector<BYTE> data(cmd.size);
             memcpy(data.data(),indices,size_t(ib));
@@ -432,4 +444,23 @@ struct Recorder {
     }
 };
 inline Recorder recorder;
+}
+
+void lab::savePose(const tape::Joint *data,unsigned n,float t,DWORD checksum) noexcept {
+    auto &r=tape::recorder;
+    if(r.running&&!r.hud&&!r.failed&&r.frameBones<512){
+        r.emit({tape::Bones,n*sizeof(*data),++r.frameBones,n,std::bit_cast<DWORD>(t),checksum},data);
+        ++r.bones;
+    }
+}
+namespace tape {
+
+// Only the lab DLL exports this marker. Each opaque identity is a token,
+// never a client pointer. RAII emits the cloud when a recorded model ends.
+#pragma comment(linker,"/EXPORT:FENBLabModel=_FENBLabModel,@4")
+extern "C" void __cdecl FENBLabModel(unsigned id,const float *origin) {
+    static thread_local std::optional<native_refinement::Scope> model;
+    model.reset();
+    if(id)model.emplace(reinterpret_cast<void*>(uintptr_t(id)*16u),origin);
+}
 }

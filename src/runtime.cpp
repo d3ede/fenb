@@ -87,7 +87,13 @@ Runtime::Runtime(IDirect3DDevice9 *device)
     effects_->sceneFX().setProbe(probe_.get());
 #endif
 }
+#ifdef FENB_FRAME_LAB
+#include "session.hpp"
+#endif
 Runtime::~Runtime() {
+#ifdef FENB_FRAME_LAB
+    if(lab::session.device==device_)lab::session.close();
+#endif
     if (fanOwner==this) finishFans();
 #ifdef FENB_FRAME_PROFILE
     frame_profile::release(this);
@@ -763,6 +769,9 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
     finishWorld();
 }
 void Runtime::finishWorld() {
+#ifdef FENB_FRAME_LAB
+    lab::Session::Post post(lab::session);
+#endif
 #ifdef FENB_FRAME_PROFILE
     frame_profile::hud();
 #endif

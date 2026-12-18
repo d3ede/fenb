@@ -199,6 +199,9 @@ struct Sample {
 // worker threads. CPU uses the presenting thread only. Windows can account CPU
 // in coarse ticks, so the residual is an estimate, never a measured lock wait.
 struct History {
+#ifdef FENB_FRAME_LAB
+    Row last{};
+#endif
     Sample prev{};
     Stage prior = Outside;
     void openScene(LONGLONG now) {
@@ -275,6 +278,9 @@ struct History {
             }
             for (unsigned i = 0; i < Metrics; i++)
                 sum.values[i] += (r.values[i] = detail.values[i]);
+#ifdef FENB_FRAME_LAB
+            last=r;
+#endif
             if (slot >= 0)
                 ext.slow[unsigned(slot) % 256] = r;
         }

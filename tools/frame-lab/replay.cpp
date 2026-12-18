@@ -34,11 +34,15 @@ static DWORD frameNo, drawCount;
 using Commands=std::vector<const Packet*>;
 static std::vector<Commands> frames;
 static bool assumeSystemFans;
+using ModelMarker=void (__cdecl *)(unsigned,const float *);
+static ModelMarker modelMarker=nullptr;
+static unsigned modelPackets=0, inputPackets=0;
 static const BYTE* bytes(const Packet& p){return reinterpret_cast<const BYTE*>(&p+1);}
 template<class T> const T* value(const Packet& p){
     REQUIRE(p.size>=sizeof(T));
     return reinterpret_cast<const T*>(bytes(p));
 }
+#include "poses.hpp"
 static void update(const Packet& p){
     auto& o=objects.at(p.a);
     DWORD start=p.op==Mesh?0:p.b;
@@ -130,6 +134,11 @@ static void parse(const BYTE* tape,const Header& h){
         case Patch:dynamic.at(p.a)=true;break;
         default:break;
         }
+        if(p.op==Model){
+            REQUIRE(h.format==2 && modelMarker && (!p.size || (p.a && p.size==12)) && p.a<=1000000);
+            if(p.a)++modelPackets;
+        }
+        if(p.op>=Render&&p.op<=Bind&&p.f==1)++inputPackets;
         frames.back().push_back(&p);
     }
     REQUIRE(!active&&frames.size()==h.frames&&!frames.empty());
@@ -149,6 +158,8 @@ static void execute(const Packet& p){
         REQUIRE(p.b&&p.b<=256&&p.size==p.b*((p.op==VB||p.op==PB)?4:16));
     }
     switch(p.op){
+    case Bones:pose_lab::use(p);break;
+    case Model:modelMarker(p.a,p.size?value<float>(p):nullptr);break;
     case Mesh:case Patch:update(p);break;
     case Level:level(p);break;
     case Clear:DX(d->Clear(0,nullptr,p.a,p.b,std::bit_cast<float>(p.c),p.d));break;
@@ -173,7 +184,7 @@ static void execute(const Packet& p){
     case Fvf:DX(d->SetFVF(x));break;
     case Decl:DX(d->SetVertexDeclaration(get<IDirect3DVertexDeclaration9>(x,Layout)));break;
     case Stream:REQUIRE(p.size==12&&!objects.at(x).index);DX(d->SetStreamSource(0,get<IDirect3DVertexBuffer9>(x,Mesh),value<DWORD>(p)[1],value<DWORD>(p)[2]));break;
-    case Index:REQUIRE(objects.at(x).index);DX(d->SetIndices(get<IDirect3DIndexBuffer9>(x,Mesh)));break;
+    case Index:REQUIRE(!x||objects.at(x).index);DX(d->SetIndices(get<IDirect3DIndexBuffer9>(x,Mesh)));break;
     case Bind:DX(d->SetTexture(p.a,get<IDirect3DTexture9>(x,Texture)));break;
     case Draw:DX(d->DrawPrimitive(D3DPRIMITIVETYPE(p.a),p.b,p.c));++drawCount;break;
     case Indexed:DX(d->DrawIndexedPrimitive(D3DPRIMITIVETYPE(p.a),INT(p.b),p.c,p.d,p.e,p.f));++drawCount;break;
@@ -271,7 +282,7 @@ static int run(int argc,wchar_t** argv){
     HANDLE mapping=CreateFileMappingW(file,nullptr,PAGE_READONLY,0,0,nullptr);REQUIRE(mapping);
     auto ptr=static_cast<const BYTE*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,0));REQUIRE(ptr);
     auto h=*reinterpret_cast<const Header*>(ptr);
-    REQUIRE(h.signature==magic&&h.format==version&&h.bytes==size.QuadPart&&h.assets<100000&&h.frames<=10);
+    REQUIRE(h.signature==magic&&(h.format==version||h.format==2)&&h.bytes==size.QuadPart&&h.assets<100000&&h.frames<=10);
     REQUIRE(h.width&&h.width<=8192&&h.height&&h.height<=8192);
     printf("tape %lux%lu frames=%lu draws=%lu assets=%lu missing=%lu skipped=%lu\n",h.width,h.height,h.frames,h.draws,h.assets,h.missing,h.skipped);
     WNDCLASSW c{};c.lpfnWndProc=DefWindowProcW;c.lpszClassName=L"D3D Window";c.hInstance=GetModuleHandleW(nullptr);
@@ -286,7 +297,9 @@ static int run(int argc,wchar_t** argv){
     pp.AutoDepthStencilFormat=D3DFMT_D24S8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     DX(api->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&d));
     assumeSystemFans=GetEnvironmentVariableW(L"FENB_REPLAY_SYSTEM_FANS",nullptr,0)!=0;
+    modelMarker=reinterpret_cast<ModelMarker>(GetProcAddress(lib,"FENBLabModel"));
     parse(ptr,h);
+    printf("measured_inputs=%u model_scopes=%u\n",inputPackets,modelPackets);
     char selected[12]{};
     if(const DWORD n=GetEnvironmentVariableA("FENB_REPLAY_STATIC_VIEW",selected,sizeof(selected))){
         REQUIRE(n<sizeof(selected));
@@ -339,6 +352,7 @@ static int run(int argc,wchar_t** argv){
     }
     if (GetEnvironmentVariableW(L"FENB_REPLAY_REPEAT_INPUTS",nullptr,0))
         for (auto &frame:frames) frame=repeatedInputs(frame);
+    pose_lab::init();
     long long routeStart=0;
     for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){
         if(!i&&turns[side])REQUIRE(WaitForSingleObject(turns[side],30000)==WAIT_OBJECT_0);
@@ -347,8 +361,10 @@ static int run(int argc,wchar_t** argv){
         drawCount=0;
         auto start=tick();
         if(!i)routeStart=start;
+        pose_lab::dispatch(i);
         DX(d->BeginScene());
         for(auto p:frames[i])execute(*p);
+        if(modelPackets)modelMarker(0,nullptr);
         finishWorld();
         DX(d->EndScene());auto cpu=tick();
         // Measure pipelined throughput separately from isolated frame latency.
@@ -371,6 +387,7 @@ static int run(int argc,wchar_t** argv){
         if(i+1==h.frames&&turns[1-side])REQUIRE(SetEvent(turns[1-side]));
     }
     for(auto handle:turns)if(handle)CloseHandle(handle);
+    pose_lab::finish();
     fclose(csv);fence->Release();
     for(auto& o:objects)if(o.obj)o.obj->Release();
     d->Release();api->Release();DestroyWindow(w);

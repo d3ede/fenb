@@ -8,6 +8,9 @@
 #include "upload_cache.hpp"
 #include "phase_metrics.hpp"
 #include <atomic>
+#ifdef FENB_FRAME_LAB
+#include "session.hpp"
+#endif
 namespace pages {
 using VB = IDirect3DVertexBuffer9;
 using Dev = IDirect3DDevice9;
@@ -117,6 +120,9 @@ struct Pool {
         QueryPerformanceCounter(&t);
         return t.QuadPart;
     }
+#ifdef FENB_FRAME_LAB
+    DWORD lastPosesCached=0;
+#endif
     fphase::History history;
     performance::PassSampler passes;
     void beginTiming() {
@@ -165,6 +171,12 @@ struct Pool {
             history.finish(status->detail, end, valid ? end - previous : 0, frequency.QuadPart, frames, slot);
             InterlockedIncrement(&status->sequence);
         }
+#ifdef FENB_FRAME_LAB
+        if(status) lab::session.samples(status->objects.calls,status->objects.times);
+        if(status) lab::session.end(history.last,valid ? DWORD(std::min(4294967295.,(end-previous)*1e6/frequency.QuadPart)) : 0,
+            (frames-1)%31==7,calls-lastPoses,hits-lastPosesCached,status->submitted,status->accepted);
+        lastPosesCached=hits;
+#endif
         previous = SUCCEEDED(hr) && !sceneAt ? end : 0;
         sceneTicks = 0;
         textureCreates = 0;

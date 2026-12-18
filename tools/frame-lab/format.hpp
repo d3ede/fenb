@@ -22,7 +22,15 @@ struct Header {
 enum Op : DWORD { Frame=1, End, Clear, Mesh, Patch, Texture, Level, Vertex, Pixel, Layout,
     Render, Stage, Sampler, Transform, Material, Light, Lit, Viewport, Scissor, Plane,
     VS, PS, VF, VI, VB, PF, PI, PB, Fvf, Decl, Stream, Index, Bind,
-    Draw, Indexed, Immediate, ImmediateIndexed };
+    Draw, Indexed, Immediate, ImmediateIndexed, Model, Bones };
+// No host pointers, padding, floating-point environment or arbitrary memory.
+struct Joint { int parent; DWORD animated; float values[16]; };
+inline DWORD poseHash(const void *src,unsigned bytes){
+    auto *p=static_cast<const unsigned char*>(src);
+    DWORD result=2166136261u;
+    for(unsigned i=0;i<bytes;++i)result=(result^p[i])*16777619u;
+    return result;
+}
 struct Packet { Op op; DWORD size=0, a=0,b=0,c=0,d=0,e=0,f=0; };
 constexpr DWORD align4(DWORD n){return (n+3u)&~3u;}
 inline DWORD vertices(DWORD type, DWORD n) {

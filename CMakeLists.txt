@@ -139,6 +139,10 @@ add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp "${FENB_PROXIES}"
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp"
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sfx.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp" sfx
   DEPENDS shaderc shaders/sfx.hlsl)
+if(FENB_FRAME_LAB AND FENB_ENGINE_OPTIMIZATIONS)
+  target_compile_definitions(d3d9 PRIVATE FENB_FRAME_LAB)
+  target_include_directories(d3d9 PRIVATE tools/frame-lab)
+endif()
 target_sources(d3d9 PRIVATE src/updater.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/sfx_shaders.hpp")
 target_sources(d3d9 PRIVATE src/optimization.cpp)
 target_sources(d3d9 PRIVATE "${FENB_MATERIAL_CATALOG}")

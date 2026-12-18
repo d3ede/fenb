@@ -2,6 +2,9 @@
 #include "../common.hpp"
 #include <array>
 #include "submission_stats.hpp"
+#ifdef FENB_FRAME_LAB
+#include "session.hpp"
+#endif
 
 namespace performance {
 // State is local to one non-MT device. A valid entry represents a successful
@@ -69,6 +72,10 @@ class MaterialStates {
     IUnknown *device = nullptr;
     static inline constinit thread_local MaterialStates *front = nullptr;
     static bool known(IUnknown *d, unsigned slot, DWORD value) {
+#ifdef FENB_FRAME_LAB
+        // Let redundant commands reach the recorder and the inner state cache.
+        if(lab::captureInputs)return false;
+#endif
         auto *p = front;
         if (!p || p->device != d || p->writing || pendingRestore)
             return false;

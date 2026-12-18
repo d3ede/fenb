@@ -36,6 +36,9 @@ def measure(args, tape, dll, path, effects, turns=()):
     env = dict(os.environ, PATH=str(args.ini.resolve().parent)+os.pathsep+os.environ['PATH'])
     for key in ('FENB_REPLAY_SYSTEM_FANS', 'FENB_REPLAY_STATIC_VIEW'):
         env.pop(key, None)
+    env.pop('FENB_REPLAY_NO_POSES', None)
+    if args.no_poses:
+        env['FENB_REPLAY_NO_POSES'] = '1'
     env.pop('FENB_REPLAY_REPEAT_INPUTS', None)
     if args.repeat_inputs:
         env['FENB_REPLAY_REPEAT_INPUTS'] = '1'
@@ -53,6 +56,10 @@ def measure(args, tape, dll, path, effects, turns=()):
                             creationflags=subprocess.CREATE_NO_WINDOW, timeout=180, capture_output=True)
     if result.returncode or b'headless=1' not in result.stdout:
         raise RuntimeError(result.stdout[-512:], result.stderr[-512:], result.returncode)
+    checks = {k.decode():int(v) for k,v in re.findall(
+        rb'(measured_inputs|model_scopes|poses|mismatched|ready|fallback|disabled)=(\d+)',result.stdout)}
+    if checks.get('mismatched'):
+        print(f"Warning: {checks['mismatched']} pose checksum differences in {path.name}")
     with (path / 'frames.csv').open() as f:
         rows = list(csv.DictReader(f))
     if args.throughput:
@@ -60,14 +67,14 @@ def measure(args, tape, dll, path, effects, turns=()):
                                              for i, r in enumerate(rows)):
             raise RuntimeError('Incomplete route')
         times = [float(r['route_ms']) / args.views for r in rows]
-        return dict(dll=sha(dll), fps=1000 / statistics.mean(times),
+        return dict(dll=sha(dll), replay=checks, fps=1000 / statistics.mean(times),
                     median_ms=statistics.median(times), route_mean_ms=times,
                     p95_ms=float(np.percentile(times, 95)))
     times = [float(r['complete_ms']) for r in rows]
     views = sorted({int(r['view']) for r in rows})
     if len(rows) != len(views)*args.samples:
         raise RuntimeError('Incomplete route')
-    return dict(dll=sha(dll), median_ms=statistics.median(times),
+    return dict(dll=sha(dll), replay=checks, median_ms=statistics.median(times),
                 submit_ms=statistics.median(float(r['submit_ms']) for r in rows),
                 p95_ms=float(np.percentile(times, 95)),
                 views_ms=[statistics.median(float(r['complete_ms']) for r in rows
@@ -84,6 +91,7 @@ def main():
     parser.add_argument('--baseline-engine-off', action='store_true',
                         help='turn off engine optimizations only in the before arm')
     parser.add_argument('--system-fans', action='store_true', help='model system-memory XYZ/UV quads on old tapes only')
+    parser.add_argument('--no-poses', action='store_true', help='omit recorded CPU pose work in both runs')
     parser.add_argument('--repeat-inputs', action='store_true', help='synthetic repeated state and binding submissions')
     parser.add_argument('--static-view', type=int, help='repeat one zero-based view, excluding recorded resource uploads')
     parser.add_argument('--paired', action='store_true', help='alternate complete routes on two isolated devices')
@@ -99,17 +107,19 @@ def main():
     tape = args.tape.resolve()
     with tape.open('rb') as f:
         magic, version, w, h, views, draws, objects, missing, skipped, bounded, size = struct.unpack('<11I', f.read(44))
-    if (magic, version, size) != (0x31504646, 1, tape.stat().st_size) or not 1 <= views <= 10:
+    if version not in (1, 2) or (magic, size) != (0x31504646, tape.stat().st_size) or not 1 <= views <= 10:
         raise RuntimeError('Incomplete or incompatible scene')
+    if args.repeat_inputs and version==2:
+        parser.error('Version 2 already contains measured setter submissions')
     if args.static_view is not None and not 0 <= args.static_view < views:
         parser.error('--static-view is out of range')
     args.views = views
-    report = dict(tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
+    report = dict(version=version, tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
                   assets=objects, missing=missing, skipped=skipped, bounded=bounded,
                   effects=not args.no_effects, baseline_engine=not args.baseline_engine_off,
                   legacy_system_fans=args.system_fans, static_view=args.static_view,
                   samples_per_view=args.samples, paired=args.paired, reverse=args.reverse,
-                  repeat_inputs=args.repeat_inputs, throughput=args.throughput, cpu=args.cpu, delta=[])
+                  no_poses=args.no_poses, repeat_inputs=args.repeat_inputs, throughput=args.throughput, cpu=args.cpu, delta=[])
     if missing or skipped:
         print('Partial capture. Inspect the views before interpreting the timings.')
     args.out.mkdir(parents=True, exist_ok=True)
