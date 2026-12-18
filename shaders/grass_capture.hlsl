@@ -2,6 +2,8 @@
 #include "grass_ground_color.hlsli"
 sampler2D Art:register(s0);
 sampler2D BlendMap:register(s1);
+sampler2D Wetlands:register(s2);
+float4 WetlandMap:register(c4); // world origin, inverse span, marsh model available
 row_major float4x4 World:register(c0);
 row_major float4x4 Tex0:register(c4);
 row_major float4x4 Tex1:register(c8);
@@ -59,6 +61,14 @@ float4 GrassCapturePS(Output i):COLOR0 {
         [branch] if(GroundTintCapture.x>.5)sampleValue=EncodeGrassGroundColor(float4(art.rgb,opacity));
         else sampleValue=dot(art.rgb,float3(.2126,.7152,.0722));
         sampleValue*=Material.x<0?-1:1;
+    }
+    [branch] if(WetlandMap.z>0){
+        float2 at=(i.world.xz-WetlandMap.xy)*WetlandMap.z;
+        float2 levels=tex2Dlod(Wetlands,float4(at,0,0)).rg*255;
+        if(levels.x>.5 && i.world.y<=levels.x+.025)coverage=min(coverage,0);
+        // The sign selects one species without changing layer blending or
+        // reserving another render target. Keep the high slopes above the pool.
+        if(WetlandMap.w>0 && levels.y>.5 && abs(i.world.y-levels.y)<3.5)slope=-slope;
     }
     return float4(i.world.y,coverage,slope,sampleValue);
 }

@@ -6,6 +6,7 @@
 #include "state_guard.hpp"
 #include "scene_tags.hpp"
 #include "understory.hpp"
+#include "grass_wetlands.hpp"
 #include <bcrypt.h>
 #include <array>
 #ifdef FENB_DIAGNOSTICS
@@ -44,6 +45,11 @@ class GrassFX {
         float spacing=0,inner=0,outer=0,factor=1;
     };
     std::array<Band,3> bands_;
+    wetlands::Cache wetlands_;
+    Com<IDirect3DTexture9> marshArt_;
+    Band marsh_;
+    bool waterField_=false,marshFrame_=false,marshFailed_=false;
+    bool prepareMarsh();
     Band snow_;
     unsigned snowSegments_=0;
     struct SnowImprint {float x=0,z=0,y=0;uint64_t stamp=0;};

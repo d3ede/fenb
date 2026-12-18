@@ -8,6 +8,7 @@
 #include "grass_card.hpp"
 #include "understory_berries.hpp"
 #include <generated/grass_model.hpp>
+#include <generated/marsh_art.hpp>
 #include "generated/grass_catalog.hpp"
 #include "generated/foliage_catalog.hpp"
 #include "generated/material_catalog.hpp"
@@ -76,6 +77,9 @@ struct VertexProcessing {
 GrassFX::~GrassFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
 size_t GrassFX::bytes() const {
     size_t plants=plantCellCount_*sizeof(Cell);
+    if(wetlands_.texture.p)plants+=wetlands::Side*wetlands::Side*4;
+    if(marshArt_.p)plants+=sizeof(MarshArt)+marsh_.vertices*sizeof(grass_model::Vertex)+
+        marsh_.triangles*3*sizeof(WORD)+marsh_.count*sizeof(Root);
     for (const auto &plant:plants_) plants+=plant.bytes;
     if(bushVarietyTextures_.back().p)plants+=sizeof(bush_art::Textures);
     const size_t snow=(snow_.vertices+snow_.count)*sizeof(Cell)+snow_.triangles*3*sizeof(WORD);
@@ -105,6 +109,8 @@ void GrassFX::invalidate(){
     contactSurface_.out();contacts_.out();leafArt_.out();winterArt_.out();
     captureVS_.out();capturePS_.out();bladeVS_.out();adaptedBladeVS_.out();bladePS_.out();declaration_.out();
     modelVS_.out();modelPS_.out();modelDeclaration_.out();
+    wetlands_.reset();marshArt_.out();marsh_.mesh.out();marsh_.instances.out();marsh_.indices.out();
+    marsh_.count=0;marsh_.roots.clear();waterField_=marshFrame_=marshFailed_=false;
     for(auto &b:bands_){b.mesh.out();b.instances.out();b.indices.out();b.count=b.vertices=b.triangles=b.visible=0;std::vector<Root>().swap(b.roots);}
     snow_.mesh.out();snow_.instances.out();snow_.indices.out();
     snow_.count=snow_.vertices=snow_.triangles=0;
@@ -168,7 +174,7 @@ unsigned GrassFX::classify(IDirect3DTexture9 *texture){
     texture->SetPrivateData(GrassTag,&kind,4,0);return kind;
 }
 bool GrassFX::programs(){
-    if(frame_.grass&&frame_.grassStyle>.5f){
+    if(frame_.grass&&(frame_.grassStyle>.5f||marshFrame_)){
         if(!modelVS_.p&&FAILED(device_->CreateVertexShader(ShaderGrassModelVS,modelVS_.out())))return false;
         if(!modelPS_.p&&FAILED(device_->CreatePixelShader(ShaderGrassModelPS,modelPS_.out())))return false;
         if(!modelDeclaration_.p){
@@ -313,6 +319,63 @@ bool GrassFX::createLeafArt(){
         std::swap(materials[material]->p,target.p);
     }
     return true;
+}
+bool GrassFX::prepareMarsh(){
+    auto &b=marsh_;
+    if(!marshArt_.p){
+        const understory::Species species{L"Obj_MaCoPrGr3.o3d",nullptr,"Obj_MaCoPrGr3-01.dds",nullptr,nullptr,0,0,0};
+        const auto model=understory::ReadFile(plantDirectory_+L"Model\\"+species.model,128*1024);
+        understory::Mesh mesh;
+        if(!understory::ParseMesh(model,species,mesh)||!mesh.motion.empty()||
+           mesh.vertices.size()!=54||mesh.indices.size()!=132)return false;
+        // Connected faces are one folded tuft. Each tuft needs its own
+        // terrain anchor so that one dry corner can't plant a whole patch.
+        std::vector<WORD> group(mesh.vertices.size());
+        for(size_t i=0;i<group.size();++i)group[i]=WORD(i);
+        for(size_t i=0;i<mesh.indices.size();i+=3){
+            const auto a=group[mesh.indices[i]],c=group[mesh.indices[i+1]],d=group[mesh.indices[i+2]];
+            for(auto &id:group)if(id==c||id==d)id=a;
+        }
+        std::vector<grass_model::Vertex> vertices;
+        for(size_t i=0;i<mesh.vertices.size();++i){
+            float x=0,z=0,n=0;
+            for(size_t j=0;j<mesh.vertices.size();++j)if(group[j]==group[i]){
+                const auto &p=mesh.vertices[j].position;
+                if(p[1]<.1f){x+=p[0];z+=p[2];++n;}
+            }
+            if(!n)return false;
+            const auto &[p,normal,uv]=mesh.vertices[i];
+            // Spread the roots more than the leaves. Shrinking the entire
+            // patch uniformly would keep the six tufts in one dense clump.
+            constexpr float spread=.59f,width=.47f,height=.41f;
+            x/=n;z/=n;
+            const float rootX=x*spread,rootZ=(z-1)*spread;
+            vertices.push_back({rootX+(p[0]-x)*width,p[1]*height,rootZ+(p[2]-z)*width,
+                                normal[0],normal[1],normal[2],uv[0],1-uv[1],rootX,rootZ});
+        }
+        const UINT vb=UINT(vertices.size()*sizeof(grass_model::Vertex)),ib=UINT(mesh.indices.size()*sizeof(WORD));
+        void *out=nullptr;
+        if(FAILED(device_->CreateVertexBuffer(vb,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,b.mesh.out(),nullptr))||
+           FAILED(device_->CreateIndexBuffer(ib,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,b.indices.out(),nullptr))||
+           FAILED(b.mesh->Lock(0,0,&out,0)))return false;
+        memcpy(out,vertices.data(),vb);
+        if(FAILED(b.mesh->Unlock())||FAILED(b.indices->Lock(0,0,&out,0)))return false;
+        memcpy(out,mesh.indices.data(),ib);
+        if(FAILED(b.indices->Unlock())||!understory::UploadTexture(device_,
+            {reinterpret_cast<const BYTE *>(MarshArt),sizeof(MarshArt)},marshArt_))return false;
+        b.vertices=UINT(vertices.size());b.triangles=UINT(mesh.indices.size()/3);
+    }
+    const float spacing=std::max(.69f*frame_.grassWidth/.03f/std::sqrt(frame_.grassDensity),
+                                 frame_.grassDistance*.015f);
+    if(b.count&&b.spacing==spacing&&b.outer==frame_.grassDistance)return true;
+    b.spacing=spacing;b.outer=frame_.grassDistance;
+    const int cells=int(std::ceil(b.outer/spacing))+2;
+    b.roots.clear();
+    for(int z=-cells;z<=cells;++z)for(int x=-cells;x<=cells;++x)
+        if(x*x+z*z<=cells*cells)b.roots.push_back({float(x),float(z)});
+    b.count=UINT(b.roots.size());
+    return SUCCEEDED(device_->CreateVertexBuffer(UINT(b.count*sizeof(Root)),D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC,
+                                                0,D3DPOOL_DEFAULT,b.instances.out(),nullptr));
 }
 bool GrassFX::geometry(){
     const int quality=int(std::round(frame_.grassQuality));
@@ -469,6 +532,17 @@ bool GrassFX::initialize(const Settings &s){
         if(FAILED(device_->CreateTexture(resolution,resolution,1,D3DUSAGE_RENDERTARGET,D3DFMT_R32F,D3DPOOL_DEFAULT,contacts_.out(),nullptr))||
            FAILED(contacts_->GetSurfaceLevel(0,contactSurface_.out()))){failed_=true;return false;}
     }
+    waterField_=marshFrame_=false;
+    if(wetlands::landscape(uint32_t(worldKey_))&&centered_&&!plantDirectory_.empty()&&
+       center_[0]>=0&&center_[2]>=0&&center_[0]<15360&&center_[2]<15360){
+        wetlands_.update(device_,plantDirectory_,uint32_t(worldKey_),center_[0],center_[2]);
+        const float reach=std::max(s.grassDistance,understory::Distance)+4;
+        waterField_=wetlands_.texture.p&&wetlands_.water.nearby(center_[0],center_[2],reach);
+        if(waterField_&&s.grass&&wetlands_.banks.nearby(center_[0],center_[2],reach)&&!winter_&&!marshFailed_){
+            marshFrame_=prepareMarsh();
+            marshFailed_=!marshFrame_;
+        }
+    }
     if(!programs()||(s.grass&&((s.grassStyle>.5f&&!createLeafArt())||!geometry()))){failed_=true;return false;}
     map_[2]=std::max({s.grass?s.grassDistance:0.f,understoryFrame_?understory::Distance:0.f,
                       snowFrame_?(flaris_?SnowDistance+SnowExtent:76.f):0.f})+2;
@@ -613,6 +687,18 @@ bool GrassFX::target(bool contacts){
     device_->SetVertexShaderConstantF(12,map_,1);
     const float groundTint[]={frame_.grassGroundTint?1.f:0.f,0,0,0};
     device_->SetPixelShaderConstantF(3,groundTint,1);
+    const float field[]={float(wetlands_.x),float(wetlands_.z),
+        waterField_?1.f/(wetlands::Side*wetlands::CellSize):0.f,marshFrame_?1.f:0.f};
+    device_->SetPixelShaderConstantF(4,field,1);
+    if(waterField_){
+        device_->SetTexture(2,wetlands_.texture);
+        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})device_->SetSamplerState(2,key,D3DTEXF_POINT);
+        device_->SetSamplerState(2,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+        device_->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+        device_->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+        device_->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
+        device_->SetSamplerState(2,D3DSAMP_MAXMIPLEVEL,0);
+    }
     for(auto key:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHATESTENABLE,D3DRS_FOGENABLE,D3DRS_STENCILENABLE,
         D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_CLIPPLANEENABLE,D3DRS_SEPARATEALPHABLENDENABLE})device_->SetRenderState(key,FALSE);
     device_->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);device_->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
@@ -949,7 +1035,7 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             device_->SetTexture(0,ground_);
             device_->SetTexture(D3DVERTEXTEXTURESAMPLER0,ground_);
             device_->SetTexture(D3DVERTEXTEXTURESAMPLER1,contacts_);
-            if(simple){
+            if(simple||marshFrame_){
                 device_->SetTexture(2,leafArt_);
                 device_->SetTexture(3,winterArt_);
                 for(DWORD sampler:{2u,3u}){
@@ -1005,13 +1091,30 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
             const bool localLight=localLightingEnabled_&&s.localLighting&&s.localStrength>0;
             bool mask=dense&&(s.fog||localLight||s.shadowsActive()||(s.ssao&&s.aoGrassStrength!=s.aoStrength))&&bindCoverage();
             const GrassView frustum(view_,projection_);
-            if(dense)for(auto &b:bands_){if(!b.count)continue;
+            if(dense)for(size_t index=0;index<bands_.size()+size_t(marshFrame_);++index){
+                const bool marsh=index==bands_.size();
+                auto &b=marsh?marsh_:bands_[index];
+                if(!b.count)continue;
+                if(marsh){
+                    const float control[]={groundControl[0],groundControl[1],1,0};
+                    device_->SetVertexShaderConstantF(28,control,1);
+                    device_->SetPixelShaderConstantF(28,control,1);
+                    device_->SetVertexDeclaration(modelDeclaration_);
+                    device_->SetVertexShader(modelVS_);
+                    device_->SetPixelShader(modelPS_);
+                    device_->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+                    device_->SetTexture(2,marshArt_);
+                    device_->SetTexture(3,marshArt_);
+                    // This texture depicts an entire tuft on each narrow face.
+                    // Counter the wide meadow atlas filter to retain fine tips.
+                    for(DWORD slot:{2u,3u})device_->SetSamplerState(slot,D3DSAMP_MIPMAPLODBIAS,std::bit_cast<DWORD>(-.85f));
+                }
                 p[7][0]=b.spacing;p[7][1]=b.inner;p[7][2]=b.outer;p[7][3]=std::max(b.spacing*2,b.outer*frame_.grassFade);
                 p[15][1]=std::floor(center_[0]/b.spacing);p[15][2]=std::floor(center_[2]/b.spacing);
                 // Include random root jitter, the rotated model or spreading
                 // blades, and maximum wind displacement, even on steep slopes.
-                const float padding=simple ?
-                    .26f*b.spacing+2.86f*frame_.grassWidth/.03f+.68f*frame_.grassHeight*frame_.grassWind :
+                const float padding=(simple||marsh) ?
+                    (marsh?.80f:.26f)*b.spacing+2.86f*frame_.grassWidth/.03f+.68f*frame_.grassHeight*frame_.grassWind :
                     2.85f*b.spacing/b.factor+frame_.grassHeight*(2.1f+1.9f*frame_.grassWind)+
                     2*frame_.grassWidth*std::max(1.f,(b.outer+std::hypot(eye_[0]-center_[0],eye_[2]-center_[2]))/40);
                 void *data=nullptr;
@@ -1019,9 +1122,10 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
                 auto *visible=static_cast<Root *>(data);
                 b.visible=0;
                 for(const auto &root:b.roots){
-                    const float x=(root.x+p[15][1])*b.spacing-eye_[0];
-                    const float z=(root.z+p[15][2])*b.spacing-eye_[2];
-                    if(frustum.includes(x,z,padding+.05f))visible[b.visible++]=root;
+                    const float x=(root.x+p[15][1])*b.spacing;
+                    const float z=(root.z+p[15][2])*b.spacing;
+                    if(frustum.includes(x-eye_[0],z-eye_[2],padding+.05f)&&(!marsh||wetlands::grows(x,z)))
+                        visible[b.visible++]=root;
                 }
                 if(FAILED(b.instances->Unlock())){failed_=true;break;}
                 if(!b.visible)continue;
@@ -1029,7 +1133,7 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
                 device_->SetVertexShaderConstantF(17,center_,1);
                 const float lod[]={b.factor,b.spacing/b.factor,frame_.grassDistance,frame_.grassFade};
                 device_->SetVertexShaderConstantF(18,lod,1);
-                device_->SetStreamSource(0,b.mesh,0,simple?sizeof(grass_model::Vertex):sizeof(BladeVertex));device_->SetStreamSource(1,b.instances,0,sizeof(Root));device_->SetIndices(b.indices);
+                device_->SetStreamSource(0,b.mesh,0,(simple||marsh)?sizeof(grass_model::Vertex):sizeof(BladeVertex));device_->SetStreamSource(1,b.instances,0,sizeof(Root));device_->SetIndices(b.indices);
                 device_->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|b.visible);device_->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1);
                 if(FAILED(device_->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,b.vertices,0,b.triangles)))failed_=true;
                 if(mask&&coverageMS_.p){

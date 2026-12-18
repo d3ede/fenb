@@ -50,3 +50,23 @@ The archive's three grassMap/heightMap samples remain under ignored import
 artifacts. The source notes explicitly leave grid orientation, byte meanings,
 height scale and spacing unverified. They are reference data, not a verified
 placement map for the desktop world; no interpretation is silently assumed.
+
+## Marsh grass
+
+The project owner separately supplied `obj_macoprgr3-01.png` (512 × 512 RGBA)
+as a Flyff Universe reference. The same third-party artwork notice applies.
+Compile the supplied PNG with `tools/tree-texturec.cpp` in `alpha` mode to
+`obj_macoprgr3-01.dds` (BC3, ten mip levels), then run `node tools/embed-marsh.mjs`.
+The original desktop `Obj_MaCoPrGr3.o3d` mesh stays in the client. Each
+connected tuft samples the terrain at its own base. Both grass styles use
+this model on eligible banks and keep their usual geometry elsewhere.
+World-space noise breaks the cover into irregular strips and clearings.
+Each tuft varies independently in width and height around its own root.
+
+On supported maps, the local v3 landscape files provide the water height for each
+32-unit patch before foliage can trigger an early grass draw. Roots below
+the plane are excluded, including when WaterFX is off. Madrigal marsh candidates
+require native wetland plants near a broad pool, terrain within 3.5 units
+of its level and the existing grass coverage and slope checks. Missing or
+unsupported landscape files leave the normal draw-time water checks in
+place. If the mesh cannot load, ordinary grass keeps the water exclusion.

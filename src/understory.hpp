@@ -109,13 +109,14 @@ inline bool Transform(Vertex &v, const D3DMATRIX &m) {
            std::abs(v.uv[0]) <= 8 && std::abs(v.uv[1]) <= 8;
 }
 
-// The three client meshes use the same O3D 22 rigid layout. The bush has
+// The three understory meshes use the O3D 22 rigid layout. The bush has
 // one animated parent bone. Only single-material, double-sided cutouts fit.
 inline bool ParseMesh(std::span<const BYTE> bytes, const Species &species, Mesh &result) {
     Reader r(bytes);
     r.take(r.read<BYTE>());
-    if (r.read<uint32_t>() != 22) return false;
-    r.take(4 + 48 + 24 + 24 + 4); // ID, forces, UV scrolling/reserved, bounds, interpolation
+    const auto version = r.read<uint32_t>();
+    if (version != 22 && !(version == 20 && !strcmp(species.material,"Obj_MaCoPrGr3-01.dds"))) return false;
+    r.take(4 + (version == 20 ? 24 : 48) + 24 + 24 + 4); // ID, forces, UV scrolling/reserved, bounds, interpolation
     const unsigned frames = r.count(240), events = r.count(8);
     r.take(events * 12);
     if (r.read<uint32_t>() || r.read<uint32_t>()) return false; // collision mesh and LOD

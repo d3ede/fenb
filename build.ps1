@@ -36,6 +36,8 @@ node tools/generate-cloud-texture.mjs
 if($LASTEXITCODE){throw 'Terrain cloud texture generation failed'}
 node tools/embed-trees.mjs
 if($LASTEXITCODE){throw 'Tree texture embedding failed'}
+node tools/embed-marsh.mjs
+if($LASTEXITCODE){throw 'Marsh grass embedding failed'}
 node tools/embed-bush-varieties.mjs
 if($LASTEXITCODE){throw 'Bush variety texture embedding failed'}
 & $cxx '-std=c++20' '-O2' '-static' '-municode' '-Isrc' 'tools/grass-artc.cpp' '-ld3d9' '-lgdiplus' '-o' 'build/grass-artc.exe'

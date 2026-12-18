@@ -24,7 +24,7 @@ float4 Forward:register(c16);
 float4 Center:register(c17);
 float4 Lod:register(c18);
 float4 CardControl:register(c19);
-float4 GroundControl:register(c28); // packed terrain color, Flaris
+float4 GroundControl:register(c28); // packed terrain color, Flaris, marsh grass
 float4 GroundAmbient:register(c29);
 float4 SnowPressure:register(c30); // field center xz, radius, compression
 struct Input {float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;float2 anchor:TEXCOORD1;float2 cell:TEXCOORD2;};
@@ -57,13 +57,22 @@ Output GrassModelVS(Input i){
     Output o=(Output)0;
     float2 cell=(i.cell+Extra.yz)*Lod.x;
     float r=Hash(cell),r2=Hash(cell+17.3),r3=Hash(cell+41.7);
-    float2 origin=(cell+(float2(r,r2)-.5)*.35)*Lod.y;
+    float2 origin=(cell+(float2(r,r2)-.5)*(GroundControl.z>0?1.12:.35))*Lod.y;
     float bandDistance=length(origin-Center.xz);
     if(bandDistance<Band.y||bandDistance>=Band.z){o.position=float4(2,2,2,1);return o;}
     float sn,cs;sincos(r3*6.2831853,sn,cs);
     float width=clamp(Shape.y/.03,.25,4);
     float2 local=float2(i.position.x*cs-i.position.z*sn,i.position.x*sn+i.position.z*cs)*width;
     float2 anchor=float2(i.anchor.x*cs-i.anchor.y*sn,i.anchor.x*sn+i.anchor.y*cs)*width;
+    // The six folded tufts in a marsh instance share a rotation, but each
+    // has its own proportions. Scale around the root, never the mesh pivot.
+    float stature=1;
+    [branch] if(GroundControl.z>0){
+        float2 seed=cell+i.anchor*31.7;
+        float breadth=Hash(seed+4.3);
+        local=anchor+(local-anchor)*lerp(.60,1.43,breadth);
+        stature=lerp(.48,1.45,Hash(seed+78.2));
+    }
     float2 planted=origin+anchor;
     float2 uv=float2((planted.x-Map.x)/(2*Map.z)+.5,.5-(planted.y-Map.y)/(2*Map.z));
     float4 groundColor;float4 surface=Surface(uv,groundColor);
@@ -77,7 +86,7 @@ Output GrassModelVS(Input i){
         if(Hash(cell+91.4)>.70-.38*snowCover){o.position=float4(2,2,2,1);return o;}
     }
     float coverage=smoothstep(.02,.18,surface.g);
-    float slope=smoothstep(max(0,Shape.w-.07),min(1,Shape.w+.04),surface.b);
+    float slope=smoothstep(max(0,Shape.w-.07),min(1,Shape.w+.04),GroundControl.z>0?-surface.b:surface.b);
     float contact=tex2Dlod(Contacts,float4(uv,0,0)).r;
     bool water=contact>2,paving=contact>1&&!water,solid=contact>0&&!water;
     float obstacle=Center.y+(.5-contact)*1024;if(paving)obstacle=Center.y+(contact-1.5)*1024;
@@ -89,6 +98,7 @@ Output GrassModelVS(Input i){
     float fade=1-smoothstep(Lod.z-max(1,Lod.z*Lod.w),Lod.z,distance);
     if(fade<.001){o.position=float4(2,2,2,1);return o;}
     float height=Shape.x/.6*lerp(1,.85+.30*Hash(cell+73.2),Shape.z)*sqrt(fade*coverage*slope);
+    height*=stature;
     if(solid&&!paving&&clearance>.14)height=min(height,(clearance-.04)/.88481617);
     float t=saturate(i.position.y/.88481617);
     float phase=dot(planted,float2(.19,.13))+Wind.w*Extra.x*1.35;
@@ -109,6 +119,12 @@ float4 GrassModelPS(Output i,float2 pixel:VPOS,out float4 mask:COLOR1):COLOR0 {
     // Integrate a slightly wider footprint before testing thin blades.
     float4 sampleUV=float4(i.uv.xy,0,.55);
     float4 art=lerp(tex2Dbias(Summer,sampleUV),tex2Dbias(Winter,sampleUV),i.uv.z);
+    // The marsh cutout has black transparent texels around thin leaves.
+    // Compensate filtered edges without brightening opaque blades.
+    if(GroundControl.z>0){
+        float3 leaf=saturate(art.rgb/max(.66,art.a));
+        art.rgb=lerp(leaf,dot(leaf,float3(.21,.72,.07)),.13)*float3(.78,.89,1);
+    }
     // Mip alpha represents fractional coverage. Keep the opaque core, but
     // let filtered edges cross the old half-alpha threshold continuously.
     float coverage=smoothstep(.10,.90,art.a);
@@ -176,7 +192,7 @@ PlantOutput UnderstoryVS(PlantInput i) {
     float2 rootUV=.5+(origin-Map.xy)*float2(1,-1)/(2*Map.z);
     if(any(rootUV<0)||any(rootUV>1))return o;
     float4 surface=Surface(rootUV);
-    if(surface.g<.18||surface.b<.7071||surface.a<0)return o;
+    if(surface.g<.18||abs(surface.b)<.7071||surface.a<0)return o;
     float contact=tex2Dlod(Contacts,float4(rootUV,0,0)).r;
     bool water=contact>2,paving=contact>1&&!water,solid=contact>0&&!water;
     float obstacle=Center.y+(paving?contact-1.5:.5-contact)*1024;

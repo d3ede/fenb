@@ -5,6 +5,10 @@ the project owner and identified in the source archive as Flyff Universe
 game assets. Their original licensing is unchanged. Inclusion in FENB
 does not assign a new license to this third-party artwork.
 
+The project owner separately supplied the Flyff Universe marsh grass
+texture (obj_macoprgr3-01.png). Its compiled DDS retains the same rights.
+The desktop grass model and landscape files are read from the local client.
+
 Tree appearance assets retain the original game's geometry and UV layout.
 Source tree artwork remains attributable to its original owners. FENB's
 replacement assets do not grant a new license to underlying game artwork.

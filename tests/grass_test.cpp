@@ -36,6 +36,16 @@ unsigned Delta(const std::vector<DWORD> &a,const std::vector<DWORD> &b){unsigned
 }
 }
 struct GrassFXFixture {
+    static void tileWater(GrassFX &g,bool enabled){
+        g.plantDirectory_=enabled?L"artifacts\\grass-test-empty\\":L"";
+        g.wetlands_.reset();
+        if(enabled){
+            g.wetlands_.world=1;
+            auto &tile=g.wetlands_.tiles[0];
+            tile.x=tile.z=0;
+            tile.water[0]=1;
+        }
+    }
     static void winter(GrassFX &g,bool value){g.winter_=value;}
     static bool winter(const GrassFX &g){return g.winter_;}
     static bool started(const GrassFX &g){return g.started_;}
@@ -103,6 +113,39 @@ struct GrassFXFixture {
 };
 int main(int argc,char **argv){
     setvbuf(stdout,nullptr,_IONBF,0);
+    {
+        std::array<wetlands::Tile,4> tiles;
+        auto &west=tiles[0],&east=tiles[1];
+        west.x=west.z=east.z=0;east.x=1;
+        west.plants.push_back({508,52,80});
+        west.water[2*16+15]=52;
+        wetlands::Field field;
+        field.build(tiles,0,0);
+        CHECK(field.wet&&!field.marsh);
+        for(int z=0;z<5;++z)for(int x=0;x<2;++x){
+            east.water[z*16+x]=52;
+            west.water[z*16+15-x]=52;
+        }
+        field.build(tiles,0,0);
+        auto pixel=[&](int x,int z){return field.pixels[z/8*wetlands::Side+x/8];};
+        CHECK(field.marsh&&pixel(516,80)==0x343400&&pixel(420,80)==0);
+        CHECK(pixel(460,80)==0x343400&&pixel(572,80)==0x340000);
+        west.plants.front().y=60;
+        field.build(tiles,0,0);
+        CHECK(!field.marsh&&pixel(516,80)==0x340000);
+        // A bank should have both contiguous cover and open patches.
+        for(const auto &[cx,cz]:{std::pair{6420,6424},std::pair{3306,3874}}){
+            int bare=0,dense=0;
+            for(int z=-24;z<24;++z)for(int x=-24;x<24;++x){
+                int occupied=0;
+                for(int j=0;j<3;++j)for(int i=0;i<3;++i)
+                    occupied+=wetlands::grows(cx+x+i*.6f,cz+z+j*.6f);
+                bare+=occupied==0;
+                dense+=occupied==9;
+            }
+            CHECK(bare>100&&dense>100);
+        }
+    }
     bool msaa=false,mixed=false,understoryOnly=false;const char *assets=nullptr,*proxy=nullptr;
     for(int arg=1;arg<argc;++arg){if(!strcmp(argv[arg],"--msaa"))msaa=true;else if(!strcmp(argv[arg],"--mixed"))mixed=true;else if(!strcmp(argv[arg],"--understory"))understoryOnly=true;else if(!strcmp(argv[arg],"--proxy")&&arg+1<argc)proxy=argv[++arg];else assets=argv[arg];}
     if(understoryOnly)CHECK(assets);
@@ -981,6 +1024,20 @@ int main(int argc,char **argv){
     CHECK(Delta(on,flooded)>20);
     CHECK(Save(flooded,L"artifacts/grass/field-water-mask.png"));
     waterMask=false;
+    // Grass can be committed before the native water draw. A map plane
+    // still removes all submerged coverage on its side of the tile edge.
+    GrassFXFixture::tileWater(grass,true);
+    followPlayer=refinementBoundary=true;worldKey=1;
+    for(float style:{0.f,1.f}){
+        settings.grassStyle=style;
+        CHECK(render(true).size()==on.size()&&!GrassFXFixture::failed(grass));
+        CHECK(GrassFXFixture::surface(grass,2,8)[1]==0);
+        CHECK(GrassFXFixture::surface(grass,-2,8)[1]>.99f);
+    }
+    worldKey=2;
+    CHECK(render(true).size()==on.size()&&GrassFXFixture::surface(grass,2,8)[1]>.99f);
+    followPlayer=refinementBoundary=false;worldKey=0;settings.grassStyle=0;
+    GrassFXFixture::tileWater(grass,false);
     Com<IDirect3DTexture9> snowy;CHECK(SUCCEEDED(d->CreateTexture(32,32,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,snowy.out(),nullptr)));
     {D3DLOCKED_RECT lock{};CHECK(SUCCEEDED(snowy->LockRect(0,&lock,nullptr,0)));
         for(int y=0;y<32;++y)for(int x=0;x<32;++x)((DWORD *)((BYTE *)lock.pBits+y*lock.Pitch))[x]=0xffd8e4ee;
