@@ -4,17 +4,17 @@
 
 ## Сборка
 
-В настроенном каталоге Release Win32 выполните следующие команды.
+Из корня проекта в среде MSVC x86 соберите стенд в отдельном каталоге.
 
 ~~~powershell
-cmake -S . -B build-release -DFENB_FRAME_LAB=ON
-cmake --build build-release --target d3d9 frame-replay
+cmake -S . -B build-record -G Ninja -DCMAKE_BUILD_TYPE=Release -DFENB_ENGINE_OPTIMIZATIONS=ON -DFENB_FRAME_LAB=ON
+cmake --build build-record --target d3d9 frame-replay
 ~~~
 
-Сохраните обе программы отдельно. Для возврата к обычной DLL используйте следующий вариант.
+Для обычной DLL используйте отдельный каталог релиза.
 
 ~~~powershell
-cmake -S . -B build-release -DFENB_FRAME_LAB=OFF
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DFENB_ENGINE_OPTIMIZATIONS=ON -DFENB_FRAME_LAB=OFF
 cmake --build build-release --target d3d9
 ~~~
 
