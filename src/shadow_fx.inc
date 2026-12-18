@@ -81,6 +81,7 @@ void SceneFX::muteNativeShadow(const Settings &s) {
     // the first skinned draw can initialize the ShadowFX light.
     if (!shadowFrame_) setupShadows(s);
     if (!shadowFrame_) return;
+    performance::EffectReads::invalidate();
     if (shadowFallback_ || FAILED(device_->SetTextureStageState(2,D3DTSS_COLOROP,pass)))
         nativeShadowKept_=true;
     else nativeShadowOp_=op;
@@ -205,7 +206,10 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
     if (!shadowFrame_) setupShadows(s);
     if (!shadowFrame_) return;
 
-    auto cmd = std::make_shared<ShadowCommand>();
+    const bool animated = skinned && s.shadowActors;
+    std::shared_ptr<ShadowCommand> cmd = animated
+        ? command<SkinCommand>(staticShadows_.enabled)
+        : command<ShadowCommand>(staticShadows_.enabled);
     if (FAILED(device_->GetStreamSource(0,cmd->vertices.out(),&cmd->offset,&cmd->stride)) ||
         !cmd->vertices.p || cmd->stride < 32 ||
         (draw.indexed && (FAILED(device_->GetIndices(cmd->indices.out())) || !cmd->indices.p))) return;
@@ -235,8 +239,9 @@ void SceneFX::captureShadow(const Settings &s, SurfaceDraw draw, bool skinned, D
             actorOrigin_[i]=eye_[i]+x*view_.m[i][0]+y*view_.m[i][1]+depth*view_.m[i][2];
         actorGap_=8;
         if (s.shadowActors) {
-            cmd->pose = std::make_unique<float[]>(84*4);
-            if (FAILED(device_->GetVertexShaderConstantF(0,cmd->pose.get(),84))) return;
+            auto *skin = static_cast<SkinCommand *>(cmd.get());
+            if (FAILED(device_->GetVertexShaderConstantF(0,skin->matrices,84))) return;
+            cmd->pose = skin->matrices;
         }
     } else {
         if (FAILED(inputState.GetTransform(D3DTS_WORLD,&cmd->world))) return;
@@ -491,18 +496,18 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor, bool complete) {
     if (actor) d->SetVertexShaderConstantF(89,map.rows[0],3);
     if (!actor && FAILED(d->SetFVF(0x112))) return false;
     performance::EffectReplay bindings(d);
+    performance::ShadowBounds bounds;
     bool skinActive=actor;
     for (const auto &cmd : map.commands) {
         const bool skin=bool(cmd->pose);
         if (skinActive!=skin) {
             if (FAILED(d->SetVertexShader(skin ? shadowSkinVS_.p : shadowRigidVS_.p)) ||
-                (!skin && FAILED(d->SetFVF(0x112)))) return false;
+                (!skin && FAILED(bindings.SetFVF(0x112)))) return false;
             skinActive=skin;
         }
         const auto &draw = cmd->draw;
         const float material[] = {cmd->cut,cmd->terrain ? -1.f : 1.f,0,0};
-        if (skin && (FAILED(d->SetVertexDeclaration(cmd->declaration)) ||
-                      FAILED(d->SetVertexShaderConstantF(0,cmd->pose.get(),84)))) return false;
+        if (skin && !bindings.skin(cmd->declaration,cmd->pose)) return false;
         // Avoid a view-space round trip for rigid casters. With kilometer-scale
         // map coordinates even tiny camera rotations used to move cutout edges.
         if (!skin) {
@@ -512,6 +517,13 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor, bool complete) {
                     for (int k=0; k<4; ++k) v += cmd->world.m[j][k]*map.worldRows[i][k];
                     cmd->placement[i][j] = float(v);
                 }
+            // Keep the command in the ordered history and in the caster
+            // budget. Only avoid GPU submission for this light projection.
+            if (staticShadows_.enabled && !cmd->terrain && bounds.reject(*cmd)) {
+                if (actor) --stats.animated;
+                else --stats.rigid;
+                continue;
+            }
         }
         if (FAILED(bindings.SetVertexShaderConstantF(84,cmd->placement[0],skin ? 4 : 3)) ||
             FAILED(bindings.SetPixelShaderConstantF(0,material,1)) || FAILED(bindings.SetTexture(0,cmd->art)) ||

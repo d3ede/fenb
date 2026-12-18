@@ -472,7 +472,6 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         effects_->sceneFX().captureScenery(settings, particle.buffered, drawFVF_);
-    performance::EffectReads::invalidate();
     if (!lost_ && settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_ &&
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {

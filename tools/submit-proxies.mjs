@@ -27,13 +27,25 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     const name=method[1],args=method[2].split(',').map(p=>p.match(/(\w+)$/)?.[1]);
     let pre='performance::Submission::barrier(); ';
     if(name==='AddRef')return line;
+    // The effect snapshot contains no resources, world matrix across draws,
+    // stream bindings or shader constants. Unknown calls always terminate it.
+    let boundary='performance::EffectReads::barrier(); ';
+    if(dev){
+        if(name in draw || ['DrawIndexedPrimitiveUP','SetTexture','SetStreamSource',
+             'SetIndices','SetVertexShaderConstantF','SetPixelShaderConstantF'].includes(name))boundary='';
+        if(name==='SetTransform')boundary='if('+args[0]+'!=D3DTS_WORLD)'+boundary;
+        for(const [setter,invalidator] of Object.entries({
+            SetRenderState:'renderWrite', SetTextureStageState:'stageWrite', SetSamplerState:'samplerWrite'
+        })) if(name===setter)
+            boundary='performance::EffectReads::'+invalidator+'('+args.slice(0,-1).join(',')+'); ';
+    }
     const change=(x,y)=>{
         if(!line.includes(x))throw Error('Missing '+name+' '+x);
         line=line.replace(x,y);touched++;
     };
     if(block&&(name==='Apply'||name==='Capture')){
         touched++;
-        return line.split('noexcept override {')[0]+'noexcept override { return performance::BlockFlow::'+
+        return line.split('noexcept override {')[0]+'noexcept override { '+boundary+'return performance::BlockFlow::'+
             name.toLowerCase()+'(RuntimeFor(owner_),real_,shadow_); }';
     }
     if(type==='IDirect3DIndexBuffer9'&&name==='Lock'){
@@ -99,7 +111,7 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     if(dev&&!['SetRenderState','SetTextureStageState','SetSamplerState','BeginStateBlock','EndStateBlock'].includes(name))
         pre='if(runtime_->recordingCommands())++performance::RecordedStates::otherCommands; '+pre;
     pre='if(performance::MaterialStates::pendingRestore)performance::BlockFlow::settle(); '+pre;
-    return line.replace('noexcept override { ','noexcept override { '+pre);
+    return line.replace('noexcept override { ','noexcept override { '+boundary+pre);
 }).join('\n');
 if(touched!==50)throw Error('Unexpected forwarding surface '+touched);
 fs.writeFileSync(output,'#include "performance/submission_blocks.hpp"\n'+file);

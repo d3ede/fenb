@@ -7,6 +7,7 @@
 #include "settings.hpp"
 #include "draw_call.hpp"
 #include <bcrypt.h>
+#include <memory_resource>
 #include "scene_tags.hpp"
 #include "smaa.hpp"
 #include "puddles.hpp"
@@ -38,6 +39,13 @@ class SceneFX {
         }
     };
     IDirect3DDevice9 *device_;
+    // Recycle storage only. Commands release their COM references as before.
+    // The pool outlives every queue and retained scenery entry on this device.
+    std::pmr::unsynchronized_pool_resource commandPool_{{128, 2048}};
+    template<class T> std::shared_ptr<T> command(bool pool) {
+        if (!pool) return std::make_shared<T>();
+        return std::allocate_shared<T>(std::pmr::polymorphic_allocator<T>(&commandPool_));
+    }
 #ifdef FENB_DIAGNOSTICS
     PipelineProbe *probe_ = nullptr;
 #endif
@@ -58,13 +66,19 @@ class SceneFX {
         Com<IDirect3DIndexBuffer9> indices;
         Com<IDirect3DBaseTexture9> art;
         Com<IDirect3DVertexDeclaration9> declaration;
-        std::unique_ptr<float[]> pose;
+        const float *pose = nullptr;
         D3DMATRIX world{};
         float placement[4][4]{};
         SurfaceDraw draw;
         UINT offset = 0, stride = 0;
         float cut = 0;
         bool terrain = false, cacheable = false, actorOnly = false;
+    };
+    // Keep an animated draw and its palette in a single allocation. Rigid
+    // geometry never pays for bone storage. The captured data stays immutable.
+    struct SkinCommand : ShadowCommand {
+        float matrices[84 * 4];
+        SkinCommand() noexcept {}
     };
     struct ShadowMap {
         Target target;
@@ -127,7 +141,7 @@ class SceneFX {
         UINT offset=0, stride=0;
         bool blend=false;
     };
-    std::vector<std::unique_ptr<SurfaceCommand>> surfaceCommands_;
+    std::vector<std::shared_ptr<SurfaceCommand>> surfaceCommands_;
     // Rigid meshes are replayed before the next resource write, like the paving mask.
     struct MirrorDraw {
         Com<IDirect3DVertexBuffer9> vertices;

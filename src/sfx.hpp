@@ -1,4 +1,5 @@
 #pragma once
+#include "performance/effect_reads.hpp"
 #include "settings.hpp"
 #include "character_light.hpp"
 #include "scene_tags.hpp"
@@ -381,15 +382,16 @@ class SfxFX {
                CharacterLight *light=nullptr) {
         if ((!s.sfx && !(s.waterActive() && s.wakeStrength() > 0 && waterVisible)) || !camera_ || active_ || captured_)
             return false;
+        const performance::EffectReads::Input inputState(device_);
         DWORD fvf = 0, z = 0, write = 0, blend = 0, src = 0, dst = 0, lit = 0, test = 0, stage1 = 0,
               coord = 0, transform = 0;
-        device_->GetFVF(&fvf);
+        inputState.GetFVF(&fvf);
         if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZ || ((fvf & D3DFVF_TEXCOUNT_MASK) != D3DFVF_TEX1))
             return false;
-        device_->GetRenderState(D3DRS_ZWRITEENABLE, &write);
-        device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-        device_->GetRenderState(D3DRS_LIGHTING, &lit);
-        device_->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
+        inputState.GetRenderState(D3DRS_ZWRITEENABLE, &write);
+        inputState.GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+        inputState.GetRenderState(D3DRS_LIGHTING, &lit);
+        inputState.GetRenderState(D3DRS_ALPHATESTENABLE, &test);
         if(write||!blend||lit||test)return false;
         Com<IDirect3DBaseTexture9> base;
         if(FAILED(device_->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
@@ -397,15 +399,15 @@ class SfxFX {
         const unsigned material=classify(texture);
         unsigned kind=material == 9 ? 1 : material == 10 ? 8 : material;
         if(!kind||(!s.sfx&&kind!=3))return false;
-        device_->GetRenderState(D3DRS_ZENABLE, &z);
-        device_->GetRenderState(D3DRS_SRCBLEND, &src);
-        device_->GetRenderState(D3DRS_DESTBLEND, &dst);
+        inputState.GetRenderState(D3DRS_ZENABLE, &z);
+        inputState.GetRenderState(D3DRS_SRCBLEND, &src);
+        inputState.GetRenderState(D3DRS_DESTBLEND, &dst);
         if ((!z&&kind!=5)||(src != D3DBLEND_SRCALPHA && src != D3DBLEND_ONE) ||
             (dst != D3DBLEND_ONE && !(dst == D3DBLEND_INVSRCALPHA && src == D3DBLEND_SRCALPHA)))
             return false;
         DWORD blendOp = 0, separate = 0;
-        device_->GetRenderState(D3DRS_BLENDOP, &blendOp);
-        device_->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &separate);
+        inputState.GetRenderState(D3DRS_BLENDOP, &blendOp);
+        inputState.GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, &separate);
         // The native watercircle is a flat, non-indexed, four-vertex XYZ/UV
         // fan. Its fade stage can vary. The shared archer art is not enough.
         const bool ringFan = kind == 3 && waterVisible && s.waterV2 && !s.iceWater && canSnapshot &&
@@ -415,20 +417,20 @@ class SfxFX {
         if (blendOp != D3DBLENDOP_ADD || (separate && !ringFan))
             return false;
         Com<IDirect3DPixelShader9> original;
-        device_->GetPixelShader(original.out());
+        inputState.GetPixelShader(original.out());
         if (original.p)
             return false;
         Com<IDirect3DVertexShader9> originalVertex;
-        device_->GetVertexShader(originalVertex.out());
+        inputState.GetVertexShader(originalVertex.out());
         if (originalVertex.p)
             return false;
         D3DMATRIX world{}, view{}, projection{}, uv{};
         D3DVIEWPORT9 vp{};
-        device_->GetTransform(D3DTS_WORLD, &world);
-        device_->GetTransform(D3DTS_VIEW, &view);
-        device_->GetTransform(D3DTS_PROJECTION, &projection);
-        device_->GetTransform(D3DTS_TEXTURE0, &uv);
-        device_->GetViewport(&vp);
+        inputState.GetTransform(D3DTS_WORLD, &world);
+        inputState.GetTransform(D3DTS_VIEW, &view);
+        inputState.GetTransform(D3DTS_PROJECTION, &projection);
+        inputState.GetTransform(D3DTS_TEXTURE0, &uv);
+        inputState.GetViewport(&vp);
         const bool waterFan = ringFan && std::abs(world._12) < .001f && std::abs(world._22) < .001f &&
                               std::abs(world._32) > .01f && std::abs(world._31) < .001f &&
                               std::abs(world._33) < .001f;
@@ -445,9 +447,9 @@ class SfxFX {
                 if (r < 3 && c < 3 && std::abs(view.m[r][c] - view_.m[r][c]) > .00001f)
                     return false;
             }
-        device_->GetTextureStageState(1, D3DTSS_COLOROP, &stage1);
-        device_->GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coord);
-        device_->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
+        inputState.GetTextureStageState(1, D3DTSS_COLOROP, &stage1);
+        inputState.GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coord);
+        inputState.GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
         if (!waterFan && (stage1 != D3DTOP_DISABLE || coord ||
             (transform != D3DTTFF_DISABLE && transform != D3DTTFF_COUNT2)))
             return false;
@@ -455,14 +457,14 @@ class SfxFX {
         const D3DTEXTURESTAGESTATETYPE keys[] = {D3DTSS_COLOROP, D3DTSS_COLORARG1, D3DTSS_COLORARG2,
                                                  D3DTSS_ALPHAOP, D3DTSS_ALPHAARG1, D3DTSS_ALPHAARG2};
         for (int i = 0; i < 6; ++i)
-            device_->GetTextureStageState(0, keys[i], operations + i);
+            inputState.GetTextureStageState(0, keys[i], operations + i);
         if (!waterFan && (operations[0] < D3DTOP_SELECTARG1 || operations[0] > D3DTOP_ADD || operations[3] > D3DTOP_ADD))
             return false;
         for (int i : {1, 2, 4, 5})
             if (!waterFan && (((operations[i] & 15) > 3 && (operations[i] & 15) != 6) || operations[i] > 63))
                 return false;
-        device_->GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
-        device_->GetTextureStageState(0, D3DTSS_CONSTANT, &constant);
+        inputState.GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
+        inputState.GetTextureStageState(0, D3DTSS_CONSTANT, &constant);
         float scale = std::sqrt(world._11 * world._11 + world._12 * world._12 + world._13 * world._13);
         bool wake = waterFan || (kind == 3 && waterVisible && fvf == 0x102 && std::abs(world._22) < .001f &&
                     std::abs(world._32) > .01f && src == D3DBLEND_SRCALPHA && dst == D3DBLEND_ONE &&
@@ -484,7 +486,7 @@ class SfxFX {
             return false;
         auto worldView = multiply(world, view), clip = multiply(worldView, projection);
         DWORD range = 0;
-        device_->GetRenderState(D3DRS_RANGEFOGENABLE, &range);
+        inputState.GetRenderState(D3DRS_RANGEFOGENABLE, &range);
         float layout[] = {fvf & D3DFVF_DIFFUSE ? 1.f : 0.f, transform ? 1.f : 0.f, range ? 1.f : 0.f, 0};
         float c[11][4]{};
         c[0][0] = s.sfxIntensity;
@@ -530,14 +532,14 @@ class SfxFX {
         if (kind == 7)
             c[7][3] = float(GetTickCount64() % 120000) * (6.28318530718f / 120000);
         DWORD fog = 0, mode = 0, packed = 0, start = 0, end = 0, density = 0;
-        device_->GetRenderState(D3DRS_FOGENABLE, &fog);
-        device_->GetRenderState(D3DRS_FOGTABLEMODE, &mode);
+        inputState.GetRenderState(D3DRS_FOGENABLE, &fog);
+        inputState.GetRenderState(D3DRS_FOGTABLEMODE, &mode);
         if (!mode)
-            device_->GetRenderState(D3DRS_FOGVERTEXMODE, &mode);
-        device_->GetRenderState(D3DRS_FOGCOLOR, &packed);
-        device_->GetRenderState(D3DRS_FOGSTART, &start);
-        device_->GetRenderState(D3DRS_FOGEND, &end);
-        device_->GetRenderState(D3DRS_FOGDENSITY, &density);
+            inputState.GetRenderState(D3DRS_FOGVERTEXMODE, &mode);
+        inputState.GetRenderState(D3DRS_FOGCOLOR, &packed);
+        inputState.GetRenderState(D3DRS_FOGSTART, &start);
+        inputState.GetRenderState(D3DRS_FOGEND, &end);
+        inputState.GetRenderState(D3DRS_FOGDENSITY, &density);
         rgba(packed, c[8]);
         c[9][0] = fog && mode ? 1.f : 0.f;
         c[9][1] = float(mode);
@@ -571,6 +573,7 @@ class SfxFX {
             c[0][3]=0;
             spray_=canSnapshot;
         }
+        performance::EffectReads::invalidate();
         device_->SetVertexShader(vertexShader);
         device_->SetPixelShader(shader);
 #ifdef FENB_ENGINE_OPTIMIZATIONS

@@ -166,8 +166,8 @@ class Runtime {
     }
     bool shareEffectReads() const {
         return settings.enabled && canStreamParticleFan() && !hudStarted_ && !compare &&
-               shaderKnown_ && !vertexShaderActive_ && fvfKnown_ &&
-               (drawFVF_==0x112 || drawFVF_==0x212);
+               shaderKnown_ && (vertexShaderActive_ ? settings.shadowsActive() :
+                   (fvfKnown_ && (drawFVF_==0x112 || drawFVF_==0x212 || drawFVF_==0x142 || drawFVF_==0x102)));
     }
     void targetCleared(DWORD flags, DWORD rectangles);
     void environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count);

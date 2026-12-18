@@ -2,6 +2,7 @@
 // shadow pass independently of D3D9 image comparisons.
 #include "../src/performance/shadow_reuse.hpp"
 #include "../src/performance/effect_buffers.hpp"
+#include "../src/performance/shadow_bounds.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -129,5 +130,29 @@ int main() {
     assert(!write.touches(queue));
     queue.push_back(nullptr);
     assert(write.touches(queue));
+    grass_bounds::Bounds bounds(32, 162);
+    bounds.boxes[0] = {{-.25f,-.5f,-.75f},{.5f,.5f,.75f},true};
+    bounds.boxes[1] = {{-3,-.25f,0},{.5f,.25f,1},true};
+    float rows[4][4] = {{1,0,0,2},{0,1,0,0}};
+    SurfaceDraw patch{D3DPT_TRIANGLELIST,0,2,0,81,0,true};
+    auto outside = [&] {return performance::ShadowBounds::outside(bounds,0,32,patch,rows);};
+    assert(outside());
+    rows[0][3] = 1.25f;
+    assert(!outside());
+    rows[0][3] = 2;
+    patch.vertices = 82;
+    assert(!outside()); // the second block reaches back inside the projection
+    rows[1][3] = -3;
+    assert(outside());
+    bounds.boxes[1].valid = false;
+    assert(!outside());
+    patch.baseVertex = -1;
+    assert(!outside());
+    patch.baseVertex = 0;
+    patch.vertices = 81;
+    assert(!performance::ShadowBounds::outside(bounds,1,32,patch,rows));
+    assert(!performance::ShadowBounds::outside(bounds,0,40,patch,rows));
+    patch.indexed = false;
+    assert(!outside());
     puts("PASS effects: shadow order, movement, revision, LOD, partial passes, failure, bounds and aliases");
 }

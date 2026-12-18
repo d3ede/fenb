@@ -1,4 +1,5 @@
 #pragma once
+#include "performance/effect_reads.hpp"
 #include "settings.hpp"
 #include "scene_tags.hpp"
 #include "performance/engine_switch.hpp"
@@ -116,8 +117,9 @@ public:
         const bool relief = s.materials && s.materialStrength > 0;
         const bool winterEnabled = flaris && (s.winterGround || s.winterProps);
         if(active_||!s.enabled||(!relief&&!winterEnabled))return false;
+        const performance::EffectReads::Input inputState(device_);
         DWORD fvf=0,z=0,write=0,test=0,blend=0,src=0,dst=0,specular=0;
-        if(FAILED(device_->GetFVF(&fvf))||(fvf!=0x112&&fvf!=0x212))return false;
+        if(FAILED(inputState.GetFVF(&fvf))||(fvf!=0x112&&fvf!=0x212))return false;
         Com<IDirect3DBaseTexture9> base;
         if(FAILED(device_->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
         auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
@@ -129,17 +131,17 @@ public:
                         (floor?s.winterGround:s.winterProps);
         if(!snow&&(!relief||!kind))return false;
         Com<IDirect3DVertexShader9> vs;Com<IDirect3DPixelShader9> ps;
-        device_->GetVertexShader(vs.out());device_->GetPixelShader(ps.out());
+        inputState.GetVertexShader(vs.out());inputState.GetPixelShader(ps.out());
         if(vs.p||ps.p)return false;
-        device_->GetRenderState(D3DRS_ZENABLE,&z);device_->GetRenderState(D3DRS_ZWRITEENABLE,&write);
-        device_->GetRenderState(D3DRS_ALPHATESTENABLE,&test);device_->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
-        device_->GetRenderState(D3DRS_SRCBLEND,&src);device_->GetRenderState(D3DRS_DESTBLEND,&dst);
-        device_->GetRenderState(D3DRS_SPECULARENABLE,&specular);
-        DWORD clipPlanes=0;device_->GetRenderState(D3DRS_CLIPPLANEENABLE,&clipPlanes);
+        inputState.GetRenderState(D3DRS_ZENABLE,&z);inputState.GetRenderState(D3DRS_ZWRITEENABLE,&write);
+        inputState.GetRenderState(D3DRS_ALPHATESTENABLE,&test);inputState.GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
+        inputState.GetRenderState(D3DRS_SRCBLEND,&src);inputState.GetRenderState(D3DRS_DESTBLEND,&dst);
+        inputState.GetRenderState(D3DRS_SPECULARENABLE,&specular);
+        DWORD clipPlanes=0;inputState.GetRenderState(D3DRS_CLIPPLANEENABLE,&clipPlanes);
         if(clipPlanes||!z||(!snow&&((!write&&kind!=7)||(test&&kind!=6&&kind!=7)))||specular||
            (blend&&((!snow&&fvf!=0x212&&kind!=7)||src!=D3DBLEND_SRCALPHA||dst!=D3DBLEND_INVSRCALPHA)))return false;
         D3DMATRIX view{},projection{};
-        if(FAILED(device_->GetTransform(D3DTS_VIEW,&view))||FAILED(device_->GetTransform(D3DTS_PROJECTION,&projection))||
+        if(FAILED(inputState.GetTransform(D3DTS_VIEW,&view))||FAILED(inputState.GetTransform(D3DTS_PROJECTION,&projection))||
            std::abs(projection._34)<.00001f||std::abs(projection._44)>.00001f)return false;
         float p[PixelConstants][4]{};
         const D3DTEXTURESTAGESTATETYPE keys[]={D3DTSS_COLOROP,D3DTSS_COLORARG1,D3DTSS_COLORARG2,D3DTSS_ALPHAOP,D3DTSS_ALPHAARG1,D3DTSS_ALPHAARG2};
@@ -157,16 +159,16 @@ public:
         for(DWORD stage=0;stage<3;++stage) {
             DWORD values[6]{},coord=0,transform=0,constant=0;
             if (compact && stopped) {p[stage==2?14:2+stage*2][0]=float(D3DTOP_DISABLE);continue;}
-            device_->GetTextureStageState(stage,keys[0],values);
+            inputState.GetTextureStageState(stage,keys[0],values);
             if (!compact || values[0]!=D3DTOP_DISABLE)
-                for(int k=1;k<6;++k)device_->GetTextureStageState(stage,keys[k],values+k);
+                for(int k=1;k<6;++k)inputState.GetTextureStageState(stage,keys[k],values+k);
             if(stopped)values[0]=D3DTOP_DISABLE;
             stopped|=values[0]==D3DTOP_DISABLE;
             if(!stage&&stopped)return false;
             if(values[0]!=D3DTOP_DISABLE) {
                 if(values[0]<D3DTOP_SELECTARG1||values[0]>D3DTOP_ADD||values[3]>D3DTOP_ADD)return false;
                 for(int k:{1,2,4,5})if(((values[k]&15)>3&&(values[k]&15)!=6)||values[k]>63)return false;
-                DWORD result=0;device_->GetTextureStageState(stage,D3DTSS_RESULTARG,&result);
+                DWORD result=0;inputState.GetTextureStageState(stage,D3DTSS_RESULTARG,&result);
                 if(result!=D3DTA_CURRENT)return false;
             }
             // Static props can pass CURRENT through stage 1 with an unused UV
@@ -174,8 +176,8 @@ public:
             const bool samples=!stopped&&(!stage||readsTexture(values[0],values[1],values[2])||
                                           readsTexture(values[3],values[4],values[5]));
             if(samples){
-                device_->GetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,&coord);
-                device_->GetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,&transform);
+                inputState.GetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,&coord);
+                inputState.GetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,&transform);
             }
             const bool generated=stage==2&&(coord&0xffff0000)==D3DTSS_TCI_CAMERASPACEPOSITION;
             if(!generated&&(coord>1||(coord==1&&fvf!=0x212)))return false;
@@ -196,24 +198,24 @@ public:
             }
             if(stage==2) {
                 p[15][3]=(transform&D3DTTFF_PROJECTED)?float(transform&7):0;
-                if(!stopped){DWORD next=0;device_->GetTextureStageState(3,D3DTSS_COLOROP,&next);if(next!=D3DTOP_DISABLE)return false;}
+                if(!stopped){DWORD next=0;inputState.GetTextureStageState(3,D3DTSS_COLOROP,&next);if(next!=D3DTOP_DISABLE)return false;}
             }
-            device_->GetTextureStageState(stage,D3DTSS_CONSTANT,&constant);rgba(constant,p[stage==2?16:7+stage]);
+            inputState.GetTextureStageState(stage,D3DTSS_CONSTANT,&constant);rgba(constant,p[stage==2?16:7+stage]);
         }
-        DWORD factor=0;device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor);rgba(factor,p[6]);
+        DWORD factor=0;inputState.GetRenderState(D3DRS_TEXTUREFACTOR,&factor);rgba(factor,p[6]);
         // The snow shader replaces c11 and c12 with inverse view rows.
         if (!compact || !snow) for(DWORD index=0;index<8;++index) {
             BOOL enabled=FALSE;D3DLIGHT9 light{};
-            if(FAILED(device_->GetLightEnable(index,&enabled))||!enabled||FAILED(device_->GetLight(index,&light))||light.Type!=D3DLIGHT_DIRECTIONAL)continue;
+            if(FAILED(inputState.GetLightEnable(index,&enabled))||!enabled||FAILED(inputState.GetLight(index,&light))||light.Type!=D3DLIGHT_DIRECTIONAL)continue;
             for(int axis=0;axis<3;++axis)p[11][axis]=-light.Direction.x*view.m[0][axis]-light.Direction.y*view.m[1][axis]-light.Direction.z*view.m[2][axis];
             memcpy(p[12],&light.Diffuse,sizeof(float)*3);break;
         }
         DWORD fog=0,vertexFog=0,tableFog=0,rangeFog=0,color=0;
-        device_->GetRenderState(D3DRS_FOGENABLE,&fog);device_->GetRenderState(D3DRS_FOGVERTEXMODE,&vertexFog);
-        device_->GetRenderState(D3DRS_FOGTABLEMODE,&tableFog);device_->GetRenderState(D3DRS_RANGEFOGENABLE,&rangeFog);
-        device_->GetRenderState(D3DRS_FOGCOLOR,&color);rgba(color,p[9]);
+        inputState.GetRenderState(D3DRS_FOGENABLE,&fog);inputState.GetRenderState(D3DRS_FOGVERTEXMODE,&vertexFog);
+        inputState.GetRenderState(D3DRS_FOGTABLEMODE,&tableFog);inputState.GetRenderState(D3DRS_RANGEFOGENABLE,&rangeFog);
+        inputState.GetRenderState(D3DRS_FOGCOLOR,&color);rgba(color,p[9]);
         const D3DRENDERSTATETYPE fogKeys[]={D3DRS_FOGDENSITY,D3DRS_FOGSTART,D3DRS_FOGEND};
-        for(int i=0;i<3;++i){DWORD bits=0;device_->GetRenderState(fogKeys[i],&bits);memcpy(&p[10][i+1],&bits,4);}
+        for(int i=0;i<3;++i){DWORD bits=0;inputState.GetRenderState(fogKeys[i],&bits);memcpy(&p[10][i+1],&bits,4);}
         p[10][0]=fog?float(tableFog?tableFog:vertexFog)*(rangeFog&&!tableFog?-1.f:1.f):0;
         D3DSURFACE_DESC desc{};texture->GetLevelDesc(0,&desc);
         p[0][0]=s.materialStrength;p[0][1]=s.materialRelief;p[0][2]=s.materialGlints;p[0][3]=s.materialSnow;
@@ -246,19 +248,20 @@ public:
         if(!shader.p&&FAILED(device_->CreatePixelShader(snow?ShaderMaterialWinterPS:kind==7?ShaderMaterialSnowPS:
                                                          barkMips?ShaderMaterialBarkPS:ShaderMaterialPS,shader.out())))return false;
         if(FAILED(device_->GetPixelShaderConstantF(0,savedPixel_[0],PixelConstants))||
-           FAILED(device_->GetRenderState(D3DRS_FOGENABLE,&savedFog_)))return false;
+           FAILED(inputState.GetRenderState(D3DRS_FOGENABLE,&savedFog_)))return false;
         for(int index=0;index<2;++index) {
             auto &saved=savedCoordinates_[index];const DWORD stage=3+index;
-            if(FAILED(device_->GetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,&saved.index))||
-               FAILED(device_->GetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,&saved.transform))||
-               FAILED(device_->GetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&saved.matrix))||
-               FAILED(device_->GetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP3+index),&saved.wrap)))return false;
+            if(FAILED(inputState.GetTextureStageState(stage,D3DTSS_TEXCOORDINDEX,&saved.index))||
+               FAILED(inputState.GetTextureStageState(stage,D3DTSS_TEXTURETRANSFORMFLAGS,&saved.transform))||
+               FAILED(inputState.GetTransform(D3DTRANSFORMSTATETYPE(D3DTS_TEXTURE0+stage),&saved.matrix))||
+               FAILED(inputState.GetRenderState(D3DRENDERSTATETYPE(D3DRS_WRAP3+index),&saved.wrap)))return false;
         }
         if(FAILED(device_->GetTexture(3,savedDetail_.out())))return false;
         if(detailed) {
             for(size_t i=0;i<std::size(DetailStates);++i)
-                if(FAILED(device_->GetSamplerState(3,DetailStates[i],savedSampler_+i))){savedDetail_.out();return false;}
+                if(FAILED(inputState.GetSamplerState(3,DetailStates[i],savedSampler_+i))){savedDetail_.out();return false;}
         }
+        performance::EffectReads::invalidate();
         active_=true;
         detailMask_=coordinateMask_=0;
         changedFog_=!compact || savedFog_!=FALSE;
@@ -269,8 +272,8 @@ public:
         if(changedTexture_ && FAILED(device_->SetTexture(3,detail))){end();return false;}
         if(detailed) {
             DWORD artSrgb=FALSE,addressU=D3DTADDRESS_WRAP,addressV=D3DTADDRESS_WRAP;
-            if(barkMips){device_->GetSamplerState(0,D3DSAMP_SRGBTEXTURE,&artSrgb);
-                device_->GetSamplerState(0,D3DSAMP_ADDRESSU,&addressU);device_->GetSamplerState(0,D3DSAMP_ADDRESSV,&addressV);}
+            if(barkMips){inputState.GetSamplerState(0,D3DSAMP_SRGBTEXTURE,&artSrgb);
+                inputState.GetSamplerState(0,D3DSAMP_ADDRESSU,&addressU);inputState.GetSamplerState(0,D3DSAMP_ADDRESSV,&addressV);}
             const DWORD values[]={addressU,addressV,D3DTEXF_LINEAR,D3DTEXF_LINEAR,D3DTEXF_LINEAR,artSrgb,0,0};
             for(size_t i=0;i<std::size(DetailStates);++i) {
                 if (compact && savedSampler_[i]==values[i])continue;

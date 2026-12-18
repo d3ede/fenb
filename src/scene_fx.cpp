@@ -3,6 +3,7 @@
 #include "terrain_capture.hpp"
 #include "sky_cycle.hpp"
 #include "grass_bounds.hpp"
+#include "performance/shadow_bounds.hpp"
 #include <generated/scene_shaders.hpp>
 #include <generated/shadow_shaders.hpp>
 #include "generated/terrain_cloud_art.hpp"
@@ -177,6 +178,7 @@ void SceneFX::invalidate() {
     riverLayerVS_.out();
     mirrorVS_.out(); mirrorPS_.out(); mirrorPlanePS_.out();
     surfaceCommands_.clear();
+    commandPool_.release();
     surfaceMask_.clear(); surfaceMaskDepth_.out(); surfaceOutput_.clear();
     surfaceVS_.out(); surfaceMaskPS_.out(); surfacePS_.out(); surfaceResolvePS_.out(); puddleRipplePS_.out();
     smaa_.invalidate();
@@ -939,6 +941,7 @@ void SceneFX::beginFlare(const Settings &s) {
     auto guard = std::make_unique<StateGuard>(device_);
     if (!guard->valid())
         return;
+    performance::EffectReads::invalidate();
     skyState_ = std::move(guard);
     if (overcast || (disc && dynamicSky_)) {
         device_->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
@@ -1398,10 +1401,10 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         if (!bank ||
             FAILED(inputState.GetRenderState(D3DRS_SRCBLEND, &src)) || src != D3DBLEND_SRCALPHA ||
             FAILED(inputState.GetRenderState(D3DRS_DESTBLEND, &dst)) || dst != D3DBLEND_INVSRCALPHA ||
-            FAILED(device_->GetTextureStageState(1, D3DTSS_ALPHAOP, &op))) return;
+            FAILED(inputState.GetTextureStageState(1, D3DTSS_ALPHAOP, &op))) return;
         if (op != D3DTOP_DISABLE) {
             if (op != D3DTOP_SELECTARG1 && op != D3DTOP_SELECTARG2) return;
-            if (FAILED(device_->GetTextureStageState(1, op == D3DTOP_SELECTARG1 ? D3DTSS_ALPHAARG1 :
+            if (FAILED(inputState.GetTextureStageState(1, op == D3DTOP_SELECTARG1 ? D3DTSS_ALPHAARG1 :
                                                     D3DTSS_ALPHAARG2, &arg))) return;
             if (arg != D3DTA_CURRENT && arg != D3DTA_TEXTURE) return;
             maskedTerrain = arg == D3DTA_TEXTURE;
@@ -1423,7 +1426,7 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         FAILED(static_cast<IDirect3DTexture9 *>(art)->GetLevelDesc(0, &info)) ||
         (info.Usage & D3DUSAGE_RENDERTARGET)) return;
     if (!terrain_capture::compatible(view,projection,view_,projection_)) return;
-    auto cmd = std::make_shared<MirrorDraw>();
+    auto cmd = command<MirrorDraw>(performance::EffectReads::enabled(device_));
     if (maskedTerrain) {
         DWORD coord = 0, transform = 0;
         if (FAILED(device_->GetTextureStageState(1, D3DTSS_TEXCOORDINDEX, &coord)) || coord != 1 ||
@@ -1456,8 +1459,8 @@ void SceneFX::captureMirror(SurfaceDraw draw, IDirect3DBaseTexture9 *art, float 
         light[0][0] = mat.Emissive.r + mat.Ambient.r * ((ambient >> 16) & 255) / 255.f;
         light[0][1] = mat.Emissive.g + mat.Ambient.g * ((ambient >> 8) & 255) / 255.f;
         light[0][2] = mat.Emissive.b + mat.Ambient.b * (ambient & 255) / 255.f;
-        if (SUCCEEDED(device_->GetLightEnable(0, &enabled)) && enabled &&
-            SUCCEEDED(device_->GetLight(0, &sun)) && sun.Type == D3DLIGHT_DIRECTIONAL) {
+        if (SUCCEEDED(inputState.GetLightEnable(0, &enabled)) && enabled &&
+            SUCCEEDED(inputState.GetLight(0, &sun)) && sun.Type == D3DLIGHT_DIRECTIONAL) {
             light[1][0] = mat.Diffuse.r * sun.Diffuse.r;
             light[1][1] = mat.Diffuse.g * sun.Diffuse.g;
             light[1][2] = mat.Diffuse.b * sun.Diffuse.b;
@@ -1596,8 +1599,8 @@ bool SceneFX::replayMirror(bool river) {
         if (overlay && FAILED(bindings.SetTexture(1, cmd->terrainMask))) return false;
         bindings.SetRenderState(D3DRS_CULLMODE, cmd->cull == D3DCULL_CW ? D3DCULL_CCW :
                                 cmd->cull == D3DCULL_CCW ? D3DCULL_CW : D3DCULL_NONE);
-        device_->SetVertexShaderConstantF(0, &cmd->world.m[0][0], 4);
-        device_->SetVertexShaderConstantF(4, &cmd->view.m[0][0], 4);
+        if (FAILED(bindings.SetVertexShaderConstantF(0, &cmd->world.m[0][0], 4)) ||
+            FAILED(bindings.mirrorView(&cmd->view.m[0][0]))) return false;
         bindings.SetPixelShaderConstantF(0, cmd->lighting[0], 3);
         if (FAILED(bindings.SetTexture(0, cmd->art)) ||
             FAILED(bindings.SetStreamSource(0, cmd->vertices, cmd->offset, cmd->stride))) return false;
@@ -1669,10 +1672,9 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     }
     if((!surfaceVS_.p && FAILED(device_->CreateVertexShader(ShaderSurfaceVS,surfaceVS_.out()))) ||
        (!surfaceMaskPS_.p && FAILED(device_->CreatePixelShader(ShaderSurfaceMaskPS,surfaceMaskPS_.out())))) return;
-    Com<IDirect3DSurface9> target;
     D3DSURFACE_DESC desc{};
     D3DVIEWPORT9 vp{};
-    if(FAILED(device_->GetRenderTarget(0,target.out())) || FAILED(target->GetDesc(&desc)) ||
+    if(FAILED(inputState.GetOutput(&desc)) ||
        FAILED(inputState.GetViewport(&vp)) || vp.X!=viewport_.X || vp.Y!=viewport_.Y ||
        vp.Width!=viewport_.Width || vp.Height!=viewport_.Height) return;
     if (surfaceMask_.width != desc.Width || surfaceMask_.height != desc.Height) {
@@ -1680,7 +1682,7 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
         surfaceMaskNeedsClear_ = true;
     }
     if (!surfaceMask_.make(device_,desc.Width,desc.Height,D3DFMT_A32B32G32R32F)) return;
-    auto command=std::make_unique<SurfaceCommand>();
+    auto command=this->command<SurfaceCommand>(performance::EffectReads::enabled(device_));
     command->draw=geometry; command->fvf=fvf; command->blend=blend!=0;
     memcpy(command->matrices,matrices,sizeof(matrices));
     float material[]={kind>=4?0.f:kind>=2?.8f:kind==1?.55f:0.f,kind>=2?.4f:.8f,blendMap?1.f:0.f,bridgeDeck?-1.f:kind==3?1.f:0.f};
@@ -1715,7 +1717,7 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     inputState.GetRenderState(D3DRS_CULLMODE,&command->cull);
     const D3DSAMPLERSTATETYPE samplerKeys[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY};
     for(DWORD sampler=0;sampler<2;++sampler)for(int i=0;i<6;++i)
-        device_->GetSamplerState(sampler,samplerKeys[i],&command->samplers[sampler][i]);
+        inputState.GetSamplerState(sampler,samplerKeys[i],&command->samplers[sampler][i]);
     D3DSURFACE_DESC coverage{};
     const bool stableCoverage=!command->blendMap.p || (command->blendMap->GetType()==D3DRTYPE_TEXTURE &&
         SUCCEEDED(static_cast<IDirect3DTexture9*>(command->blendMap.p)->GetLevelDesc(0,&coverage)) &&
@@ -1788,10 +1790,10 @@ void SceneFX::applySurface(const SurfaceCommand &command,performance::EffectRepl
     bindings.SetFVF(command.fvf);
     bindings.SetTexture(0,command.art);bindings.SetTexture(1,command.blendMap);
     bindings.SetVertexShaderConstantF(0,&command.matrices[0].m[0][0],12);
-    device_->SetPixelShaderConstantF(0,command.material,1);
-    device_->SetPixelShaderConstantF(59,command.depth,1);
-    device_->SetPixelShaderConstantF(61,command.puddles,3);
-    device_->SetPixelShaderConstantF(11,command.eye,1);
+    bindings.surfaceConstant<0,0,1>(command.material);
+    bindings.surfaceConstant<59,1,1>(command.depth);
+    bindings.surfaceConstant<61,2,3>(command.puddles);
+    bindings.surfaceConstant<11,3,1>(command.eye);
     bindings.SetRenderState(D3DRS_ALPHABLENDENABLE,command.blend);
     bindings.SetRenderState(D3DRS_CULLMODE,command.cull);
     const D3DSAMPLERSTATETYPE keys[]={D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY};
@@ -1983,8 +1985,8 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
     DWORD lighting = 0, test = 0, transform = 0, coordinate = 0;
     inputState.GetRenderState(D3DRS_LIGHTING, &lighting);
     inputState.GetRenderState(D3DRS_ALPHATESTENABLE, &test);
-    device_->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
-    device_->GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coordinate);
+    inputState.GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &transform);
+    inputState.GetTextureStageState(0, D3DTSS_TEXCOORDINDEX, &coordinate);
     if ((!mask && (lighting || test)) || transform || coordinate)
         return;
     // Captured Flaris windows/signs sometimes retain SELECTARG1(CURRENT) in stage 1.
@@ -1992,17 +1994,17 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
     // this single-texture capture cannot reproduce. Additive ONE ignores native alpha.
     for (DWORD stage = 1; stage < 8; ++stage) {
         DWORD op = 0, argument = 0, alphaOp = 0, alphaArgument = 0;
-        if (FAILED(device_->GetTextureStageState(stage, D3DTSS_COLOROP, &op))) return;
+        if (FAILED(inputState.GetTextureStageState(stage, D3DTSS_COLOROP, &op))) return;
         if (op == D3DTOP_DISABLE) break;
         if ((op != D3DTOP_SELECTARG1 && op != D3DTOP_SELECTARG2) ||
-            FAILED(device_->GetTextureStageState(stage,
+            FAILED(inputState.GetTextureStageState(stage,
                 op == D3DTOP_SELECTARG1 ? D3DTSS_COLORARG1 : D3DTSS_COLORARG2, &argument)) ||
             argument != D3DTA_CURRENT) return;
         if (source == D3DBLEND_ONE) continue;
-        if (FAILED(device_->GetTextureStageState(stage, D3DTSS_ALPHAOP, &alphaOp))) return;
+        if (FAILED(inputState.GetTextureStageState(stage, D3DTSS_ALPHAOP, &alphaOp))) return;
         if (alphaOp == D3DTOP_DISABLE) continue;
         if ((alphaOp != D3DTOP_SELECTARG1 && alphaOp != D3DTOP_SELECTARG2) ||
-            FAILED(device_->GetTextureStageState(stage,
+            FAILED(inputState.GetTextureStageState(stage,
                 alphaOp == D3DTOP_SELECTARG1 ? D3DTSS_ALPHAARG1 : D3DTSS_ALPHAARG2, &alphaArgument)) ||
             alphaArgument != D3DTA_CURRENT) return;
     }
@@ -2010,7 +2012,7 @@ void SceneFX::captureEmitter(const Settings &s, DrawCall draw, UINT primitives) 
     D3DTEXTURESTAGESTATETYPE keys[] = {D3DTSS_COLOROP, D3DTSS_COLORARG1, D3DTSS_COLORARG2,
                                        D3DTSS_ALPHAOP, D3DTSS_ALPHAARG1, D3DTSS_ALPHAARG2};
     for (int i = 0; i < 6; ++i)
-        if (FAILED(device_->GetTextureStageState(0, keys[i], operations + i)))
+        if (FAILED(inputState.GetTextureStageState(0, keys[i], operations + i)))
             return;
     if (mask && lighting) {
         // A dedicated luminous layer is independent of the model's diffuse lighting.
