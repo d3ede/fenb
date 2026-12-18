@@ -147,13 +147,16 @@ def rendering(a, b):
     if visibility and frames:
         keys = ("rigidTested", "rigidBounded", "rigidRejected", "spriteDrawsSaved")
         result["visibilityPerFrame"] = {k: round(n / frames, 2) for k, n in zip(keys, visibility)}
-    obj = delta(OBJECT_OFFSET, 0x314A424F, 30)
+    obj = delta(OBJECT_OFFSET, 0x324A424F, 30)
+    stride = 32 if obj else 1
+    if not obj:
+        obj = delta(OBJECT_OFFSET, 0x314A424F, 30)
     if obj and obj[0]:
         n, total, sorts, before = obj[:4]
         groups = {key: dict(calls=round(obj[4+i]/n, 2), us=round(obj[17+i]/n, 2))
                   for i, key in enumerate(OBJECT_GROUPS)}
         groups["remaining"].pop("calls")
-        result["renderObject"] = dict(samples=n, totalUs=round(total/n, 2), framesWithSort=sorts,
+        result["renderObject"] = dict(samples=n, setterTimingStride=stride, totalUs=round(total/n, 2), framesWithSort=sorts,
                                       beforeFirstSortUs=round(before/sorts, 2) if sorts else None,
                                       exclusive=groups)
     if fans and frames:

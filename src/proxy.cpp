@@ -8,8 +8,8 @@ namespace {
 std::recursive_mutex registryMutex;
 std::unordered_map<IUnknown*, ProxyLife*> byReal;
 std::unordered_map<IUnknown*, ProxyLife*> byWrapper;
-std::atomic<uint64_t> registryGeneration{1};
-thread_local ResourceLookupCache<IUnknown*> resourceCache;
+ResourceEpochs registryGeneration;
+thread_local ResourceLookupCache<IUnknown*,2048> resourceCache;
 }
 ProxyLife* MakeProxy(REFIID, void*, IUnknown*);
 
@@ -19,7 +19,7 @@ ProxyLife::ProxyLife(IUnknown* real, IUnknown* owner) : realBase_(real), owner_(
 void ProxyLife::registerSelf(IUnknown* self) {
     std::lock_guard lock(registryMutex);
     self_ = self; byReal[realBase_] = this; byWrapper[self] = this;
-    registryGeneration.fetch_add(1,std::memory_order_release);
+    registryGeneration.changed(self_);
 }
 ProxyLife::~ProxyLife() {
     // Renderer holds native COM resources. Tear it down BEFORE releasing the native device.
@@ -32,7 +32,7 @@ ULONG ProxyLife::release() {
     auto remaining = --refs_;
     if (remaining) return remaining;
     byReal.erase(realBase_); byWrapper.erase(self_);
-    registryGeneration.fetch_add(1,std::memory_order_release);
+    registryGeneration.changed(self_);
     lock.unlock();
 #ifdef FENB_ENGINE_OPTIMIZATIONS
     if (destroyView_) destroyView_(publicView_);
@@ -53,7 +53,7 @@ IUnknown* UnwrapUnknown(IUnknown* object) {
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Lookup sample;
 #endif
-    if(resourceCache.find(object,registryGeneration.load(std::memory_order_acquire),real)){
+    if(resourceCache.find(object,registryGeneration.read(object),real)){
 #ifdef FENB_FRAME_PROFILE
         sample.hit();
 #endif
@@ -65,7 +65,7 @@ IUnknown* UnwrapUnknown(IUnknown* object) {
 #endif
     auto it = byWrapper.find(object);
     real=it == byWrapper.end() ? object : it->second->realBase_;
-    resourceCache.remember(object,registryGeneration.load(std::memory_order_relaxed),real);
+    resourceCache.remember(object,registryGeneration.read(object),real);
     return real;
 }
 #ifdef FENB_ENGINE_OPTIMIZATIONS
@@ -80,13 +80,13 @@ bool AttachProxyView(IUnknown* inner, IUnknown* view, void (*destroy)(IUnknown*)
 performance::IndexMirror* IndicesFor(IDirect3DIndexBuffer9* wrapper) {
     if(!wrapper)return nullptr;
     static thread_local ResourceLookupCache<performance::IndexMirror*> cache;
-    auto generation=registryGeneration.load(std::memory_order_acquire);
+    auto generation=registryGeneration.read(wrapper);
     performance::IndexMirror* entry=nullptr;
     if(cache.find(wrapper,generation,entry))return entry;
     std::lock_guard lock(registryMutex);
     auto it=byWrapper.find(wrapper);
     entry=it==byWrapper.end()?nullptr:it->second->indexCopy();
-    cache.remember(wrapper,generation,entry);
+    cache.remember(wrapper,registryGeneration.read(wrapper),entry);
     return entry;
 }
 performance::RecordedStates* BlockFor(IUnknown* wrapper) {

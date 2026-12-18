@@ -19,7 +19,7 @@ static_assert(sizeof(PassTotals) == 14 * sizeof(DWORD));
 struct ObjectTotals {
     enum Group { Target, Fan, Rigid, Terrain, Decl, Draw, Transform, Texture, Stream,
                  State, Shader, Constants, Other, Count };
-    DWORD magic = 0x314a424f; // OBJ1
+    DWORD magic = 0x324a424f; // OBJ2: exact counts, sampled setter durations
     DWORD samples=0, us=0, sorts=0, beforeSortUs=0, calls[Count]{}, times[Count]{};
 };
 static_assert(sizeof(ObjectTotals)==31*sizeof(DWORD));
@@ -30,14 +30,14 @@ class PassSampler {
     using O = ObjectTotals;
     O objects;
     LONGLONG objectTicks[O::Count]{};
-    DWORD objectCalls[O::Count]{};
+    DWORD objectCalls[O::Count]{}, measured[O::Count]{};
     bool inside=false;
     static LONGLONG gathered(LONGLONG now) noexcept {
         const auto &t=fphase::timer;
         return t.elapsed[fphase::Gather]+(t.active==fphase::Gather ? now-t.mark : 0);
     }
     void charge(O::Group group, LONGLONG start, LONGLONG end) {
-        ++objectCalls[group];
+        ++measured[group];
         objectTicks[group]+=end-start;
         inside=false;
     }
@@ -49,6 +49,10 @@ class PassSampler {
     template<class F>
     __declspec(noinline) HRESULT timed(O::Group group, F &submit) {
         if (inside || fphase::timer.active!=fphase::Gather) return submit();
+        // A busy RenderObject may have 130k setters. Time one in 32 with
+        // a rotating phase. The draw timers and all call counts stay exact.
+        const auto index=objectCalls[group]++;
+        if ((index & 31u) != ((objects.samples*13u) & 31u)) return submit();
         inside=true;
         const auto start=gathered(fphase::clock());
         const auto hr=submit();
@@ -102,6 +106,7 @@ class PassSampler {
             auto g=group==P::Offscreen ? O::Target : group==P::Fan ? O::Fan :
                    group!=P::Mesh ? O::Draw : fvf==0x112 ? O::Rigid :
                    fvf==0x212 ? O::Terrain : !fvf ? O::Decl : O::Draw;
+            ++objectCalls[g];
             charge(g,start,gathered(end));
         }
         ticks[group] += end - at;
@@ -130,9 +135,10 @@ class PassSampler {
                 }
                 LONGLONG rest=dt;
                 for (unsigned i=0;i<O::Other;++i) {
-                    objects.times[i]+=us(objectTicks[i]);
+                    const auto elapsed=measured[i] ? (objectTicks[i]*objectCalls[i])/measured[i] : 0;
+                    objects.times[i]+=us(elapsed);
                     objects.calls[i]+=objectCalls[i];
-                    rest-=objectTicks[i];
+                    rest-=elapsed;
                 }
                 if (rest>0) objects.times[O::Other]+=us(rest);
                 *detail=objects;
@@ -140,6 +146,7 @@ class PassSampler {
         }
         for (auto &t : objectTicks) t=0;
         for (auto &c : objectCalls) c=0;
+        for (auto &c : measured) c=0;
         for (auto &t : ticks) t = 0;
         for (auto &c : calls) c = 0;
     }

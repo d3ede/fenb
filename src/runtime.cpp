@@ -544,6 +544,12 @@ void Runtime::environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count) {
         effects_->sceneFX().beginSky(settings,
                                      water_->materialTag(static_cast<IDirect3DTexture9 *>(texture.p)));
 }
+bool Runtime::sameFanTexture(IDirect3DBaseTexture9 *texture) const {
+    return sfx_->sameTexture(texture);
+}
+bool Runtime::sameFanStream(IDirect3DVertexBuffer9 *stream) const {
+    return sfx_->sameStream(stream);
+}
 void Runtime::finishFans() {
     if (auto *owner=fanOwner) {
         fanOwner=nullptr;
@@ -554,7 +560,8 @@ void Runtime::finishFans() {
         }
         if (owner->haveFanTint_) {
             performance::EffectReads::renderWrite(D3DRS_TEXTUREFACTOR);
-            owner->materialStates_.invalidate();
+            // TFACTOR is never cached by MaterialStates. The other scalar
+            // values survived the temporary fan, including its fog restore.
             owner->device_->SetRenderState(D3DRS_TEXTUREFACTOR,owner->fanTint_);
             owner->haveFanTint_=false;
         }

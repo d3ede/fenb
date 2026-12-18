@@ -36,6 +36,9 @@ def measure(args, tape, dll, path, effects, turns=()):
     env = dict(os.environ, PATH=str(args.ini.resolve().parent)+os.pathsep+os.environ['PATH'])
     for key in ('FENB_REPLAY_SYSTEM_FANS', 'FENB_REPLAY_STATIC_VIEW'):
         env.pop(key, None)
+    env.pop('FENB_REPLAY_REPEAT_INPUTS', None)
+    if args.repeat_inputs:
+        env['FENB_REPLAY_REPEAT_INPUTS'] = '1'
     if args.system_fans:
         env['FENB_REPLAY_SYSTEM_FANS'] = '1'
     if args.static_view is not None:
@@ -81,6 +84,7 @@ def main():
     parser.add_argument('--baseline-engine-off', action='store_true',
                         help='turn off engine optimizations only in the before arm')
     parser.add_argument('--system-fans', action='store_true', help='model system-memory XYZ/UV quads on old tapes only')
+    parser.add_argument('--repeat-inputs', action='store_true', help='synthetic repeated state and binding submissions')
     parser.add_argument('--static-view', type=int, help='repeat one zero-based view, excluding recorded resource uploads')
     parser.add_argument('--paired', action='store_true', help='alternate complete routes on two isolated devices')
     parser.add_argument('--keep-view', type=int, default=-1, help='keep only this pair of BGRX buffers')
@@ -105,7 +109,7 @@ def main():
                   effects=not args.no_effects, baseline_engine=not args.baseline_engine_off,
                   legacy_system_fans=args.system_fans, static_view=args.static_view,
                   samples_per_view=args.samples, paired=args.paired, reverse=args.reverse,
-                  throughput=args.throughput, cpu=args.cpu, delta=[])
+                  repeat_inputs=args.repeat_inputs, throughput=args.throughput, cpu=args.cpu, delta=[])
     if missing or skipped:
         print('Partial capture. Inspect the views before interpreting the timings.')
     args.out.mkdir(parents=True, exist_ok=True)

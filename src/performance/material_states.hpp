@@ -83,6 +83,7 @@ class MaterialStates {
     // The outer geometry proxy can answer exact hits from the very same
     // shadow. An untracked state never has a valid epoch. No second cache.
     static inline constinit thread_local void *pendingRestore = nullptr;
+    static inline constinit thread_local IDirect3DDevice9 *pendingFan = nullptr;
     ~MaterialStates() {
         detach();
     }
@@ -98,7 +99,8 @@ class MaterialStates {
         }
     }
     static bool repeat(IUnknown *d, D3DRENDERSTATETYPE t, DWORD v) {
-        return unsigned(t) < stageBase && known(d, unsigned(t), v);
+        // An apparent hit may cancel a not-yet-observed particle reset.
+        return !pendingFan && unsigned(t) < stageBase && known(d, unsigned(t), v);
     }
     static bool repeat(IUnknown *d, DWORD i, D3DTEXTURESTAGESTATETYPE t, DWORD v) {
         return i < 8 && t >= D3DTSS_COLOROP && t <= D3DTSS_ALPHAARG2 &&
@@ -207,6 +209,7 @@ class MaterialStates {
         case D3DRS_CULLMODE:
         case D3DRS_FOGENABLE:
         case D3DRS_SPECULARENABLE:
+        case D3DRS_LIGHTING:
             return apply(unsigned(state), value, write);
         default:
             if (writing)

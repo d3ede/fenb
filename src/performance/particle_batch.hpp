@@ -46,6 +46,7 @@ class ParticleBatch {
     State current;
     unsigned count=0;
     bool full() const { return count==capacity; }
+    bool bound(IDirect3DVertexBuffer9 *p) const { return p && p==source; }
     bool open(IDirect3DDevice9 *d) {
         DWORD fvf=0,value=0;
         if(FAILED(d->GetFVF(&fvf)) || fvf!=0x102) return false;

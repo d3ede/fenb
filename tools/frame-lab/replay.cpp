@@ -191,6 +191,56 @@ static void execute(const Packet& p){
     }
 }
 
+// A normal tape stores changes. Re-submit known bindings and paired resets to stress
+// the application-facing setter path, without guessing unknown values.
+// This workload is synthetic, not a reconstruction of the native call order.
+static Commands repeatedInputs(const Commands &commands) {
+    Commands result;
+    const Packet *render[256]{}, *stage[2][8]{}, *texture[2]{}, *layout=nullptr,
+                 *vs=nullptr, *stream=nullptr;
+    struct Reset { Packet op; DWORD value; };
+    static_assert(sizeof(Reset)==sizeof(Packet)+4);
+    static const Reset depth{{Render,4,D3DRS_ZWRITEENABLE},TRUE},
+                       lighting{{Render,4,D3DRS_LIGHTING},TRUE}, clearDecl{{Decl,4},0};
+    unsigned serial=0;
+    for (auto *p:commands) {
+        switch (p->op) {
+        case Render: if(p->a<256)render[p->a]=p;break;
+        case Stage: if(p->a<2 && p->b<8)stage[p->a][p->b]=p;break;
+        case Bind: if(p->a<2)texture[p->a]=p;break;
+        case Fvf: layout=p;break;
+        case Decl: layout=nullptr;break;
+        case VS: vs=p;break;
+        case Stream: stream=p;break;
+        case Immediate: case ImmediateIndexed: stream=nullptr;break;
+        case Draw: case Indexed: {
+            if (!layout) break;
+            bool fan=*value<DWORD>(*layout)==0x102 && p->op==Draw && p->a==D3DPT_TRIANGLEFAN;
+            // In a burst, some particles rebind only the animated texture.
+            if (fan && (++serial%3)) {
+                if (texture[0]) result.push_back(texture[0]);
+                break;
+            }
+            auto repeat=[&](const Packet *v){if(v)result.push_back(v);};
+            if (fan && render[D3DRS_ZWRITEENABLE]) repeat(&depth.op);
+            if (fan && render[D3DRS_LIGHTING]) repeat(&lighting.op);
+            for (auto k:{D3DRS_ZWRITEENABLE,D3DRS_LIGHTING,D3DRS_CULLMODE,D3DRS_ALPHABLENDENABLE,
+                         D3DRS_ALPHATESTENABLE,D3DRS_SRCBLEND,D3DRS_DESTBLEND}) repeat(render[k]);
+            for (int k=1;k<=6;++k)repeat(stage[0][k]);
+            repeat(stage[1][1]);repeat(stage[1][4]);
+            repeat(vs);
+            if (fan) repeat(&clearDecl.op);
+            repeat(layout);repeat(stream);
+            repeat(texture[0]);repeat(texture[1]);
+            break;
+        }
+        default: break;
+        }
+        result.push_back(p);
+    }
+    return result;
+}
+
 static void finishWorld(){
     // Force FENB's normal pre-HUD boundary without drawing any HUD pixels.
     DX(d->SetVertexShader(nullptr));DX(d->SetPixelShader(nullptr));
@@ -287,6 +337,8 @@ static int run(int argc,wchar_t** argv){
         REQUIRE(end!=cpuIndex && !*end && index<sizeof(DWORD_PTR)*8);
         REQUIRE(SetThreadAffinityMask(GetCurrentThread(),DWORD_PTR(1)<<index));
     }
+    if (GetEnvironmentVariableW(L"FENB_REPLAY_REPEAT_INPUTS",nullptr,0))
+        for (auto &frame:frames) frame=repeatedInputs(frame);
     long long routeStart=0;
     for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){
         if(!i&&turns[side])REQUIRE(WaitForSingleObject(turns[side],30000)==WAIT_OBJECT_0);

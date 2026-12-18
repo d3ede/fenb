@@ -380,6 +380,8 @@ class Submission {
         checked = false;
         broken = false;
     }
+    bool collectingFans() const { return kind==Kind::fans; }
+    bool fanStream(VB *p) const { return particles.bound(p); }
     bool nativeBindings() const { return kind==Kind::empty || kind==Kind::indexed; }
     bool pending() const {
         return kind != Kind::empty;

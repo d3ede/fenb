@@ -699,7 +699,8 @@ class SfxFX {
 #if defined(FENB_ENGINE_OPTIMIZATIONS) && !defined(FENB_DIAGNOSTICS)
         if (allowFan && compactState_ && fvf==0x102 && !draw.data && !draw.buffered.indexed &&
             !draw.buffered.first && draw.type==D3DPT_TRIANGLEFAN && draw.primitives==2 &&
-            material!=3 && kind!=5 && !native_refinement::current) {
+            material!=3 && kind!=5 &&
+            (!native_refinement::current || material==1 || material==2)) {
             bindFan();
             DWORD tag=0, size=sizeof(tag);
             if (!light || (SUCCEEDED(texture->GetPrivateData(EmitterTag,&tag,&size)) && size==sizeof(tag) && !(tag&1))) {
@@ -720,6 +721,17 @@ class SfxFX {
         ++draws_;
         return true;
     }
+    bool sameTexture(IDirect3DBaseTexture9 *p) const {
+        return keepFan() && fan_.texture==p;
+    }
+    bool sameStream(IDirect3DVertexBuffer9 *p) const {
+        if (!p || !keepFan()) return false;
+        if (savedFan_.p) return p==savedFan_.p;
+        Com<IDirect3DVertexBuffer9> stream;
+        UINT offset=0, step=0;
+        return SUCCEEDED(device_->GetStreamSource(0,stream.out(),&offset,&step)) &&
+               !offset && step==20 && p==stream.p;
+    }
     bool keepFan() const { return (active_ || captured_) && fan_.texture; }
     bool nextFan(const Settings &s, CharacterLight &light, HRESULT &result,
                  const D3DMATRIX *matrix=nullptr, const DWORD *tint=nullptr) {
@@ -727,7 +739,7 @@ class SfxFX {
         if (captured_) {
             if (!trailContext_ || trailContext_!=native_refinement::current ||
                 trailArt_.p!=fan_.texture || trailPuffs_.size()>=256) return false;
-        } else if (native_refinement::current) return false;
+        } else if (native_refinement::current && fan_.material!=1 && fan_.material!=2) return false;
         D3DMATRIX world{};
         DWORD factor=0;
         if (matrix) world=*matrix;

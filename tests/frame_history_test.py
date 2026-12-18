@@ -47,7 +47,7 @@ for width in (60, 108):
     assert all(v is None for v in Snapshot(build(width, 10, 9)).phases(1))
 assert not Snapshot(build(108)[: BASE * 4]).extended
 assert not Snapshot(build(107)).extended
-def extended(n):
+def extended(n, tag=0x314A424F):
     page = build(108)
     struct.pack_into("<I", page, 12, 31 * n)
     page += bytes(48)
@@ -55,7 +55,7 @@ def extended(n):
     page += struct.pack("<7I", 0x314E4146, *([62 * n] * 6))
     page += struct.pack("<3I", 0x314C5254, 93*n, 31*n)
     page += struct.pack("<5I", 0x31534956, 124*n, 93*n, 31*n, 62*n)
-    page += struct.pack("<31I", 0x314A424F, n, 260*n, n, 10*n, *([3*n]*13), *([20*n]*13))
+    page += struct.pack("<31I", tag, n, 260*n, n, 10*n, *([3*n]*13), *([20*n]*13))
     return Snapshot(page)
 
 
@@ -67,6 +67,9 @@ assert detail["trailPerFrame"] == {"captured": 3, "reused": 1}
 assert detail["visibilityPerFrame"]["rigidRejected"] == 1
 assert detail["visibilityPerFrame"]["spriteDrawsSaved"] == 2
 obj = detail["renderObject"]
+assert obj["setterTimingStride"] == 1
+sparse = rendering(extended(2, 0x324A424F), extended(5, 0x324A424F))["renderObject"]
+assert sparse["setterTimingStride"] == 32 and sparse["exclusive"] == obj["exclusive"]
 assert obj["samples"] == obj["framesWithSort"] == 3 and obj["beforeFirstSortUs"] == 10
 assert obj["exclusive"]["state"] == {"calls": 3, "us": 20}
 assert obj["exclusive"]["remaining"] == {"us": 20}

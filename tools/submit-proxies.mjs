@@ -32,17 +32,35 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     let boundary='performance::EffectReads::barrier(); ';
     // Preserve native order. Only world and tint can change within a
     // particle run. Even a getter must see the original native pipeline.
-    let fan='if(Runtime::fanOwner)Runtime::finishFans(); ';
+    const drain='if(performance::MaterialStates::pendingFan)performance::FanInputs::drain(); ';
+    let fan=drain+'if(Runtime::fanOwner)Runtime::finishFans(); ';
     if(dev && (name==='SetTransform'||name==='SetRenderState')){
         const key=name==='SetTransform'?'D3DTS_WORLD':'D3DRS_TEXTUREFACTOR';
         const world=name==='SetTransform';
         const write=world?'fanWorld(*'+args[1]+')':'fanTint('+args[1]+')';
-        fan='if(Runtime::fanOwner){if(Runtime::fanOwner==runtime_.get() && '+args[0]+'=='+key+
+        fan=drain+'if(Runtime::fanOwner){if(Runtime::fanOwner==runtime_.get() && '+args[0]+'=='+key+
             (world?' && '+args[1]:'')+'){runtime_->'+write+';return D3D_OK;} Runtime::finishFans();} ';
+    }
+    // An identical setter is not a transition. Preserve the active input
+    // window without skipping getters, real changes or state-block records.
+    if(dev && ['SetRenderState','SetTextureStageState','SetTexture','SetStreamSource',
+               'SetVertexShader','SetPixelShader','SetFVF','SetVertexDeclaration'].includes(name)){
+        const [a,b,c,d]=args;
+        const same={
+            SetRenderState:'performance::FanInputs::scalar(this,real_,'+a+','+b+')',
+            SetTextureStageState:'performance::FanInputs::stage(real_,'+a+','+b+','+c+')',
+            SetTexture:'performance::FanInputs::texture(real_,fx,'+a+',Unwrap('+b+'))',
+            SetStreamSource:'performance::FanInputs::stream(batch_,fx,'+a+',Unwrap('+b+'),'+c+','+d+')',
+            SetVertexShader:'!'+a, SetPixelShader:'!'+a, SetFVF:a+'==0x102 && performance::FanInputs::set(this,performance::FanInputs::declaration,false)',
+            SetVertexDeclaration:'!'+a+' && performance::FanInputs::set(this,performance::FanInputs::declaration,true)'
+        }[name];
+        const gate=name==='SetRenderState'?a+'!=D3DRS_TEXTUREFACTOR && ':'';
+        fan='if('+gate+'(Runtime::fanOwner || batch_.collectingFans())){auto *fx=Runtime::fanOwner; '+
+            'if((!fx || fx==runtime_.get()) && (!performance::MaterialStates::pendingFan || performance::MaterialStates::pendingFan==this) && '+same+')return D3D_OK;} '+fan;
     }
     if(dev && name==='DrawPrimitive'){
         const [type,first,n]=args;
-        fan='if(Runtime::fanOwner){HRESULT r; if(Runtime::fanOwner==runtime_.get() && '+type+'==D3DPT_TRIANGLEFAN && !'+first+' && '+n+'==2 && runtime_->drawFan(r))return r; Runtime::finishFans();} ';
+        fan=drain+'if(Runtime::fanOwner){HRESULT r; if(Runtime::fanOwner==runtime_.get() && '+type+'==D3DPT_TRIANGLEFAN && !'+first+' && '+n+'==2 && runtime_->drawFan(r))return r; Runtime::finishFans();} ';
     }
     if(dev){
         if(name in draw || ['DrawIndexedPrimitiveUP','SetTexture','SetStreamSource',
@@ -140,4 +158,4 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     return line.replace('noexcept override { ','noexcept override { '+fan+boundary+pre);
 }).join('\n');
 if(touched!==53)throw Error('Unexpected forwarding surface '+touched);
-fs.writeFileSync(output,'#include "performance/engine_switch.hpp"\n#include "performance/submission_blocks.hpp"\n'+file);
+fs.writeFileSync(output,'#include "performance/engine_switch.hpp"\n#include "performance/fan_inputs.hpp"\n'+file);

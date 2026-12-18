@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include "../src/performance/pass_sampler.hpp"
+#include "../src/performance/outfit_history.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cassert>
@@ -268,6 +269,21 @@ static void checkFans(IDirect3DSurface9 *rt, IDirect3DSurface9 *sys, DWORD *stat
         OK(d->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff0a1020, 1, 0));
         OK(d->BeginScene());
         for (int i = 0; i < 80; ++i) {
+            if (pass==1 && i) {
+                // A rebind of the original stream and combiner must keep
+                // the same two queued runs and identical pixels.
+                OK(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));
+                OK(d->SetRenderState(D3DRS_LIGHTING,TRUE));
+                OK(d->SetRenderState(D3DRS_LIGHTING,FALSE));
+                OK(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
+                OK(d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE));
+                OK(d->SetTexture(0,art));
+                OK(d->SetVertexShader(nullptr));
+                OK(d->SetPixelShader(nullptr));
+                OK(d->SetVertexDeclaration(nullptr));
+                OK(d->SetFVF(0x102));
+                OK(d->SetStreamSource(0,stream,0,20));
+            }
             auto m = id;
             m._41 = ((i % 16) - 7.5f) * .11f;
             m._42 = (i / 16 - 2) * .33f;
@@ -279,6 +295,21 @@ static void checkFans(IDirect3DSurface9 *rt, IDirect3DSurface9 *sys, DWORD *stat
                 OK(d->GetTransform(D3DTS_WORLD, &got));
                 assert(!memcmp(&got, &m, sizeof(m)));
             }
+        }
+        if (pass==1) {
+            OK(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));
+            OK(d->SetRenderState(D3DRS_LIGHTING,TRUE));
+            OK(d->SetVertexDeclaration(nullptr));
+            DWORD observed=0;
+            OK(d->GetRenderState(D3DRS_LIGHTING,&observed));
+            assert(observed==TRUE);
+            OK(d->GetRenderState(D3DRS_ZWRITEENABLE,&observed));
+            assert(observed==TRUE);
+            OK(d->GetFVF(&observed));
+            assert(!observed);
+            OK(d->SetRenderState(D3DRS_LIGHTING,FALSE));
+            OK(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
+            OK(d->SetFVF(0x102));
         }
         // State written after the last fan also belongs to the caller.
         OK(d->SetTransform(D3DTS_WORLD, &id));
@@ -317,6 +348,29 @@ static void checkFans(IDirect3DSurface9 *rt, IDirect3DSurface9 *sys, DWORD *stat
     art->Release();
     stream->Release();
 }
+static void checkOutfitHistory() {
+    struct Key {
+        unsigned vertex,index,start,count,base;
+        bool operator==(const Key &) const = default;
+    };
+    performance::OutfitHistory<Key> history;
+    Key a{12,18,0,9,0}, other{12,18,0,18,0};
+    history.record(a,20,false);
+    history.record(a,20,false);
+    assert(!history.isolated(a,21));
+    history.record(a,21,false);
+    assert(!history.isolated(a,21) && history.isolated(a,22) && !history.isolated(other,22));
+    assert(!history.isolated(a,29));
+    history.record(a,29,false);
+    history.record(a,29,true);
+    history.record(a,29,false);
+    assert(!history.isolated(a,30));
+    history.record(a,~1u,false);
+    history.record(a,~0u,false);
+    assert(history.isolated(a,0));
+    history.clear();
+    assert(!history.isolated(a,0));
+}
 static void checkSampler() {
     using namespace performance;
     using O=ObjectTotals;
@@ -350,6 +404,15 @@ static void checkSampler() {
     OK(call());
     sampler.publish(passes,false,hz.QuadPart,&objects);
     assert(passes.samples==1 && objects.samples==1);
+    sampler.begin(d,69);
+    clock.change(fphase::Gather,fphase::clock());
+    unsigned forwarded=0;
+    for (unsigned i=0;i<257;++i)
+        OK(sampler.command(O::State,[&]{++forwarded;return D3D_OK;}));
+    clock.change(fphase::Outside,fphase::clock());
+    sampler.end();
+    sampler.publish(passes,true,hz.QuadPart,&objects);
+    assert(objects.samples==2 && objects.calls[O::State]==257 && forwarded==257);
     clock={};
 }
 static void checkRigid(DWORD *stats) {
@@ -540,7 +603,7 @@ int main(int argc, char **argv) {
             assert(s[48] + s[57] == (frames + 13) * 2 * labels);
             assert(s[47] + s[58] == (frames + 13) * labels);
         }
-        if (!mode) { checkFans(rt, sys, s); checkRigid(s); checkSampler(); }
+        if (!mode) { checkFans(rt, sys, s); checkRigid(s); checkSampler(); checkOutfitHistory(); }
         UnmapViewOfFile(s);
         CloseHandle(mapping);
     }

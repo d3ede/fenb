@@ -44,7 +44,9 @@ class Runtime {
         ++performance::draws.sceneBoundaries;
         materialStates_.invalidate();
         inScene_ = begin;
-        if(begin&&wrapped&&canStreamParticleFan()&&bypassDrawEffects())materialStates_.attach(wrapped);
+        // The outer and inner proxy share the same logical material state.
+        // An identical setter can be answered before staging a new effect.
+        if(begin&&wrapped&&canStreamParticleFan())materialStates_.attach(wrapped);
         else materialStates_.detach();
     }
     bool inScene() const {
@@ -174,6 +176,8 @@ class Runtime {
     // unrelated COM call (including getters and resource writes) closes it.
     inline static thread_local Runtime *fanOwner = nullptr;
     static void finishFans();
+    bool sameFanTexture(IDirect3DBaseTexture9 *texture) const;
+    bool sameFanStream(IDirect3DVertexBuffer9 *stream) const;
     bool drawFan(HRESULT &result);
     // Between adjacent qualified fans only two native writes may occur.
     // The effect reads both values directly and publishes the last pair on
