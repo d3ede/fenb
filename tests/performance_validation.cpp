@@ -137,6 +137,19 @@ static void verifyQueue() {
     // A queued model that disappeared before drawing must not keep scheduling.
     q->add(keys[3], 3);
     assert(q->used == 0);
+    // Two identities in a single bucket must both remain visible, and the
+    // older record must be replaced first when a third identity arrives.
+    auto collisions=std::make_unique<parallel::CurrentQueue>();
+    auto &one=collisions->ref(dst[0],4);
+    one={dst[0],4,0,0};
+    auto &two=collisions->ref(dst[0],5);
+    assert(&one==&two);
+    auto &bucket=collisions->recent[0];
+    bucket[0]={dst[1],3,0,0};
+    bucket[1]={dst[2],4,0,0};
+    assert(&collisions->ref(nullptr,5)==&bucket[0]);
+    bucket[0].seen=5;
+    assert(&collisions->ref(nullptr,5)==&bucket[1]);
     puts("PASS exact jobs, duplicate submissions, changed phase, changed input, invisible models");
 }
 int main(int argc, char **argv) {

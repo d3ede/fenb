@@ -245,6 +245,21 @@ void verifyLayout(native_binding::Layout layout,DWORD actionField,DWORD goal,DWO
     combat::test();
 }
 int main() {
+    // All simulation substeps execute. Only the final pose is observable
+    // to the asynchronous rendering queue. Nested scopes restore the flag.
+    for(float ticks:{0.f,.75f,1.f,1.01f,2.f,3.8f,15.625f}) {
+        hybrid_time::Frame timing{.ticks=ticks,.legacy=unsigned(ticks)};
+        unsigned count=0,eligible=0;
+        native_hybrid::continuousSubsteps(timing,[&](){
+            ++count;
+            if(hybrid_time::frame.finalWorldStep) {
+                ++eligible;
+                assert(count==unsigned(std::ceil(ticks)));
+            }
+        });
+        assert(count==unsigned(std::ceil(ticks)) && eligible==unsigned(ticks>0));
+        assert(hybrid_time::frame.finalWorldStep);
+    }
     verifyLayout({},0x324,0x1180,0x1194,0x20,0x11c8);
     verifyLayout(native_binding::Expanded,0x328,0x1188,0x119c,0x24,0x11d0);
     // The independently shifted test client has +8 early, +20 late and +8 world members.

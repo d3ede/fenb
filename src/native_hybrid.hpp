@@ -62,6 +62,7 @@ template<class F> void continuousSubsteps(const hybrid_time::Frame &frame,F &&wo
         const unsigned due=i+1==count ? frame.legacy :
             std::min(frame.legacy,unsigned(std::max(0.0,std::floor(start+interval*(i+1)+1e-7))));
         hybrid_time::Scope step(hybrid_time::Stage::World,float(interval),due-consumed);
+        hybrid_time::frame.finalWorldStep=(i+1==count);
         if(processCounter) *processCounter=finalCounter-frame.legacy+due;
         world();consumed=due;
     }
