@@ -1,6 +1,6 @@
 #include "grass.hpp"
 #include "grass_bounds.hpp"
-#include <gdiplus.h>
+#include "gdiplus_compat.hpp"
 #include <d3dcompiler.h>
 #include <cstdio>
 #include <cstring>

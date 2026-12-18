@@ -7,7 +7,7 @@
 #include "refinement_preview.hpp"
 #include "skate_preview.hpp"
 #include "particle_buffer.hpp"
-#include <gdiplus.h>
+#include "gdiplus_compat.hpp"
 #include <cstdio>
 #include <cstring>
 #include <psapi.h>

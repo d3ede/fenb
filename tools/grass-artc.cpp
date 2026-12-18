@@ -1,6 +1,6 @@
 // Offline PNG decode and atlas-aware mip generation. No runtime decoder is used.
 #include "common.hpp"
-#include <gdiplus.h>
+#include "gdiplus_compat.hpp"
 #include <cstdio>
 #include <fstream>
 #include <filesystem>

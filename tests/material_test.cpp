@@ -1,7 +1,7 @@
 #include "material.hpp"
 #include "water.hpp"
 #include "state_guard.hpp"
-#include <gdiplus.h>
+#include "gdiplus_compat.hpp"
 #include <cstdio>
 #include <cstring>
 #include <array>

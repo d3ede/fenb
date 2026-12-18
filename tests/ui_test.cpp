@@ -4,7 +4,7 @@
 #include "imgui_internal.h"
 #include "backends/imgui_impl_dx9.h"
 #include "ui_fonts.hpp"
-#include <gdiplus.h>
+#include "gdiplus_compat.hpp"
 #include <cstdio>
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
