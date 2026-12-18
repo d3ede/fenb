@@ -152,11 +152,14 @@ class Runtime {
     // Keep tracking world/HUD boundaries even with the master switch off.
     // A hotkey can change the switch inside a frame. Once an effect could
     // have started, retain all normal teardown paths until the next reset.
+    bool directCharacters() const;
     bool bypassDrawEffects() const {
 #ifdef FENB_DIAGNOSTICS
         return false;
 #else
         if (!settings.enabled) return !effectsSeen_;
+        // Screen-space shadows no longer need to replay programmable meshes.
+        if (vertexShaderActive_ && shaderKnown_ && directCharacters()) return true;
         // finishWorld has already resolved depth and post-processing. Only
         // pretransformed vertices qualify. A preview, an unknown block or a
         // late XYZ particle still goes through the normal effects path.
@@ -178,6 +181,11 @@ class Runtime {
     void drawFVF(DWORD value) {
         drawFVF_ = value;
         fvfKnown_ = true;
+    }
+    void drawDeclaration() {
+        // SetVertexDeclaration changes the vertex layout only. A full
+        // invalidation discards the VS and target just before every mesh.
+        fvfKnown_ = false;
     }
     void drawShader(bool active) {
         vertexShaderActive_ = active;
@@ -242,6 +250,7 @@ class Runtime {
     unsigned cursorHideCalls_ = 0;
     bool lost_ = false, inScene_ = false, subclassed_ = false;
     void applyEngineSwitch();
+    bool fastFrame_ = false;
     bool engineCapable_ = false, streamParticleFans_ = false, recordingStateBlock_ = false;
     std::recursive_mutex mutex_;
     bool forwardedKeys_[256]{};

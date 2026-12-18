@@ -84,6 +84,8 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
             change('return hr;','if(SUCCEEDED(hr)&&'+args[1]+')runtime_->blockCreated(BlockFor(*'+args[1]+'),'+args[0]+'); return hr;');
         if(name in binding){
             pre='';
+            if(name==='SetVertexDeclaration')change('runtime_->invalidateDrawState();','runtime_->drawDeclaration();');
+            if(name==='SetVertexShader')pre='if('+args[0]+' && runtime_->directCharacters())batch_.enterOverlay(); ';
             if(name==='SetIndices')change('real_->SetIndices(', 'batch_.indices(IndicesFor('+args[0]+'),');
             else change('real_->'+name+'(','batch_.'+binding[name]+'(');
         }
@@ -113,5 +115,5 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     pre='if(performance::MaterialStates::pendingRestore)performance::BlockFlow::settle(); '+pre;
     return line.replace('noexcept override { ','noexcept override { '+boundary+pre);
 }).join('\n');
-if(touched!==50)throw Error('Unexpected forwarding surface '+touched);
+if(touched!==52)throw Error('Unexpected forwarding surface '+touched);
 fs.writeFileSync(output,'#include "performance/submission_blocks.hpp"\n'+file);

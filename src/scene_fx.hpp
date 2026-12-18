@@ -113,7 +113,7 @@ class SceneFX {
         ULONGLONG tick = 0;
     } shadowHistory_;
     Com<IDirect3DVertexShader9> shadowRigidVS_, shadowSkinVS_;
-    Com<IDirect3DPixelShader9> shadowCastPS_, shadowVisibilityPS_, shadowResolvePS_;
+    Com<IDirect3DPixelShader9> shadowCastPS_, shadowVisibilityPS_, shadowContactPS_, shadowResolvePS_;
     bool shadowFrame_ = false, shadowFailed_ = false;
     float shadowNight_ = 0, shadowWarmth_ = 0;
     void resetShadows(bool release);
@@ -203,6 +203,10 @@ class SceneFX {
     Com<IDirect3DSurface9> riverDepth_, sampleDepth_;
     Com<IDirect3DPixelShader9> levelPS_, riverBlockPS_, riverPlanePS_, riverPS_;
     Com<IDirect3DVertexShader9> levelVS_, riverVS_, riverLayerVS_;
+    bool fastFrame_ = false;
+    UINT fieldScale(const Settings &s) const {
+        return s.sceneQuality ? (fastFrame_ ? 3u : 2u) : 4u;
+    }
     bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
     bool riverReady_ = false, riverFailed_ = false, riverLevelInitialized_ = false;
     UINT riverCount_ = 0, riverTriangles_ = 0, bankCount_ = 0, bankTriangles_ = 0;
@@ -316,7 +320,8 @@ class SceneFX {
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
     void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,
-                    bool backbufferClear = false, uint64_t worldKey = 0, bool water = true, bool paving = true);
+                    bool backbufferClear = false, uint64_t worldKey = 0, bool water = true, bool paving = true,
+                    bool fastFrame = false);
     void updatePuddles(const Settings &s, float rain, ULONGLONG now, bool active = true) {
         puddles_.update(s,rain,now,active);
         puddleRain_ = active && s.enabled ? rain : 0.f;

@@ -1173,7 +1173,9 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  if(center.a<.5/255.)return base;
  float4 material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
  float rough=saturate(abs(material.g)/max(.0001,material.a));
- bool planar=(SurfaceControls.x>.5 || (SurfaceEnvironment.w>0 && SurfaceControls.w>32)) && material.g>=0;
+ // A negative plane count selects the same wet stone response with
+ // screen-space hits. No reflected mesh textures are bound in that mode.
+ bool planar=(abs(SurfaceControls.x)>.5 || (SurfaceEnvironment.w>0 && SurfaceControls.w>32)) && material.g>=0;
  float3 n=normalize(View[1].xyz),ray=Point(uv,1);
  float z=material.b/min(-.0001,dot(ray,n));
  float2 sampleUV=uv;
@@ -1193,7 +1195,7 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  float4 sum=center*2;
  float weight=2;
  if(radius>.5) {
-  int count=planar?32:12;
+  int count=SurfaceControls.x<0?10:planar?32:12;
   [loop]for(int i=0;i<count;++i) {
    float f=(i+.5)/count;
    float2 at=sampleUV+Kernel(i)*sqrt(f)*radius*Texel.xy;

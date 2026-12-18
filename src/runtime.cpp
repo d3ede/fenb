@@ -338,7 +338,10 @@ void Runtime::resetFrame(bool backbufferClear) {
                                  (settings.treeBark || settings.treeFoliage);
     float player[3]{};
     uint64_t worldKey=0;
-    const bool planarPaving = effectsEnabled && settings.sceneQuality && settings.surfaceReflections &&
+    // Latch once for the complete world pass, including the final resolve.
+    fastFrame_ = effectsEnabled && streamParticleFans_ &&
+                 (!settings.shadowsActive() || (!settings.shadowDetailed && settings.shadowWorld && settings.shadowActors));
+    const bool planarPaving = !fastFrame_ && effectsEnabled && settings.sceneQuality && settings.surfaceReflections &&
                               settings.surfaceStrength > 0;
     const bool coastalWater = effectsEnabled && settings.waterV2 && !settings.iceWater;
     const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving || coastalWater ||
@@ -357,9 +360,9 @@ void Runtime::resetFrame(bool backbufferClear) {
     const auto now = GetTickCount64();
     static const auto windStart = now;
     effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive() || settings.localLighting || settings.surfaceReflections || settings.puddles) ? environment_.skyMinutes(settings) : -1.f,
-                                   now - windStart, backbufferClear, worldKey, coastalWater, planarPaving);
+                                   now - windStart, backbufferClear, worldKey, coastalWater, planarPaving, fastFrame_);
     grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_,
-                       effects_->sceneFX().localLights(settings));
+                       effects_->sceneFX().localLights(settings), fastFrame_);
     effects_->sceneFX().updatePuddles(settings, environment_.rainIntensity(settings), now, !compare && !lost_);
     lastWaterDraws = waterDraws;
     waterDraws = 0;
@@ -449,8 +452,6 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
                 if(particle.indices)device_->SetIndices(nullptr);
                 return true;
             }
-            // Translucent foliage must blend over the blades.
-            grass_->beforeTranslucency(settings,!inScene_);
         }
     }
     // Inspect native state before FENB material/tree shaders wrap this draw.
@@ -464,7 +465,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         sceneBackbuffer_&&drawTarget_==sceneBackbuffer_&&trees_->begin(settings,flaris_,particle.buffered);
     // Material classification uses the original draw. Both mirrors and the
     // shadow cutout must instead see the exact texture selected for this mesh.
-    if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
+    if (!fastFrame_ && !lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
         !particle.data && sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ &&
         (vertexShaderActive_ || (fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212))))
         effects_->sceneFX().captureShadow(settings, particle.buffered, vertexShaderActive_, drawFVF_);
@@ -502,7 +503,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         fvfKnown_ && sceneBackbuffer_ && drawTarget_==sceneBackbuffer_)
         trees_->beginFade(drawFVF_);
     // Do this before MaterialFX translates the fixed-function texture stages.
-    if (!lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
+    if (!fastFrame_ && !lost_ && !hudStarted_ && settings.enabled && settings.shadowsActive() && !compare &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         effects_->sceneFX().muteNativeShadow(settings);
@@ -510,7 +511,7 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         (settings.materials || (flaris_ && (settings.winterGround || settings.winterProps))) && !compare &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
-        materials_->begin(settings, flaris_);
+        materials_->begin(settings, flaris_, fastFrame_);
     if (lost_ || hudStarted_ || !settings.enabled || (!settings.waterActive()&&!settings.iceWater) || compare || vertexShaderActive_ ||
         !fvfKnown_ || drawFVF_ != 0x152 || !sceneBackbuffer_ || drawTarget_ != sceneBackbuffer_)
         return sfx_->skipNativeDraw();
@@ -578,6 +579,12 @@ void Runtime::surfaceBarrier(performance::EffectBufferWrite write) {
     scene.flushSurfaces();
     grass_->flush();
     if(ownScene)device_->EndScene();
+}
+bool Runtime::directCharacters() const {
+    // Stay on the regular path until ground cover has been submitted in order.
+    return fastFrame_ && canStreamParticleFan() && sawWorld_ && !hudStarted_ && !compare &&
+           targetKnown_ && sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ &&
+           !effects_->sceneFX().skyCovered() && !grass_->awaitingTranslucency();
 }
 void Runtime::beforeDraw(UINT primitives, UINT vertices) {
     // Effects can write directly to the real device. Do not retain a shadow
@@ -694,7 +701,7 @@ void Runtime::targetCleared(DWORD flags, DWORD rectangles) {
         FAILED(device_->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,backbuffer.out())) ||
         !target.p) return;
     if (target.p != backbuffer.p) {
-        if (settings.enabled && !compare && settings.shadowsActive())
+        if (!fastFrame_ && settings.enabled && !compare && settings.shadowsActive())
             effects_->sceneFX().observeShadowTarget(target);
         return;
     }

@@ -101,7 +101,12 @@ bool SceneFX::programs() {
     return skyVS_.p || SUCCEEDED(device_->CreateVertexShader(ShaderSkyVS, skyVS_.out()));
 }
 void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool backbufferClear,
-                         uint64_t worldKey, bool water, bool paving) {
+                         uint64_t worldKey, bool water, bool paving, bool fastFrame) {
+    if (fastFrame != fastFrame_) {
+        clearShadowScenery();
+        shadowHistory_ = {};
+    }
+    fastFrame_ = fastFrame;
     if (!backbufferClear) {
         ++sceneryFrame_;
         shadowFallback_ = shadowFrame_ && !shadowApplied_;
@@ -509,7 +514,7 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (s.fog && skyBackdropReady_)
         for (UINT i=0,size=16;i<3;++i,size/=4)
             if(!skyMean_[i].make(device_,size,size,D3DFMT_A16B16G16R16F)) skyBackdropReady_=false;
-    UINT scale = s.sceneQuality ? 2 : 4, w = std::max(1u, width / scale), h = std::max(1u, height / scale);
+    UINT scale = fieldScale(s), w = std::max(1u, width / scale), h = std::max(1u, height / scale);
     if (!s.ssao)
         ao_.clear();
     else if (!ao_.make(device_, w, h))
@@ -563,11 +568,11 @@ bool SceneFX::antialias(IDirect3DTexture9 *input, IDirect3DSurface9 *target, con
     return pass(borrowed, fxaaPS_, input);
 }
 IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s, bool grassMask) {
-    if (surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
+    if (!fastFrame_ && surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
         recoverScenery(false, s.surfaceDistance);
     if (!shadowFailed_ && s.shadowsActive() && s.shadowWorld && camera_) {
-        if (!shadowFrame_ && (!shadowTerrain_.empty() || !shadowScenery_.empty())) setupShadows(s);
-        if (shadowFrame_) {
+        if (!shadowFrame_ && (fastFrame_ || !shadowTerrain_.empty() || !shadowScenery_.empty())) setupShadows(s);
+        if (!fastFrame_ && shadowFrame_) {
             finishShadowGroup();
             recoverShadowCasters();
         }
@@ -648,7 +653,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     c[7][3] = renderRays;
     c[9][0] = s.rayLength;
     c[9][1] = s.rayDecay;
-    c[9][3] = s.sceneQuality ? 64.f : 48.f;
+    c[9][3] = s.sceneQuality && !fastFrame_ ? 64.f : 48.f;
     c[9][2] = std::pow(s.rayDecay, 24.f / c[9][3]);
     if (sunValid_)
         memcpy(c[10], &sun_.Diffuse, 16);
@@ -664,9 +669,9 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     device_->SetPixelShaderConstantF(55, nativeFogColor_, 1);
     c[17][0] = ao_.width ? 1.f / ao_.width : 0;
     c[17][1] = ao_.height ? 1.f / ao_.height : 0;
-    c[18][0] = s.sceneQuality ? 16 : 8;
-    c[18][2] = (s.sceneQuality?2.f:4.f)/w;
-    c[18][3] = (s.sceneQuality?2.f:4.f)/h;
+    c[18][0] = s.sceneQuality ? (fastFrame_ ? 12 : 16) : 8;
+    c[18][2] = float(fieldScale(s))/w;
+    c[18][3] = float(fieldScale(s))/h;
     c[17][2] = localField_.width ? 1.f / localField_.width : 0;
     c[17][3] = localField_.height ? 1.f / localField_.height : 0;
     c[19][0] = localLights(s) ? float(lights_) : 0;
@@ -686,8 +691,8 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         (surfacePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceReflectionPS, surfacePS_.out()))) &&
         (surfaceResolvePS_.p || SUCCEEDED(device_->CreatePixelShader(ShaderSurfaceResolvePS, surfaceResolvePS_.out()))) &&
         surfaceOutput_.make(device_, output_.width, output_.height)) {
-        float control[] = {mirrorReady_ ? (pairedMirror_ ? 2.f : 1.f) : 0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
-                           s.sceneQuality ? 40.f : 24.f};
+        float control[] = {fastFrame_ && s.sceneQuality ? -1.f : mirrorReady_ ? (pairedMirror_ ? 2.f : 1.f) : 0.f, 38.f * viewport_.Height / 1080.f, s.surfaceDistance,
+                           fastFrame_ ? 16.f : s.sceneQuality ? 40.f : 24.f};
         device_->SetPixelShaderConstantF(56, control, 1);
         const float weather[]={float(GetTickCount64()%60000)*.001f,s.puddles?puddleRain_:0.f,s.puddleRipples,0};
         device_->SetPixelShaderConstantF(63,weather,1);
@@ -1361,7 +1366,7 @@ void SceneFX::recoverScenery(bool river, float distance) {
 void SceneFX::captureScenery(const Settings &s, SurfaceDraw geometry, DWORD fvf) {
     if (!camera_ || !geometry.primitives) return;
     const bool water = s.waterV2 && !s.iceWater && riverCapture_ && !riverSeen_ && !riverFailed_;
-    const bool paving = fvf == 0x112 && surfaceCaptured_ && s.sceneQuality &&
+    const bool paving = !fastFrame_ && fvf == 0x112 && surfaceCaptured_ && s.sceneQuality &&
                         s.surfaceReflections && s.surfaceStrength > 0 && !mirrorFailed_;
     if (!water && !paving) return;
     Com<IDirect3DBaseTexture9> texture;
@@ -1659,6 +1664,18 @@ void SceneFX::captureSurface(const Settings &s, DrawCall draw, SurfaceDraw geome
     inputState.GetTransform(D3DTS_VIEW,matrices+1);
     inputState.GetTransform(D3DTS_PROJECTION,matrices+2);
     if(!terrain_capture::compatible(matrices[1],matrices[2],view_,projection_)) return;
+    // Restrict the receiver mask to nearby streets. Cull by the entire
+    // vertex range, including eraser layers, never just a patch origin.
+    if (fastFrame_ && geometry.primitives) {
+        Com<IDirect3DVertexBuffer9> buffer;
+        UINT offset=0,stride=0;
+        const int64_t first=geometry.indexed ? int64_t(geometry.baseVertex)+geometry.minVertex : geometry.first;
+        auto world=matrices[0];
+        terrain_capture::alignWorld(world,matrices[1],view_);
+        const float region[]={eye_[0],eye_[2],std::max(36.f,s.surfaceDistance)};
+        if (SUCCEEDED(device_->GetStreamSource(0,buffer.out(),&offset,&stride)) && buffer.p &&
+            grass_bounds::outside(buffer,offset,stride,first,geometry.vertices,world,region)) return;
+    }
     // A masked layer may use the depth already written by the terrain base.
     // Unknown layers erase reflectivity only through their native coverage.
     bool blendMap=false;

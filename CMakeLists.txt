@@ -111,13 +111,23 @@ option(FENB_ENGINE_OPTIMIZATIONS "Enable x86 engine and D3D9 optimizations" ${FE
 if(FENB_ENGINE_OPTIMIZATIONS AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
   message(FATAL_ERROR "FENB_ENGINE_OPTIMIZATIONS requires 32-bit MSVC.")
 endif()
+option(FENB_FRAME_LAB "Build the local one-shot D3D9 recorder" OFF)
 set(FENB_PROXIES src/generated/proxies.cpp)
 if(FENB_ENGINE_OPTIMIZATIONS)
   set(FENB_PROXIES "${CMAKE_CURRENT_BINARY_DIR}/generated/submission-proxies.cpp")
   set_source_files_properties("${FENB_PROXIES}" PROPERTIES COMPILE_OPTIONS "/Ob3")
+  if(FENB_FRAME_LAB)
+    add_executable(frame-replay EXCLUDE_FROM_ALL tools/frame-lab/replay.cpp)
+    target_include_directories(frame-replay PRIVATE src)
+    target_compile_features(frame-replay PRIVATE cxx_std_20)
+    target_link_libraries(frame-replay PRIVATE d3d9 user32)
+    set(FENB_PROXIES "${CMAKE_CURRENT_BINARY_DIR}/generated/frame-lab-proxies.cpp")
+    set(FENB_RECORD_COMMAND COMMAND "${FENB_NODE_EXECUTABLE}" tools/frame-lab/instrument.mjs "${FENB_PROXIES}")
+  endif()
   add_custom_command(OUTPUT "${FENB_PROXIES}"
     COMMAND "${FENB_NODE_EXECUTABLE}" tools/submit-proxies.mjs src/generated/proxies.cpp "${FENB_PROXIES}"
-    DEPENDS tools/submit-proxies.mjs src/generated/proxies.cpp
+    ${FENB_RECORD_COMMAND}
+    DEPENDS tools/submit-proxies.mjs tools/frame-lab/instrument.mjs src/generated/proxies.cpp
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" VERBATIM)
 endif()
 add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp "${FENB_PROXIES}"

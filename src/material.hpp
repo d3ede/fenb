@@ -113,7 +113,7 @@ public:
     explicit MaterialFX(IDirect3DDevice9 *d):device_(d){}
     ~MaterialFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
     void invalidate(){end();ps_.out();barkPs_.out();snowPs_.out();winterPs_.out();detail_.out();detailFailed_=false;}
-    bool begin(const Settings &s, bool flaris = false) {
+    bool begin(const Settings &s, bool flaris = false, bool fast = false) {
         const bool relief = s.materials && s.materialStrength > 0;
         const bool winterEnabled = flaris && (s.winterGround || s.winterProps);
         if(active_||!s.enabled||(!relief&&!winterEnabled))return false;
@@ -130,6 +130,19 @@ public:
         const bool snow=winterEnabled&&winter>WinterSurface::None&&winter<=WinterSurface::Hedge&&
                         (floor?s.winterGround:s.winterProps);
         if(!snow&&(!relief||!kind))return false;
+        // The extra relief is sub-pixel far down the street. Preserve terrain,
+        // seasonal recolouring and vertices already in world coordinates.
+        float detailWeight=1.f;
+        if(fast && !snow && fvf==0x112) {
+            D3DMATRIX model{}, camera{};
+            if(SUCCEEDED(inputState.GetTransform(D3DTS_WORLD,&model)) &&
+               (model._41 || model._42 || model._43) &&
+               SUCCEEDED(inputState.GetTransform(D3DTS_VIEW,&camera))) {
+                const float z=model._41*camera._13+model._42*camera._23+model._43*camera._33+camera._43;
+                if(z>=26.f) return false;
+                if(z>12.f) detailWeight=(26.f-z)/14.f;
+            }
+        }
         Com<IDirect3DVertexShader9> vs;Com<IDirect3DPixelShader9> ps;
         inputState.GetVertexShader(vs.out());inputState.GetPixelShader(ps.out());
         if(vs.p||ps.p)return false;
@@ -218,7 +231,7 @@ public:
         for(int i=0;i<3;++i){DWORD bits=0;inputState.GetRenderState(fogKeys[i],&bits);memcpy(&p[10][i+1],&bits,4);}
         p[10][0]=fog?float(tableFog?tableFog:vertexFog)*(rangeFog&&!tableFog?-1.f:1.f):0;
         D3DSURFACE_DESC desc{};texture->GetLevelDesc(0,&desc);
-        p[0][0]=s.materialStrength;p[0][1]=s.materialRelief;p[0][2]=s.materialGlints;p[0][3]=s.materialSnow;
+        p[0][0]=s.materialStrength*detailWeight;p[0][1]=s.materialRelief;p[0][2]=s.materialGlints;p[0][3]=s.materialSnow;
         p[1][0]=1.f/desc.Width;p[1][1]=1.f/desc.Height;p[1][2]=snow?float(winter):float(kind);
         p[1][3]=kind==1?0.f:(kind==3||kind==6)?.012f:kind==2?.008f:.005f;
         if(snow&&!detailTexture())return false;

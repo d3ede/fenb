@@ -24,6 +24,7 @@ void SceneFX::resetShadows(bool release) {
     shadowSkinVS_.out();
     shadowCastPS_.out();
     shadowVisibilityPS_.out();
+    shadowContactPS_.out();
     shadowResolvePS_.out();
 }
 
@@ -542,7 +543,7 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor, bool complete) {
 IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings &s) {
     auto &world = shadows_[0];
     auto &actors = shadows_[1];
-    if (!s.shadowsActive() || shadowFailed_ || !shadowFrame_ || (!world.ready && !actors.ready)) return input;
+    if (!s.shadowsActive() || shadowFailed_ || !shadowFrame_ || (!fastFrame_ && !world.ready && !actors.ready)) return input;
     const UINT w = output_.width, h = output_.height, scale = s.shadowDetailed ? 1 : 2;
     // Keep only visibility at a stationary viewpoint. Reusing the last
     // completed mask costs one extra target, without an extra draw or copy.
@@ -564,9 +565,10 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
         history = std::min(.92f,std::exp(-float(now-prev.tick)/145.f));
     }
     prev.minute=-1;
+    auto &visibility = fastFrame_ ? shadowContactPS_ : shadowVisibilityPS_;
     if (!shadowMask_.make(device_,mw,mh,D3DFMT_A16B16G16R16F) ||
         !shadowOutput_.make(device_,w,h) ||
-        (!shadowVisibilityPS_.p && FAILED(device_->CreatePixelShader(ShaderShadowVisibilityPS,shadowVisibilityPS_.out()))) ||
+        (!visibility.p && FAILED(device_->CreatePixelShader(fastFrame_ ? ShaderShadowContactPS : ShaderShadowVisibilityPS, visibility.out()))) ||
         (!shadowResolvePS_.p && FAILED(device_->CreatePixelShader(ShaderShadowResolvePS,shadowResolvePS_.out())))) return input;
     const float vx = float(viewport_.Width), vy = float(viewport_.Height);
     const float parameters[][4] = {
@@ -581,13 +583,13 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
         {shadowNight_,depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
         {1.f/w,1.f/h,1.f/shadowMask_.width,1.f/shadowMask_.height},
         {view_._21,view_._22,view_._23,s.shadowLighting>0 ? s.shadowLightDistance : 0.f},
-        {history,.5f*world.size*world.pitch,.5f*actors.size*actors.pitch,0}
+        {history,.5f*world.size*world.pitch,.5f*actors.size*actors.pitch,fastFrame_ ? 1.f : 0.f}
     };
     device_->SetPixelShaderConstantF(90,world.rows[0],3);
     device_->SetPixelShaderConstantF(93,actors.rows[0],3);
     device_->SetPixelShaderConstantF(96,parameters[0],std::size(parameters));
     PointSampler point(device_,0);
-    if (!pass(shadowMask_,shadowVisibilityPS_,world.ready ? world.target.texture.p : nullptr,
+    if (!pass(shadowMask_,visibility,world.ready ? world.target.texture.p : nullptr,
               depth_.texture(),actors.ready ? actors.target.texture.p : nullptr) ||
         !pass(shadowOutput_,shadowResolvePS_,input,depth_.texture(),shadowMask_.texture)) return input;
     if (record)

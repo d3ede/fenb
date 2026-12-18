@@ -1,0 +1,264 @@
+// Hidden x86 D3D9 replay for locally produced FENB tapes.
+#include "common.hpp"
+#include "format.hpp"
+#include "scene_tags.hpp"
+#include <cmath>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+#pragma comment(lib,"d3d9.lib")
+#pragma comment(lib,"user32.lib")
+using namespace tape;
+static void require(bool test,int line){
+    if(!test)throw std::runtime_error("invalid frame or device at line "+std::to_string(line));
+}
+#define REQUIRE(x) require(bool(x),__LINE__)
+static void ok(HRESULT result,int line){
+    if(FAILED(result)){printf("HRESULT %08lx ",DWORD(result));require(false,line);}
+}
+#define DX(x) ok((x),__LINE__)
+static long long tick(){LARGE_INTEGER t{};QueryPerformanceCounter(&t);return t.QuadPart;}
+struct Object {
+    Op op{};
+    IUnknown* obj=nullptr;
+    DWORD size=0,index=0;
+};
+static std::vector<Object> objects;
+template<class T> T* get(DWORD id,Op op){
+    if(!id)return nullptr;
+    REQUIRE(id<objects.size()&&objects[id].op==op&&objects[id].obj);
+    return static_cast<T*>(objects[id].obj);
+}
+static IDirect3DDevice9* d;
+static DWORD frameNo, drawCount;
+using Commands=std::vector<const Packet*>;
+static std::vector<Commands> frames;
+static const BYTE* bytes(const Packet& p){return reinterpret_cast<const BYTE*>(&p+1);}
+template<class T> const T* value(const Packet& p){
+    REQUIRE(p.size>=sizeof(T));
+    return reinterpret_cast<const T*>(bytes(p));
+}
+static void update(const Packet& p){
+    auto& o=objects.at(p.a);
+    DWORD start=p.op==Mesh?0:p.b;
+    REQUIRE(o.op==Mesh&&o.obj&&start<=o.size&&p.size<=o.size-start);
+    auto write=[&](auto* b){
+        void* ptr=nullptr;
+        DX(b->Lock(start,p.size,&ptr,0));
+        memcpy(ptr,bytes(p),p.size);DX(b->Unlock());
+    };
+    if(o.index)write(get<IDirect3DIndexBuffer9>(p.a,Mesh));
+    else write(get<IDirect3DVertexBuffer9>(p.a,Mesh));
+}
+static void level(const Packet& p){
+    auto t=get<IDirect3DTexture9>(p.a,Texture);
+    D3DSURFACE_DESC desc{};
+    REQUIRE(t);DX(t->GetLevelDesc(p.b,&desc));
+    DWORD w,h;
+    REQUIRE(pitch(desc.Format,desc.Width,desc.Height,w,h)&&w==p.c&&h==p.d&&uint64_t(w)*h==p.size);
+    D3DLOCKED_RECT r{};DX(t->LockRect(p.b,&r,nullptr,0));
+    REQUIRE(r.Pitch>=int(w));
+    for(DWORD i=0;i<h;i++)memcpy(static_cast<BYTE*>(r.pBits)+size_t(i)*r.Pitch,bytes(p)+i*w,w);
+    DX(t->UnlockRect(p.b));
+}
+static void create(const Packet& p){
+    REQUIRE(p.a&&p.a<objects.size()&&!objects[p.a].obj);
+    auto& o=objects[p.a];o.op=p.op;
+    switch(p.op){
+    case Mesh:{
+        REQUIRE(p.size&&p.size<=16u<<20);
+        o.size=p.size;o.index=p.c;
+        if(p.c){
+            IDirect3DIndexBuffer9* ib=nullptr;
+            DX(d->CreateIndexBuffer(p.size,D3DUSAGE_WRITEONLY,D3DFORMAT(p.b),D3DPOOL_MANAGED,&ib,nullptr));o.obj=ib;
+        }else{
+            IDirect3DVertexBuffer9* vb=nullptr;
+            DX(d->CreateVertexBuffer(p.size,D3DUSAGE_WRITEONLY,p.b,D3DPOOL_MANAGED,&vb,nullptr));o.obj=vb;
+        }
+        update(p);break;
+    }
+    case Texture:{
+        REQUIRE(p.b&&p.c&&p.b<=16384&&p.c<=16384&&p.e<=16&&p.size==24);
+        IDirect3DTexture9* t=nullptr;
+        DX(d->CreateTexture(p.b,p.c,p.e,0,D3DFORMAT(p.d),D3DPOOL_MANAGED,&t,nullptr));o.obj=t;
+        const GUID* tags[]={&GrassTag,&EmitterTag,&MaterialTag,&SfxTag,&TreeTag,&GlowTag};
+        auto q=value<DWORD>(p);
+        for(int i=0;i<6;i++)if(q[i])DX(t->SetPrivateData(*tags[i],q+i,4,0));
+        break;
+    }
+    case Layout:{
+        REQUIRE(p.size>=8&&p.size<=65*8&&p.size%8==0&&value<D3DVERTEXELEMENT9>(p)[p.size/8-1].Stream==0xff);
+        IDirect3DVertexDeclaration9* v=nullptr;
+        DX(d->CreateVertexDeclaration(value<D3DVERTEXELEMENT9>(p),&v));o.obj=v;break;
+    }
+    case Vertex:case Pixel:{
+        auto q=value<DWORD>(p);
+        REQUIRE(p.size>=8&&p.size<=65536&&p.size%4==0&&q[p.size/4-1]==0xffff);
+        if(p.op==Vertex){
+            IDirect3DVertexShader9* v=nullptr;DX(d->CreateVertexShader(q,&v));o.obj=v;
+        }else{
+            IDirect3DPixelShader9* v=nullptr;DX(d->CreatePixelShader(q,&v));o.obj=v;
+        }
+        break;
+    }
+    default:REQUIRE(false);
+    }
+}
+static void parse(const BYTE* tape,const Header& h){
+    size_t pos=sizeof(h);
+    bool active=false;
+    objects.resize(h.assets+1);
+    std::vector<bool> dynamic(h.assets+1);
+    while(pos<h.bytes){
+        REQUIRE(h.bytes-pos>=sizeof(Packet));
+        auto& p=*reinterpret_cast<const Packet*>(tape+pos);pos+=sizeof(Packet);
+        REQUIRE(p.size<=limit&&align4(p.size)<=h.bytes-pos);
+        pos+=align4(p.size);
+        switch(p.op){
+        case Frame:REQUIRE(!active);frames.emplace_back();active=true;continue;
+        case End:REQUIRE(active);active=false;continue;
+        default:REQUIRE(active);
+        }
+        switch(p.op){
+        case Mesh:case Texture:case Vertex:case Pixel:case Layout:create(p);break;
+        case Level:level(p);if(p.b==0&&objects.at(p.a).size++)dynamic.at(p.a)=true;break;
+        case Patch:dynamic.at(p.a)=true;break;
+        default:break;
+        }
+        frames.back().push_back(&p);
+    }
+    REQUIRE(!active&&frames.size()==h.frames&&!frames.empty());
+    // Static assets upload once. Restore mutable meshes and changing texture
+    // levels at the start of each route so the first view stays repeatable.
+    for(auto& list:frames){
+        std::erase_if(list,[&](const Packet* p){
+            if(p->op==Mesh||p->op==Level)return !dynamic.at(p->a);
+            return p->op==Vertex||p->op==Pixel||p->op==Layout||p->op==Texture;
+        });
+    }
+}
+static void execute(const Packet& p){
+    auto data=bytes(p);
+    auto x=p.size>=4?*value<DWORD>(p):0;
+    if(p.op>=VF&&p.op<=PB){
+        REQUIRE(p.b&&p.b<=256&&p.size==p.b*((p.op==VB||p.op==PB)?4:16));
+    }
+    switch(p.op){
+    case Mesh:case Patch:update(p);break;
+    case Level:level(p);break;
+    case Clear:DX(d->Clear(0,nullptr,p.a,p.b,std::bit_cast<float>(p.c),p.d));break;
+    case Render:DX(d->SetRenderState(D3DRENDERSTATETYPE(p.a),x));break;
+    case Stage:DX(d->SetTextureStageState(p.a,D3DTEXTURESTAGESTATETYPE(p.b),x));break;
+    case Sampler:DX(d->SetSamplerState(p.a,D3DSAMPLERSTATETYPE(p.b),x));break;
+    case Transform:DX(d->SetTransform(D3DTRANSFORMSTATETYPE(p.a),value<D3DMATRIX>(p)));break;
+    case Material:DX(d->SetMaterial(value<D3DMATERIAL9>(p)));break;
+    case Light:DX(d->SetLight(p.a,value<D3DLIGHT9>(p)));break;
+    case Lit:DX(d->LightEnable(p.a,x));break;
+    case Viewport:DX(d->SetViewport(value<D3DVIEWPORT9>(p)));break;
+    case Scissor:DX(d->SetScissorRect(value<RECT>(p)));break;
+    case Plane:REQUIRE(p.size==16);DX(d->SetClipPlane(p.a,value<float>(p)));break;
+    case VS:DX(d->SetVertexShader(get<IDirect3DVertexShader9>(x,Vertex)));break;
+    case PS:DX(d->SetPixelShader(get<IDirect3DPixelShader9>(x,Pixel)));break;
+    case VF:DX(d->SetVertexShaderConstantF(p.a,value<float>(p),p.b));break;
+    case VI:DX(d->SetVertexShaderConstantI(p.a,value<int>(p),p.b));break;
+    case VB:DX(d->SetVertexShaderConstantB(p.a,value<BOOL>(p),p.b));break;
+    case PF:DX(d->SetPixelShaderConstantF(p.a,value<float>(p),p.b));break;
+    case PI:DX(d->SetPixelShaderConstantI(p.a,value<int>(p),p.b));break;
+    case PB:DX(d->SetPixelShaderConstantB(p.a,value<BOOL>(p),p.b));break;
+    case Fvf:DX(d->SetFVF(x));break;
+    case Decl:DX(d->SetVertexDeclaration(get<IDirect3DVertexDeclaration9>(x,Layout)));break;
+    case Stream:REQUIRE(p.size==12&&!objects.at(x).index);DX(d->SetStreamSource(0,get<IDirect3DVertexBuffer9>(x,Mesh),value<DWORD>(p)[1],value<DWORD>(p)[2]));break;
+    case Index:REQUIRE(objects.at(x).index);DX(d->SetIndices(get<IDirect3DIndexBuffer9>(x,Mesh)));break;
+    case Bind:DX(d->SetTexture(p.a,get<IDirect3DTexture9>(x,Texture)));break;
+    case Draw:DX(d->DrawPrimitive(D3DPRIMITIVETYPE(p.a),p.b,p.c));++drawCount;break;
+    case Indexed:DX(d->DrawIndexedPrimitive(D3DPRIMITIVETYPE(p.a),INT(p.b),p.c,p.d,p.e,p.f));++drawCount;break;
+    case ImmediateIndexed:{
+        REQUIRE(p.d<(1u<<24)&&(p.e==D3DFMT_INDEX16||p.e==D3DFMT_INDEX32));
+        unsigned ib=align4(vertices(p.a,p.d)*(p.e==D3DFMT_INDEX16?2:4));
+        REQUIRE(ib&&p.f&&p.b<=(1u<<24)&&p.c<=(1u<<24)&&(uint64_t(p.b)+p.c)*p.f+ib==p.size);
+        DX(d->DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE(p.a),p.b,p.c,p.d,data,D3DFORMAT(p.e),data+ib,p.f));
+        ++drawCount;break;
+    }
+    case Immediate:
+        REQUIRE(p.b<(1u<<24)&&uint64_t(vertices(p.a,p.b))*p.c==p.size&&p.size);
+        DX(d->DrawPrimitiveUP(D3DPRIMITIVETYPE(p.a),p.b,data,p.c));++drawCount;break;
+    default:REQUIRE(false);
+    }
+}
+
+static void finishWorld(){
+    // Force FENB's normal pre-HUD boundary without drawing any HUD pixels.
+    DX(d->SetVertexShader(nullptr));DX(d->SetPixelShader(nullptr));
+    DX(d->SetRenderState(D3DRS_ZENABLE,FALSE));DX(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));
+    DX(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE));
+    struct Point{float x,y,z,w;DWORD color;};
+    Point tri[3]={{-10,-10,0,1,0},{-9,-10,0,1,0},{-10,-9,0,1,0}};
+    DX(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,tri,sizeof(Point)));
+}
+static void snapshot(const Header& h,UINT i){
+    IDirect3DSurface9* rt=nullptr,*sys=nullptr;
+    DX(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&rt));
+    D3DSURFACE_DESC desc{};DX(rt->GetDesc(&desc));
+    REQUIRE(desc.Format==D3DFMT_X8R8G8B8||desc.Format==D3DFMT_A8R8G8B8);
+    DX(d->CreateOffscreenPlainSurface(h.width,h.height,desc.Format,D3DPOOL_SYSTEMMEM,&sys,nullptr));
+    DX(d->GetRenderTargetData(rt,sys));D3DLOCKED_RECT r{};DX(sys->LockRect(&r,nullptr,D3DLOCK_READONLY));
+    FILE* out=nullptr;
+    REQUIRE(!fopen_s(&out,("view-"+std::to_string(i)+".raw").c_str(),"wb"));
+    for(DWORD y=0;y<h.height;y++)REQUIRE(fwrite(static_cast<BYTE*>(r.pBits)+size_t(y)*r.Pitch,4,h.width,out)==h.width);
+    fclose(out);DX(sys->UnlockRect());rt->Release();sys->Release();
+}
+static int run(int argc,wchar_t** argv){
+    REQUIRE(argc==3);
+    const int samples=std::clamp(_wtoi(argv[2]),1,400);
+    HANDLE file=CreateFileW(argv[1],GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    LARGE_INTEGER size{};
+    REQUIRE(file!=INVALID_HANDLE_VALUE&&GetFileSizeEx(file,&size)&&size.QuadPart>=int(sizeof(Header))&&size.QuadPart<=limit);
+    HANDLE mapping=CreateFileMappingW(file,nullptr,PAGE_READONLY,0,0,nullptr);REQUIRE(mapping);
+    auto ptr=static_cast<const BYTE*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,0));REQUIRE(ptr);
+    auto h=*reinterpret_cast<const Header*>(ptr);
+    REQUIRE(h.signature==magic&&h.format==version&&h.bytes==size.QuadPart&&h.assets<100000&&h.frames<=10);
+    REQUIRE(h.width&&h.width<=8192&&h.height&&h.height<=8192);
+    printf("tape %lux%lu frames=%lu draws=%lu assets=%lu missing=%lu skipped=%lu\n",h.width,h.height,h.frames,h.draws,h.assets,h.missing,h.skipped);
+    WNDCLASSW c{};c.lpfnWndProc=DefWindowProcW;c.lpszClassName=L"D3D Window";c.hInstance=GetModuleHandleW(nullptr);
+    REQUIRE(RegisterClassW(&c));
+    HWND w=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,c.lpszClassName,L"",WS_POPUP,0,0,256,256,nullptr,nullptr,c.hInstance,nullptr);
+    REQUIRE(w&&!IsWindowVisible(w)&&GetForegroundWindow()!=w);
+    auto api=Direct3DCreate9(D3D_SDK_VERSION);REQUIRE(api);
+    auto lib=LoadLibraryW(L".\\mods\\FENB.dll");REQUIRE(lib);
+    auto adopt=reinterpret_cast<void(WINAPI*)(IDirect3D9**)>(GetProcAddress(lib,"FlyffMod_WrapDirect3D9"));REQUIRE(adopt);adopt(&api);
+    D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.hDeviceWindow=w;
+    pp.BackBufferWidth=h.width;pp.BackBufferHeight=h.height;pp.EnableAutoDepthStencil=TRUE;
+    pp.AutoDepthStencilFormat=D3DFMT_D24S8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
+    DX(api->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&d));
+    parse(ptr,h);
+    IDirect3DQuery9* fence=nullptr;DX(d->CreateQuery(D3DQUERYTYPE_EVENT,&fence));
+    LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);double ms=1000./double(freq.QuadPart);
+    FILE* csv=nullptr;REQUIRE(!fopen_s(&csv,"frames.csv","w"));
+    fprintf(csv,"iteration,view,draws,submit_ms,complete_ms\n");
+    for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){
+        MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
+        REQUIRE(!IsWindowVisible(w)&&GetForegroundWindow()!=w);
+        drawCount=0;
+        auto start=tick();
+        DX(d->BeginScene());
+        for(auto p:frames[i])execute(*p);
+        finishWorld();
+        DX(d->EndScene());auto cpu=tick();
+        DX(fence->Issue(D3DISSUE_END));
+        HRESULT result;
+        while((result=fence->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE){REQUIRE((tick()-cpu)*ms<5000);Sleep(0);}
+        DX(result);
+        if(k>=0)fprintf(csv,"%d,%u,%lu,%.6f,%.6f\n",k,i,drawCount,(cpu-start)*ms,(tick()-start)*ms);
+        if(k==samples-1)snapshot(h,i);
+        DX(d->Present(nullptr,nullptr,nullptr,nullptr));
+    }
+    fclose(csv);fence->Release();
+    for(auto& o:objects)if(o.obj)o.obj->Release();
+    d->Release();api->Release();DestroyWindow(w);
+    UnmapViewOfFile(ptr);CloseHandle(mapping);CloseHandle(file);
+    puts("headless=1");return 0;
+}
+int wmain(int argc,wchar_t** argv){
+    SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
+    try{return run(argc,argv);}catch(const std::exception& e){puts(e.what());return 2;}
+}

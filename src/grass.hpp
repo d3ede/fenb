@@ -103,6 +103,7 @@ class GrassFX {
     float groundAmbient_[4]{};
     bool centered_=false;
     uint64_t worldKey_=0;
+    bool fastContacts_=false;
     bool winter_=false,contactClear_=true,contactTarget_=false;
     bool flaris_=false;
     unsigned resolution_=0;
@@ -134,7 +135,7 @@ public:
     bool supported();
     bool isTerrainCloud(IDirect3DTexture9 *texture) { return classify(texture) == 8; }
     bool understoryUnavailable(const Settings &) const;
-    void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false,bool localLightingEnabled=true);
+    void beginFrame(bool enabled,const float *player=nullptr,uint64_t worldKey=0,bool flaris=false,bool localLightingEnabled=true,bool fastContacts=false);
     void invalidate();
     IDirect3DTexture9 *coverage() const { return coverageReady_ ? coverage_.p : nullptr; }
     void capture(const Settings &,DrawCall,SurfaceDraw={},bool water=false);
@@ -144,6 +145,9 @@ public:
     void draw(const Settings &,bool ownScene=false,bool final=true);
     bool drawBeforeEffect(const Settings &,bool ownScene=false);
     bool replacesNativeCard(const Settings &);
+    bool awaitingTranslucency() const {
+        return started_ && !failed_ && (!rendered_ || (snowFrame_ && !snowRendered_));
+    }
     void beforeTranslucency(const Settings &,bool ownScene=false);
 #ifdef FENB_DIAGNOSTICS
     void probe(PipelineProbe &,bool after);

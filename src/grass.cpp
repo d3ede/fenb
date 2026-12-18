@@ -121,7 +121,8 @@ void GrassFX::invalidate(){
     plantCellCount_=0;understoryFrame_=plantProgramsFailed_=false;
     resolution_=0;bufferBytes_=0;builtQuality_=-1;initialized_=started_=rendered_=false;clear_=true;failed_=false;checked_=false;
 }
-void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris,bool localLightingEnabled){
+void GrassFX::beginFrame(bool enabled,const float *player,uint64_t worldKey,bool flaris,bool localLightingEnabled,bool fastContacts){
+    fastContacts_=fastContacts;
     localLightingEnabled_=localLightingEnabled;
     coverageReady_=false;
     flaris_=flaris;
@@ -551,7 +552,12 @@ void GrassFX::capture(const Settings &s,DrawCall draw,SurfaceDraw geometry,bool 
     if(geometry.primitives){
         device_->GetStreamSource(0,source.out(),&offset,&stride);
         const int64_t first=geometry.indexed?int64_t(geometry.baseVertex)+geometry.minVertex:geometry.first;
-        if((fvf==0x212||(fvf==0x112&&prop))&&source.p&&grass_bounds::outside(source,offset,stride,first,geometry.vertices,world,map_))return;
+        // Distant props already occlude grass via native depth. Only trim
+        // their contact footprints. Water, paths and snow keep full coverage.
+        const float close[]={map_[0],map_[1],std::min(map_[2],20.f)};
+        const bool local=fastContacts_ && prop && !water && !paving && !snow && !understoryFrame_;
+        if((fvf==0x212||(fvf==0x112&&prop))&&source.p&&
+           grass_bounds::outside(source,offset,stride,first,geometry.vertices,world,local?close:map_))return;
     }
     if(pending_.size()>=commands_.size())flush();
     auto release=[](Command *c){c->clear();};
@@ -690,8 +696,7 @@ bool GrassFX::replacesNativeCard(const Settings &s){
 }
 void GrassFX::beforeTranslucency(const Settings &s,bool ownScene){
     const performance::EffectReads::Input inputState(device_);
-    if(!started_||failed_||!s.hasGroundCover()||
-       (rendered_&&(!snowFrame_||snowRendered_)))return;
+    if(!awaitingTranslucency()||!s.hasGroundCover())return;
     DWORD blend=0,z=0,fvf=0;
     inputState.GetRenderState(D3DRS_ALPHABLENDENABLE,&blend);
     inputState.GetRenderState(D3DRS_ZENABLE,&z);
