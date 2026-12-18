@@ -70,8 +70,8 @@ Output GrassModelVS(Input i){
     [branch] if(GroundControl.z>0){
         float2 seed=cell+i.anchor*31.7;
         float breadth=Hash(seed+4.3);
-        local=anchor+(local-anchor)*lerp(.60,1.43,breadth);
-        stature=lerp(.48,1.45,Hash(seed+78.2));
+        local=anchor+(local-anchor)*lerp(.70,1.43,breadth);
+        stature=lerp(.64,1.45,Hash(seed+78.2));
     }
     float2 planted=origin+anchor;
     float2 uv=float2((planted.x-Map.x)/(2*Map.z)+.5,.5-(planted.y-Map.y)/(2*Map.z));
@@ -129,7 +129,7 @@ float4 GrassModelPS(Output i,float2 pixel:VPOS,out float4 mask:COLOR1):COLOR0 {
         // retaining the darker painted bases and veins of the wetland leaf.
         float tip=smoothstep(.04,.90,1-i.uv.y);
         float3 tint=lerp(float3(.98,.98,1),float3(1.15,1.04,1),tip);
-        art.rgb=saturate(lerp(leaf,dot(leaf,float3(.21,.72,.07)),.23)*tint);
+        art.rgb=saturate(lerp(leaf,dot(leaf,float3(.21,.72,.07)),.17)*tint);
     }
     // Mip alpha represents fractional coverage. Keep the opaque core, but
     // let filtered edges cross the old half-alpha threshold continuously.

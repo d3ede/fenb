@@ -68,16 +68,15 @@ float4 GrassCapturePS(Output i):COLOR0 {
         if(water>.5 && i.world.y<=water+.025)coverage=min(coverage,0);
         [branch] if(WetlandMap.w>0){
             // Both grass passes read the same world-locked choice. Scatter
-            // the bank edge over one map cell on each side, never the water.
+            // the bank edge within half a ground texel, never the water.
             float2 cell=floor(float2(dot(i.world.xz,float2(.83,.37)),
                                      dot(i.world.xz,float2(-.37,.83))));
             float3 h=frac(cell.xyx*float3(.1031,.1030,.0973));
             h+=dot(h,h.yxz+33.33);
             float3 roll=frac((h.xxy+h.yzz)*h.zyx);
-            float2 bankUV=at+(roll.xy-.5)*16*WetlandMap.z;
-            float level=tex2Dlod(Wetlands,float4(bankUV,0,0)).g*255;
-            float upland=smoothstep(1,5.25,abs(i.world.y-level));
-            if(level>.5 && roll.z>=upland)slope=-slope;
+            float2 bankUV=at+(roll.xy-.5)*4*WetlandMap.z;
+            float weight=tex2Dlod(Wetlands,float4(bankUV,0,0)).g;
+            if(roll.z<weight)slope=-slope;
         }
     }
     return float4(i.world.y,coverage,slope,sampleValue);

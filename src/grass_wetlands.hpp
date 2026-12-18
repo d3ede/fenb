@@ -7,7 +7,7 @@
 // Native water can be submitted after translucent foliage has already forced
 // grass to draw. Read the small patch table independently of draw order.
 namespace wetlands {
-constexpr int TileSize=512, PatchSize=32, CellSize=8, Side=2*TileSize/CellSize;
+constexpr int TileSize=512, PatchSize=32, CellSize=4, Side=2*TileSize/CellSize;
 inline float patchRoll(int i,int j) {
     unsigned v=unsigned(i)*0x9e3779b9u+unsigned(j)*0x85ebca6bu;
     v=(v^(v>>16))*0x7feb352du;
@@ -31,7 +31,7 @@ inline bool grows(float x,float z) {
     return patchRoll(int(std::floor(8*x)),int(std::floor(8*z)))<chance;
 }
 // Supported v3 landscapes with four world units per grid interval. Never
-// guess a world from overlapping coordinates or apply Madrigal plants elsewhere.
+// guess a world from overlapping coordinates or apply Madrigal layers elsewhere.
 inline const wchar_t *landscape(unsigned id) {
     switch(id){
     case 1:return L"WdMadrigal";
@@ -57,14 +57,67 @@ inline const wchar_t *landscape(unsigned id) {
     default:return nullptr;
     }
 }
-struct Marker { float x,y,z; };
+constexpr int Cells=TileSize/CellSize, Span=PatchSize/CellSize;
+struct Ground {
+    BYTE marsh=0,meadow=0;
+};
 struct Tile {
     int x=-1,z=-1;
     std::array<BYTE,256> water{};
-    std::vector<Marker> plants;
+    std::vector<Ground> ground;
+
+    void readGround(FILE *file) {
+        const int layers=fgetc(file);
+        if(layers<1||layers>64)return;
+        constexpr long flags=256*4, bytes=Cells*Cells*4;
+        const long start=ftell(file);
+        if(start<0)return;
+        // Layer IDs are local to Madrigal. Shared layers also occur in
+        // unrelated regions, so identify each texture set before using it.
+        WORD ids[64]{};
+        for(int i=0;i<layers;++i){
+            if(fread(ids+i,2,1,file)!=1||fseek(file,flags+bytes,SEEK_CUR))return;
+        }
+        auto has=[&](int id){return std::find(ids,ids+layers,id)!=ids+layers;};
+        if(!has(86)&&!has(59)&&!has(84)&&!has(85)&&!has(89))return;
+        std::vector<BYTE> rgba(bytes);
+        // A palette can contain traces left by the terrain editor. Require
+        // at least one full texel of accumulated paint for each signature.
+        auto painted=[&](int id){
+            for(int i=0;i<layers;++i)if(ids[i]==id){
+                if(fseek(file,start+i*(2+flags+bytes)+2+flags,SEEK_SET)||
+                   fread(rgba.data(),bytes,1,file)!=1)return false;
+                int sum=0;
+                for(int k=3;k<bytes;k+=4)if((sum+=rgba[k])>=255)return true;
+            }
+            return false;
+        };
+        // The vine forest in Darkon 3 uses the 67/82/85 set without 86.
+        const bool darkon=painted(86)||(painted(82)&&painted(67)&&painted(85));
+        const bool tenetar=painted(57)&&painted(59);
+        if(fseek(file,start,SEEK_SET))return;
+        std::vector<Ground> mask(Cells*Cells);
+        for(int i=0;i<layers;++i){
+            const int id=ids[i];
+            const bool marsh=(darkon&&(id==84||id==85||id==86))||
+                             (tenetar&&(id==3||id==57||id==59));
+            const bool meadow=id==0||id==89||id==84||id==85;
+            if(!marsh&&!meadow){
+                if(fseek(file,2+flags+bytes,SEEK_CUR))return;
+                continue;
+            }
+            if(fseek(file,2+flags,SEEK_CUR)||fread(rgba.data(),bytes,1,file)!=1)return;
+            // Blend maps store additive weights, including the first layer.
+            for(int k=0;k<Cells*Cells;++k){
+                auto &v=marsh?mask[k].marsh:mask[k].meadow;
+                v=BYTE(std::min(255,v+rgba[4*k+3]));
+            }
+        }
+        ground.swap(mask);
+    }
 
     void load(const std::wstring &root,int tx,int tz,unsigned world) {
-        x=tx;z=tz;water.fill(0);plants.clear();
+        x=tx;z=tz;water.fill(0);ground.clear();
         if(tx<0||tz<0||tx>=30||tz>=30)return;
         wchar_t suffix[20]{};
         swprintf_s(suffix,L"%02d-%02d.lnd",tx,tz);
@@ -76,70 +129,63 @@ struct Tile {
         BYTE patches[256][2]{};
         if(!f||fread(header,sizeof(header),1,f.get())!=1||header[0]!=3||header[1]!=tx||header[2]!=tz||
            fseek(f.get(),129*129*4,SEEK_CUR)||fread(patches,sizeof(patches),1,f.get())!=1)return;
-        bool wet=false;
         for(int i=0;i<256;++i) {
             // Low bits are the type. The upper bits select the animation.
             if((patches[i][1]&3)==2)water[i]=patches[i][0];
-            wet|=water[i]!=0;
         }
-        if(!wet||world!=1||fseek(f.get(),256,SEEK_CUR))return;
-        const int layers=fgetc(f.get());
-        constexpr long layerBytes=2+256*4+128*128*4;
-        unsigned count=0;
-        if(layers<1||layers>64||fseek(f.get(),layers*layerBytes,SEEK_CUR)||
-           fread(&count,4,1,f.get())!=1||count>20000)return;
-        // Only read static placements, skipping all layer textures and meshes.
-        for(unsigned i=0;i<count;++i) {
-            struct Object { unsigned type,pad[4];float x,y,z,scale[3];unsigned kind,id,tail[3]; } obj;
-            static_assert(sizeof(Object)==64);
-            if(fread(&obj,sizeof(obj),1,f.get())!=1){plants.clear();return;}
-            if(obj.type||obj.kind||!(obj.x>=0&&obj.x<=128&&obj.z>=0&&obj.z<=128&&obj.y>=0&&obj.y<=255))continue;
-            // HarPlant08/11 and HarTree01, or Darkon's MaTaPrLongGrass and MaTaPrBracken.
-            if(obj.id==1021||obj.id==1024||obj.id==1033||obj.id==549||obj.id==555)
-                plants.push_back({tx*TileSize+4*obj.x,obj.y,tz*TileSize+4*obj.z});
-        }
+        if(world==1&&!fseek(f.get(),256,SEEK_CUR))readGround(f.get());
     }
 };
 
 struct Field {
-    // Red holds the water plane over this patch. Green is the level of a
-    // nearby vegetated pool, including its dry banks. Zero means absent.
-    std::array<DWORD,Side*Side> pixels{};
+    // Red holds the exact plane for water rejection. Green independently
+    // selects the species using the local texture weights.
+    std::vector<DWORD> pixels;
     bool wet=false,marsh=false;
     void build(const std::array<Tile,4> &tiles,int left,int top) {
-        *this={};
-        auto level=[&](int x,int z)->int {
-            if(x<0||z<0)return 0;
-            const auto &tile=tiles[((z/TileSize)&1)*2+((x/TileSize)&1)];
-            if(tile.x!=x/TileSize||tile.z!=z/TileSize)return 0;
-            return tile.water[(z%TileSize)/PatchSize*16+(x%TileSize)/PatchSize];
-        };
-        for(int j=0;j<Side;++j)for(int i=0;i<Side;++i){
-            const int x=left+i*CellSize+CellSize/2,z=top+j*CellSize+CellSize/2;
-            const int water=level(x,z);
-            pixels[j*Side+i]=DWORD(water)<<16;
-            wet|=water>0;
-        }
-        // Limit the new species to connected shallow pools. An isolated
-        // water square, a dry fern or a different floor cannot seed a marsh.
-        for(const auto &tile:tiles)for(const auto &p:tile.plants) {
-            const int cx=int(p.x)/PatchSize,cz=int(p.z)/PatchSize;
-            int count=0,sum=0;
-            for(int j=cz-2;j<=cz+2;++j)for(int i=cx-2;i<=cx+2;++i){
-                const int y=level(i*PatchSize,j*PatchSize);
-                if(y&&std::abs(p.y-y)<=2){++count;sum+=y;}
+        wet=marsh=false;
+        pixels.assign(Side*Side,0);
+        std::vector<BYTE> influence(Side*Side);
+        for(const auto &tile:tiles){
+            const int x=(tile.x*TileSize-left)/CellSize,z=(tile.z*TileSize-top)/CellSize;
+            if(x<0||z<0||x>=Side||z>=Side)continue;
+            for(int j=0;j<Cells;++j)for(int i=0;i<Cells;++i){
+                const int k=(z+j)*Side+x+i;
+                const auto water=tile.water[j/Span*16+i/Span];
+                wet|=water!=0;
+                pixels[k]=DWORD(water)<<16;
+                if(tile.ground.empty())continue;
+                const auto g=tile.ground[j*Cells+i];
+                pixels[k]|=(DWORD(g.marsh)<<8)|g.meadow;
+                influence[k]=g.marsh;
+                marsh|=g.marsh!=0;
             }
-            if(count<10)continue;
-            const int y=(sum+count/2)/count;
-            constexpr int radius=56;
-            for(int j=std::max(0,(int(p.z)-top-radius)/CellSize);j<Side&&j*CellSize<=p.z-top+radius;++j)
-                for(int i=std::max(0,(int(p.x)-left-radius)/CellSize);i<Side&&i*CellSize<=p.x-left+radius;++i) {
-                    const float dx=left+(i+.5f)*CellSize-p.x,dz=top+(j+.5f)*CellSize-p.z;
-                    if(dx*dx+dz*dz>radius*radius)continue;
-                    auto &v=pixels[j*Side+i];
-                    v=(v&0xff0000u)|(DWORD(y)<<8);
-                    marsh=true;
+        }
+        // A shared meadow texture can bridge gaps in painted marsh soil,
+        // but cannot seed a marsh. Fade across 16 texels (64 world units).
+        if(marsh)for(int pass:{1,-1}){
+            for(int row=0;row<Side;++row)for(int col=0;col<Side;++col){
+                const int n=row*Side+col,k=pass==1?n:Side*Side-1-n;
+                int v=influence[k];
+                if(col)v=std::max(v,influence[k-pass]-16);
+                if(row){
+                    v=std::max(v,influence[k-pass*Side]-16);
+                    if(col)v=std::max(v,influence[k-pass*(Side+1)]-23);
+                    if(col+1<Side)v=std::max(v,influence[k-pass*(Side-1)]-23);
                 }
+                influence[k]=BYTE(v);
+            }
+        }
+        for(int k=0;k<Side*Side;++k){
+            const int base=(pixels[k]>>8)&255,shared=pixels[k]&255;
+            const int edge=std::min(255,2*int(influence[k]));
+            // Small interleaved layers (such as 65/67 inside 84) must not
+            // switch isolated tufts back to meadow. Bridge two texels on
+            // any grass-eligible ground. The terrain coverage still rejects
+            // bare dirt, paving and steep slopes.
+            const int core=std::clamp((int(influence[k])-144)*4,0,255);
+            const int weight=std::max(core,std::min(255,base+(shared*edge+127)/255));
+            pixels[k]=(pixels[k]&0xff0000u)|(DWORD(weight)<<8);
         }
     }
 };
@@ -164,8 +210,8 @@ struct Cache {
     void reset(){texture.out();x=z=-1;tiles={};world=0;}
     void update(IDirect3DDevice9 *device,const std::wstring &root,unsigned id,float px,float pz) {
         if(world!=id){reset();world=id;}
-        // Keep at least 256 units around the player for grass (100),
-        // plant clusters (56) and their water neighbourhood (up to 96).
+        // Keep at least 256 units around the player for grass (100)
+        // and the terrain texture transition (64).
         const int tx=int(px+TileSize/2)/TileSize-1,tz=int(pz+TileSize/2)/TileSize-1;
         const int left=tx*TileSize,top=tz*TileSize;
         if(left==x&&top==z)return;

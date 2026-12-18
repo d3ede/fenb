@@ -66,10 +66,14 @@ Marsh leaves follow local ground brightness even with terrain tint off.
 
 On supported maps, the local v3 landscape files provide the water height for each
 32-unit patch before foliage can trigger an early grass draw. Roots below
-the plane are excluded, including when WaterFX is off. Madrigal marsh candidates
-require native wetland plants near a broad pool and the existing grass
-coverage and slope checks. The two grasses mix over the bank edges and
-between 1 and 5.25 height units above the water. Only species selection
-uses the scattered boundary. Water exclusion stays exact. Missing or
+the plane are excluded, including when WaterFX is off. On Madrigal, the
+painted terrain layers determine the grass species independently of water
+and plant placements. Tenetar uses layers 3, 57 and 59 in the 57/59 palette.
+Darkon uses 84, 85 and 86 in palettes containing 86 or the 67/82/85 combination.
+Signature layers need at least one full texel of accumulated paint. The
+blend weights are sampled every four world units. Small gaps between
+marsh textures retain the same species. On shared meadow layers, the
+transition extends up to 64 units across landscape boundaries. The usual
+grass coverage and slope checks still apply. Missing or
 unsupported landscape files leave the normal draw-time water checks in
 place. If the mesh cannot load, ordinary grass keeps the water exclusion.

@@ -117,22 +117,56 @@ int main(int argc,char **argv){
         std::array<wetlands::Tile,4> tiles;
         auto &west=tiles[0],&east=tiles[1];
         west.x=west.z=east.z=0;east.x=1;
-        west.plants.push_back({508,52,80});
-        west.water[2*16+15]=52;
+        // Miniature v3 layer stacks. The same meadow and clay also appear
+        // outside wetland palettes. Only painted layers count as seeds.
+        auto paint=[](wetlands::Tile &tile,WORD first,WORD second,int forest=-1){
+            std::filesystem::create_directories("artifacts/grass-test-empty");
+            std::unique_ptr<FILE,decltype(&fclose)> f(fopen("artifacts/grass-test-empty/ground.bin","w+bD"),fclose);
+            if(!f)return false;
+            fputc(forest<0?3:4,f.get());
+            std::vector<DWORD> layer(256+128*128);
+            for(WORD id:{WORD(0),first,second}){
+                fwrite(&id,2,1,f.get());
+                for(int i=0;i<128*128;++i){
+                    const int x=i%128;
+                    const int alpha=id==0?(x<64?255:0):id==first?(x<64?0:170):(x<64?0:85);
+                    layer[256+i]=DWORD(alpha)<<24;
+                }
+                fwrite(layer.data(),4,layer.size(),f.get());
+            }
+            if(forest>=0){
+                const WORD id=82;
+                fwrite(&id,2,1,f.get());
+                std::fill(layer.begin(),layer.end(),0);
+                layer[256]=DWORD(forest)<<24;
+                fwrite(layer.data(),4,layer.size(),f.get());
+            }
+            rewind(f.get());
+            tile.readGround(f.get());
+            return true;
+        };
+        CHECK(paint(west,59,57)&&paint(east,85,86));
         wetlands::Field field;
+        auto pixel=[&](int x,int z){return field.pixels[z/4*wetlands::Side+x/4];};
         field.build(tiles,0,0);
-        CHECK(field.wet&&!field.marsh);
-        for(int z=0;z<5;++z)for(int x=0;x<2;++x){
-            east.water[z*16+x]=52;
-            west.water[z*16+15-x]=52;
-        }
+        CHECK(!field.wet&&field.marsh);
+        CHECK(pixel(460,80)==0xff00&&pixel(900,80)==0xff00);
+        CHECK(pixel(516,80)==0xff00&&pixel(572,80)==0);
+        CHECK(pixel(556,80)>0&&pixel(556,80)<0xff00);
+        // A small gap in the layer stack should not create a bright tuft.
+        east.ground[20*128+96]={};
         field.build(tiles,0,0);
-        auto pixel=[&](int x,int z){return field.pixels[z/8*wetlands::Side+x/8];};
-        CHECK(field.marsh&&pixel(516,80)==0x343400&&pixel(420,80)==0);
-        CHECK(pixel(460,80)==0x343400&&pixel(572,80)==0x340000);
-        west.plants.front().y=60;
+        CHECK(pixel(896,80)==0xff00);
+        const auto dry=field.pixels;
+        east.water.fill(52);
+        field.build(tiles,0,0);
+        CHECK(field.wet&&pixel(516,80)==0x34ff00&&pixel(572,80)==0x340000);
+        for(size_t i=0;i<dry.size();++i)CHECK((field.pixels[i]&0xff00)==dry[i]);
+        CHECK(paint(west,59,85)&&paint(east,85,84));
         field.build(tiles,0,0);
         CHECK(!field.marsh&&pixel(516,80)==0x340000);
+        CHECK(paint(east,85,67,8)&&east.ground[100].marsh==0);
+        CHECK(paint(east,85,67,255)&&east.ground[100].marsh==170);
         // Most 3x3 neighbourhoods should mix grass and open ground.
         // Keep some intact stands and clearings on both banks.
         for(const auto &[cx,cz]:{std::pair{6420,6424},std::pair{3306,3874}}){
