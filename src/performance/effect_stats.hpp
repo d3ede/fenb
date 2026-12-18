@@ -8,4 +8,9 @@ struct EffectStats {
     DWORD rigid = 0, animated = 0, grass = 0, mirror = 0, surface = 0;
 };
 inline constinit thread_local EffectStats effectStats{};
+struct FanStats {
+    DWORD magic = 0x314e4146; // FAN1
+    DWORD sfxChecks = 0, system = 0, managed = 0, uploads = 0, mirrored = 0, nativeSaved = 0;
+};
+inline constinit thread_local FanStats fanStats{};
 }

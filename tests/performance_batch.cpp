@@ -215,6 +215,107 @@ void draw(bool force, int mode) {
             OK(d->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 2));
     }
 }
+static void checkFans(IDirect3DSurface9 *rt, IDirect3DSurface9 *sys, DWORD *stats) {
+    // The FVF and state combiner used by native unlit particle quads.
+    const float quad[4][5] = {{-.06f, .15f, .5f, 0, 0}, {.06f, .15f, .5f, 1, 0},
+                              {.06f,-.15f, .5f, 1, 1}, {-.06f,-.15f, .5f, 0, 1}};
+    VB *stream = nullptr;
+    OK(d->CreateVertexBuffer(sizeof(quad), D3DUSAGE_WRITEONLY, 0x102, D3DPOOL_SYSTEMMEM, &stream, nullptr));
+    void *p = nullptr;
+    OK(stream->Lock(0, 0, &p, 0));
+    memcpy(p, quad, sizeof(quad));
+    OK(stream->Unlock());
+    IDirect3DTexture9 *art = nullptr;
+    OK(d->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &art, nullptr));
+    D3DLOCKED_RECT lr;
+    OK(art->LockRect(0, &lr, nullptr, 0));
+    *static_cast<DWORD *>(lr.pBits) = 0xff70a0c0;
+    OK(art->UnlockRect(0));
+    Block *original;
+    OK(d->CreateStateBlock(D3DSBT_ALL, &original));
+    OK(d->SetFVF(0x102));
+    OK(d->SetVertexShader(nullptr));
+    OK(d->SetPixelShader(nullptr));
+    OK(d->SetStreamSource(0, stream, 0, 20));
+    OK(d->SetTexture(0, art));
+    for (auto k : {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_LIGHTING, D3DRS_FOGENABLE, D3DRS_SPECULARENABLE,
+                   D3DRS_ALPHATESTENABLE, D3DRS_SCISSORTESTENABLE})
+        OK(d->SetRenderState(k, FALSE));
+    OK(d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE));
+    OK(d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA));
+    OK(d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA));
+    OK(d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE));
+    OK(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+    OK(d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
+    OK(d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE));
+    OK(d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE));
+    OK(d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR));
+    OK(d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE));
+    D3DMATRIX id{};
+    id._11 = id._22 = id._33 = id._44 = 1;
+    OK(d->SetTransform(D3DTS_VIEW, &id));
+    OK(d->SetTransform(D3DTS_PROJECTION, &id));
+    std::vector<DWORD> expected, actual(width * height);
+    for (int pass = 0; pass < 3; ++pass) {
+        if (pass == 2) {
+            // A partial upload invalidates the immutable mirror.
+            OK(stream->Lock(0, sizeof(float), &p, 0));
+            memcpy(p, quad, sizeof(float));
+            OK(stream->Unlock());
+        }
+        const DWORD before = stats[35];
+        OK(d->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff0a1020, 1, 0));
+        OK(d->BeginScene());
+        for (int i = 0; i < 80; ++i) {
+            auto m = id;
+            m._41 = ((i % 16) - 7.5f) * .11f;
+            m._42 = (i / 16 - 2) * .33f;
+            OK(d->SetTransform(D3DTS_WORLD, &m));
+            OK(d->SetRenderState(D3DRS_TEXTUREFACTOR, (48u + i * 2) << 24));
+            OK(d->DrawPrimitive(D3DPT_TRIANGLEFAN, 0, 2));
+            if (!pass || i == 11) {
+                D3DMATRIX got;
+                OK(d->GetTransform(D3DTS_WORLD, &got));
+                assert(!memcmp(&got, &m, sizeof(m)));
+            }
+        }
+        // State written after the last fan also belongs to the caller.
+        OK(d->SetTransform(D3DTS_WORLD, &id));
+        OK(d->SetRenderState(D3DRS_TEXTUREFACTOR, 0x12345678));
+        DWORD value;
+        OK(d->GetRenderState(D3DRS_TEXTUREFACTOR, &value));
+        assert(value == 0x12345678);
+        D3DMATRIX got;
+        for (auto k : {D3DTS_VIEW, D3DTS_WORLD}) {
+            OK(d->GetTransform(k, &got));
+            assert(!memcmp(&got, &id, sizeof(id)));
+        }
+        OK(d->GetFVF(&value));
+        assert(value == 0x102);
+        OK(d->GetTextureStageState(0, D3DTSS_ALPHAARG2, &value));
+        assert(value == D3DTA_TFACTOR);
+        VB *bound;
+        UINT start, step;
+        OK(d->GetStreamSource(0, &bound, &start, &step));
+        assert(bound == stream && !start && step == 20);
+        bound->Release();
+        OK(d->EndScene());
+        OK(d->GetRenderTargetData(rt, sys));
+        OK(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY));
+        for (int y = 0; y < height; ++y)
+            memcpy(&actual[y * width], (BYTE *)lr.pBits + y * lr.Pitch, width * 4);
+        OK(sys->UnlockRect());
+        if (!pass) expected = actual;
+        assert(expected == actual && std::count(actual.begin(), actual.end(), actual[0]) < width * height - 1000);
+        OK(d->Present(nullptr, nullptr, nullptr, nullptr));
+        assert(stats[35] - before == (pass == 1 ? 77 : 0));
+        assert(!stats[41]);
+    }
+    OK(original->Apply());
+    original->Release();
+    art->Release();
+    stream->Release();
+}
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     const int frames = argc > 1 ? atoi(argv[1]) : 3, mode = argc > 2 ? atoi(argv[2]) : 0;
@@ -348,6 +449,7 @@ int main(int argc, char **argv) {
             assert(s[48] + s[57] == (frames + 13) * 2 * labels);
             assert(s[47] + s[58] == (frames + 13) * labels);
         }
+        if (!mode) checkFans(rt, sys, s);
         UnmapViewOfFile(s);
         CloseHandle(mapping);
     }

@@ -371,6 +371,22 @@ HRESULT Submission::indexed(D3DPRIMITIVETYPE type, INT base, UINT lo, UINT count
     return D3D_OK;
 }
 
+HRESULT Submission::nativeFan() {
+    if (kind==Kind::fans && particles.append()) {
+        ++draws.ordinary;
+        return particles.full()?flush():D3D_OK;
+    }
+    if (auto hr = flush(); FAILED(hr))
+        return hr;
+    forget();
+    if (canDraw() && hardware && cap >= 128 && particles.open(d) && particles.append()) {
+        ++draws.ordinary;
+        start(Kind::fans);
+        return D3D_OK;
+    }
+    return particle_buffer::drawSystemFan(d);
+}
+
 HRESULT Submission::linear(D3DPRIMITIVETYPE type, UINT first, UINT n) {
     ++draws.ordinary;
     if (!canDraw() || type != D3DPT_TRIANGLELIST || !n || n > cap || first > UINT_MAX - n * 3) {
@@ -470,6 +486,14 @@ HRESULT Submission::flush() {
     if (outstanding == this)
         outstanding = nullptr;
     HRESULT result = D3D_OK;
+    if (k == Kind::fans) {
+        result=particles.finish(d,draws.ordinarySaved);
+        if (FAILED(result)) {
+            ++draws.failures;
+            broken=true;
+        }
+        return result;
+    }
     if (k == Kind::palette)
         return delta[1].submit(d, paletteRejected);
     if (k == Kind::outfit) {

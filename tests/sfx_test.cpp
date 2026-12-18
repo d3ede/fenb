@@ -320,22 +320,35 @@ int main(int argc, char **argv) {
         CHECK(nativeFan(9,4) && sampled.power==0);
         CHECK(nativeFan(1,2) && sampled.power==0);
 #ifdef FENB_ENGINE_OPTIMIZATIONS
-        {
+        for (auto pool : {D3DPOOL_MANAGED,D3DPOOL_SYSTEMMEM}) {
             // Different world matrices and texture factors, same art and pipeline.
             // Compare all pixels and the restored native device, including constants.
             Com<IDirect3DVertexBuffer9> stream;
             const float quad[4][5]={{-.32f,.32f,0,0,0},{.32f,.32f,0,1,0},
                                     {.32f,-.32f,0,1,1},{-.32f,-.32f,0,0,1}};
             CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(quad),D3DUSAGE_WRITEONLY,0x102,
-                                                  D3DPOOL_MANAGED,stream.out(),nullptr)));
+                                                  pool,stream.out(),nullptr)));
             void *data=nullptr;
             CHECK(SUCCEEDED(stream->Lock(0,0,&data,0)));
+            particle_buffer::Write write(stream);
+            write.begin(stream,0,0,data,0);
             memcpy(data,quad,sizeof(quad));
+            write.finish(stream);
             CHECK(SUCCEEDED(stream->Unlock()));
             ParticleDraw fan{D3DPT_TRIANGLEFAN,2};
             fan.buffered={D3DPT_TRIANGLEFAN,0,2};
             std::vector<DWORD> reference,empty;
-            for (bool reuse : {false,true}) {
+            for (unsigned run=0;run<4;++run) {
+                const bool reuse=run!=0;
+                if (run==3) {
+                    // Partial locks invalidate even an otherwise identical upload.
+                    CHECK(SUCCEEDED(stream->Lock(0,4,&data,0)));
+                    write.begin(stream,0,4,data,0);
+                    memcpy(data,quad,4);
+                    write.finish(stream);
+                    CHECK(SUCCEEDED(stream->Unlock()));
+                }
+                const auto initial=performance::fanStats;
                 CHECK(nativeFan(1,2));
                 CHECK(SUCCEEDED(d->SetStreamSource(0,stream,0,20)));
                 d->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_TFACTOR);
@@ -363,6 +376,14 @@ int main(int argc, char **argv) {
                 }
                 sfx.end();
                 CHECK(!sfx.keepFan());
+                const auto &stats=performance::fanStats;
+                const bool mirrored=pool==D3DPOOL_SYSTEMMEM && (run==1 || run==2);
+                CHECK(stats.mirrored-initial.mirrored==(mirrored?4u:0u));
+                CHECK(stats.uploads-initial.uploads==(mirrored && run==1?1u:0u));
+                Com<IDirect3DVertexBuffer9> bound;
+                UINT offset=1,stride=0;
+                CHECK(SUCCEEDED(d->GetStreamSource(0,bound.out(),&offset,&stride)));
+                CHECK(bound.p==stream.p && !offset && stride==20);
                 d->SetTransform(D3DTS_WORLD,&id);
                 CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
                 CHECK(SUCCEEDED(d->EndScene()));

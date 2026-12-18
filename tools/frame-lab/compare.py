@@ -33,6 +33,12 @@ def measure(args, tape, dll, path, effects, turns=()):
             raise ValueError(f'Expected one {key} in FENB.ini')
     (path / 'FENB.ini').write_bytes(config)
     env = dict(os.environ, PATH=str(args.ini.resolve().parent)+os.pathsep+os.environ['PATH'])
+    for key in ('FENB_REPLAY_SYSTEM_FANS', 'FENB_REPLAY_STATIC_VIEW'):
+        env.pop(key, None)
+    if args.system_fans:
+        env['FENB_REPLAY_SYSTEM_FANS'] = '1'
+    if args.static_view is not None:
+        env['FENB_REPLAY_STATIC_VIEW'] = str(args.static_view)
     env.pop('FENB_REPLAY_THROUGHPUT', None)
     if args.throughput:
         env['FENB_REPLAY_THROUGHPUT'] = '1'
@@ -70,6 +76,9 @@ def main():
     for key in ('tape', 'ini', 'exe', 'before', 'after', 'out'):
         parser.add_argument(key, type=Path)
     parser.add_argument('--samples', type=int, default=20, choices=range(1, 401), metavar='1..400')
+    parser.add_argument('--no-effects', action='store_true', help='measure native rendering with engine optimizations on')
+    parser.add_argument('--system-fans', action='store_true', help='model system-memory XYZ/UV quads on old tapes only')
+    parser.add_argument('--static-view', type=int, help='repeat one zero-based view, excluding recorded resource uploads')
     parser.add_argument('--paired', action='store_true', help='alternate complete routes on two isolated devices')
     parser.add_argument('--keep-view', type=int, default=-1, help='keep only this pair of BGRX buffers')
     parser.add_argument('--throughput', action='store_true', help='include Present and wait for the GPU once per route, no snapshots')
@@ -85,9 +94,12 @@ def main():
         magic, version, w, h, views, draws, objects, missing, skipped, bounded, size = struct.unpack('<11I', f.read(44))
     if (magic, version, size) != (0x31504646, 1, tape.stat().st_size) or not 1 <= views <= 10:
         raise RuntimeError('Incomplete or incompatible scene')
+    if args.static_view is not None and not 0 <= args.static_view < views:
+        parser.error('--static-view is out of range')
     args.views = views
     report = dict(tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
                   assets=objects, missing=missing, skipped=skipped, bounded=bounded,
+                  effects=not args.no_effects, legacy_system_fans=args.system_fans, static_view=args.static_view,
                   samples_per_view=args.samples, paired=args.paired, reverse=args.reverse,
                   throughput=args.throughput, cpu=args.cpu, delta=[])
     if missing or skipped:
@@ -101,13 +113,13 @@ def main():
             pair = 'Local\\FENBRoute-' + uuid.uuid4().hex
             with ThreadPoolExecutor(max_workers=2) as pool:
                 tasks = {key: pool.submit(measure, args, tape, getattr(args, key).resolve(),
-                                          root/key, True, (pair, str(i ^ int(args.reverse))))
+                                          root/key, not args.no_effects, (pair, str(i ^ int(args.reverse))))
                          for i, key in enumerate(('before', 'after'))}
                 for key, task in tasks.items():
                     report[key] = task.result()
         else:
             for key in ('before', 'after'):
-                report[key] = measure(args, tape, getattr(args, key).resolve(), root/key, True)
+                report[key] = measure(args, tape, getattr(args, key).resolve(), root/key, not args.no_effects)
         for key in ('before', 'after'):
             if args.throughput:
                 print(key, report[key]['fps'], 'replay frames/s', flush=True)

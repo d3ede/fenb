@@ -73,3 +73,16 @@ With multiple clients, select the PID you want to measure. Keep the scene,
 camera, resolution and graphics settings fixed for each interval. Compare
 frame times as well as draw counts. The CPU and I/O counters overlap the
 timed phases and should be read separately.
+
+The frame reader also reports inclusive wall time inside the client's Draw
+calls on one frame in 31. Offscreen covers all non-backbuffer targets,
+including previews. Screen uses the last known pretransformed vertex format
+and may include visibility probes. Fan means an XYZ/UV two-triangle fan.
+These are submission costs. They can include deferred work or driver stalls
+and exclude work flushed by later state changes. They overlap the scene timer.
+
+The fan counters use all frames. With effects enabled, system and managed
+count eligible stream checks, uploads counts managed copies, and mirrored
+counts draws served from that copy. Reuse requires an exact match against
+the last complete write. Without effects, nativeSaved counts calls eliminated
+by combining adjacent unlit quads. Partial writes invalidate both paths.

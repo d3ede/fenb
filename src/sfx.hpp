@@ -1,5 +1,6 @@
 #pragma once
 #include "performance/effect_reads.hpp"
+#include "performance/effect_stats.hpp"
 #include "settings.hpp"
 #include "character_light.hpp"
 #include "scene_tags.hpp"
@@ -195,6 +196,55 @@ class SfxFX {
         bool lights;
         IDirect3DTexture9 *texture=nullptr; // bound at stage 0 until the next proxy boundary
     } fan_{};
+    Com<IDirect3DVertexBuffer9> savedFan_, gpuFan_;
+    particle_buffer::Snapshot gpuData_;
+    bool attemptedFan_ = false, skipFan_ = false;
+
+    // Vertex shaders bypass drawSystemFan's fixed-function upload. Repeated
+    // SYSTEMMEM draws otherwise make the driver stage the same 80 bytes on
+    // every sprite. Keep one managed copy, never read the WRITEONLY source,
+    // and restore the original stream before the next observable command.
+    void bindFan() {
+        auto &stats = performance::fanStats;
+        ++stats.sfxChecks;
+        particle_buffer::Snapshot data;
+        DWORD bytes=sizeof(data);
+        UINT off=0,stride=0,freq=0;
+        Com<IDirect3DVertexBuffer9> stream;
+        D3DVERTEXBUFFER_DESC desc{};
+        if(FAILED(device_->GetStreamSource(0,stream.out(),&off,&stride))|| !stream.p || off || stride!=20 ||
+           FAILED(stream->GetDesc(&desc))||desc.FVF!=0x102||desc.Size!=80||
+           desc.Usage!=D3DUSAGE_WRITEONLY)return;
+        if(desc.Pool==D3DPOOL_MANAGED) ++stats.managed;
+        if(desc.Pool!=D3DPOOL_SYSTEMMEM)return;
+        ++stats.system;
+        if(skipFan_ || FAILED(device_->GetStreamSourceFreq(0,&freq))||freq!=1||
+           FAILED(stream->GetPrivateData(particle_buffer::Tag,&data,&bytes))||
+           bytes!=sizeof(data)||data.size!=80)return;
+        if(!gpuFan_.p || memcmp(data.bytes.data(),gpuData_.bytes.data(),80)){
+            // Alternating or mutable uploads must not cause allocation churn.
+            // At most one creation per frame. A rejected pool (e.g. 9Ex)
+            // falls back to native submissions until device invalidation.
+            if(attemptedFan_)return;
+            attemptedFan_=skipFan_=true;
+            Com<IDirect3DVertexBuffer9> copy;
+            void *dest=nullptr;
+            if(FAILED(device_->CreateVertexBuffer(80,D3DUSAGE_WRITEONLY,0x102,D3DPOOL_MANAGED,copy.out(),nullptr))||
+               FAILED(copy->Lock(0,80,&dest,0)))return;
+            memcpy(dest,data.bytes.data(),80);
+            if(FAILED(copy->Unlock()))return;
+            *gpuFan_.out()=copy.p;
+            copy.p=nullptr;
+            gpuData_=data;
+            skipFan_=false;
+            ++stats.uploads;
+        }
+        if(SUCCEEDED(device_->SetStreamSource(0,gpuFan_,0,20))){
+            ++stats.mirrored;
+            *savedFan_.out()=stream.p;
+            stream.p=nullptr;
+        }
+    }
     static void unpack(DWORD value,float *out) {
         for(int i=0;i<3;++i) out[i]=float((value>>(16-i*8))&255)/255;
         out[3]=float(value>>24)/255;
@@ -308,6 +358,8 @@ class SfxFX {
     void invalidate() {
         spray_=false;
         end();
+        gpuFan_.out();
+        skipFan_=attemptedFan_=false;
         wakeVS_.out();
         wakePS_.out();
         wakeMotion_={};
@@ -327,6 +379,7 @@ class SfxFX {
     }
     void beginFrame(bool enabled,bool detailedRefinement=false,const float *waterPlayer=nullptr,
                     uint64_t worldKey=0,ULONGLONG now=GetTickCount64()) {
+        attemptedFan_=false;
         wakeMotion_.frame(enabled?waterPlayer:nullptr,enabled?worldKey:0,now);
         const bool recordMotion=enabled&&detailedRefinement;
         native_refinement::request(this,recordMotion);
@@ -614,6 +667,7 @@ class SfxFX {
         if (allowFan && compactState_ && fvf==0x102 && !draw.data && !draw.buffered.indexed &&
             !draw.buffered.first && draw.type==D3DPT_TRIANGLEFAN && draw.primitives==2 &&
             material!=3 && kind!=5 && !native_refinement::current) {
+            bindFan();
             DWORD tag=0, size=sizeof(tag);
             if (!light || (SUCCEEDED(texture->GetPrivateData(EmitterTag,&tag,&size)) && size==sizeof(tag) && !(tag&1))) {
                 fan_.view=view;
@@ -649,6 +703,7 @@ class SfxFX {
             sampleGlow(light,draw,0x102,worldView,fan_.texture,c,s,fan_.material);
         }
         ++draws_;
+        if(savedFan_.p) ++performance::fanStats.mirrored;
         result=device_->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
         return true;
     }
@@ -659,6 +714,10 @@ class SfxFX {
         if(captured_)trailLift_=std::min(.4f,height*.48f);
     }
     void end(bool up = false, bool indexed = false) {
+        if(savedFan_.p) {
+            if(FAILED(device_->SetStreamSource(0,savedFan_,0,20))) skipFan_=true;
+            savedFan_.out();
+        }
         fan_.texture=nullptr;
         if(captured_){
             // Skipped UP calls must retain the D3D9 stream/index-clearing contract.

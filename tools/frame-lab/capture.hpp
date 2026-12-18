@@ -186,7 +186,7 @@ struct Recorder {
         auto& m=*it->second;
         auto& asset=ids[resource];
         if(!asset.id||asset.gen!=m.generation){
-            DWORD fmt=0;
+            DWORD fmt=0, pool=0, usage=0;
             if(index){
                 D3DINDEXBUFFER_DESC desc{};
                 if(FAILED(static_cast<IDirect3DIndexBuffer9*>(resource)->GetDesc(&desc)))return 0;
@@ -195,9 +195,12 @@ struct Recorder {
                 D3DVERTEXBUFFER_DESC desc{};
                 if(FAILED(static_cast<IDirect3DVertexBuffer9*>(resource)->GetDesc(&desc)))return 0;
                 fmt=desc.FVF;
+                // Mesh.d was reserved. Zero still denotes an older tape.
+                pool=1+DWORD(desc.Pool);
+                usage=desc.Usage;
             }
             asset={++info.assets,m.generation};
-            emit({Mesh,DWORD(m.data.size()),asset.id,fmt,DWORD(index)},m.data.data());
+            emit({Mesh,DWORD(m.data.size()),asset.id,fmt,DWORD(index),pool,usage},m.data.data());
         }else if(m.dirty1>m.dirty0){
             emit({Patch,m.dirty1-m.dirty0,asset.id,m.dirty0},m.data.data()+m.dirty0);
         }

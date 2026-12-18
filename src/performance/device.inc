@@ -194,7 +194,10 @@ HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT Width, UINT Height, D
 HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD RenderTargetIndex,
                                           IDirect3DSurface9 *pRenderTarget) override {
     flush();
-    return inner->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+    auto hr = inner->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+    if (!RenderTargetIndex && SUCCEEDED(hr))
+        pool.passes.target(inner);
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD RenderTargetIndex,
                                           IDirect3DSurface9 **ppRenderTarget) override {
@@ -386,14 +389,18 @@ float STDMETHODCALLTYPE GetNPatchMode() override {
 HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex,
                                         UINT PrimitiveCount) override {
     flush();
-    return inner->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);
+    return pool.passes.draw(PrimitiveType, PrimitiveCount, false, [&] {
+        return inner->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);
+    });
 }
 HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE kind, INT BaseVertexIndex,
                                                UINT MinVertexIndex, UINT NumVertices, UINT startIndex,
                                                UINT primCount) override {
     flush();
-    return inner->DrawIndexedPrimitive(kind, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex,
-                                       primCount);
+    return pool.passes.draw(kind, primCount, true, [&] {
+        return inner->DrawIndexedPrimitive(kind, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex,
+                                           primCount);
+    });
 }
 HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex,
                                                  UINT NumVertices, UINT PrimitiveCount,
@@ -401,9 +408,11 @@ HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType,
                                                  CONST void *pVertexStreamZeroData,
                                                  UINT VertexStreamZeroStride) override {
     flush();
-    return inner->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount,
-                                         pIndexData, IndexDataFormat, pVertexStreamZeroData,
-                                         VertexStreamZeroStride);
+    return pool.passes.draw(PrimitiveType, PrimitiveCount, true, [&] {
+        return inner->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount,
+                                             pIndexData, IndexDataFormat, pVertexStreamZeroData,
+                                             VertexStreamZeroStride);
+    });
 }
 HRESULT STDMETHODCALLTYPE ProcessVertices(UINT SrcStartIndex, UINT DestIndex, UINT VertexCount,
                                           IDirect3DVertexBuffer9 *pDestBuffer,
@@ -422,7 +431,10 @@ HRESULT STDMETHODCALLTYPE CreateVertexDeclaration(CONST D3DVERTEXELEMENT9 *pVert
 }
 HRESULT STDMETHODCALLTYPE SetVertexDeclaration(IDirect3DVertexDeclaration9 *pDecl) override {
     flush();
-    return inner->SetVertexDeclaration(pDecl);
+    auto hr = inner->SetVertexDeclaration(pDecl);
+    if (!block && SUCCEEDED(hr))
+        pool.passes.format(0);
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE GetVertexDeclaration(IDirect3DVertexDeclaration9 **ppDecl) override {
     flush();
@@ -430,7 +442,10 @@ HRESULT STDMETHODCALLTYPE GetVertexDeclaration(IDirect3DVertexDeclaration9 **ppD
 }
 HRESULT STDMETHODCALLTYPE SetFVF(DWORD FVF) override {
     flush();
-    return inner->SetFVF(FVF);
+    auto hr = inner->SetFVF(FVF);
+    if (!block && SUCCEEDED(hr))
+        pool.passes.format(FVF);
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE GetFVF(DWORD *pFVF) override {
     flush();

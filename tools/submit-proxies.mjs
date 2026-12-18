@@ -125,7 +125,7 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
             }
             change('real_->'+name+'(', 'batch_.'+draw[name]+'(');
             if(name==='DrawPrimitive')
-                change('particle_buffer::drawSystemFan(real_)','(batch_.flush(),batch_.forget(),particle_buffer::drawSystemFan(real_))');
+                change('particle_buffer::drawSystemFan(real_)','batch_.nativeFan()');
         }
     }
     if(dev&&!['SetRenderState','SetTextureStageState','SetSamplerState','BeginStateBlock','EndStateBlock'].includes(name))

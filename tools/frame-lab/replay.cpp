@@ -33,6 +33,7 @@ static IDirect3DDevice9* d;
 static DWORD frameNo, drawCount;
 using Commands=std::vector<const Packet*>;
 static std::vector<Commands> frames;
+static bool assumeSystemFans;
 static const BYTE* bytes(const Packet& p){return reinterpret_cast<const BYTE*>(&p+1);}
 template<class T> const T* value(const Packet& p){
     REQUIRE(p.size>=sizeof(T));
@@ -73,7 +74,11 @@ static void create(const Packet& p){
             DX(d->CreateIndexBuffer(p.size,D3DUSAGE_WRITEONLY,D3DFORMAT(p.b),D3DPOOL_MANAGED,&ib,nullptr));o.obj=ib;
         }else{
             IDirect3DVertexBuffer9* vb=nullptr;
-            DX(d->CreateVertexBuffer(p.size,D3DUSAGE_WRITEONLY,p.b,D3DPOOL_MANAGED,&vb,nullptr));o.obj=vb;
+            const bool fan=p.size==80 && p.b==0x102;
+            const bool system=fan && (p.d ? p.d==1+D3DPOOL_SYSTEMMEM && p.e==D3DUSAGE_WRITEONLY
+                                           : assumeSystemFans);
+            DX(d->CreateVertexBuffer(p.size,D3DUSAGE_WRITEONLY,p.b,
+                                     system?D3DPOOL_SYSTEMMEM:D3DPOOL_MANAGED,&vb,nullptr));o.obj=vb;
         }
         update(p);break;
     }
@@ -230,7 +235,31 @@ static int run(int argc,wchar_t** argv){
     pp.BackBufferWidth=h.width;pp.BackBufferHeight=h.height;pp.EnableAutoDepthStencil=TRUE;
     pp.AutoDepthStencilFormat=D3DFMT_D24S8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     DX(api->CreateDevice(0,D3DDEVTYPE_HAL,w,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&d));
+    assumeSystemFans=GetEnvironmentVariableW(L"FENB_REPLAY_SYSTEM_FANS",nullptr,0)!=0;
     parse(ptr,h);
+    char selected[12]{};
+    if(const DWORD n=GetEnvironmentVariableA("FENB_REPLAY_STATIC_VIEW",selected,sizeof(selected))){
+        REQUIRE(n<sizeof(selected));
+        char *end=nullptr;
+        auto view=strtoul(selected,&end,10);
+        REQUIRE(end!=selected && !*end && view<h.frames);
+        // Recreate the selected view's resources once, including all earlier
+        // patches. Reject views that rewrite anything already bound. A route
+        // still has the same length so the queue drains at the same cadence.
+        Commands commands;
+        std::vector<bool> bound(objects.size());
+        for(unsigned j=0;j<=view;++j)for(auto p:frames[j]){
+            if(p->op==Level || p->op==Patch || p->op==Mesh){
+                REQUIRE(!bound.at(p->a));
+                execute(*p);
+            }else if(j==view){
+                if(p->op==Stream || p->op==Index || p->op==Bind)
+                    bound.at(*value<DWORD>(*p))=true;
+                commands.push_back(p);
+            }
+        }
+        for(auto& frame:frames)frame=commands;
+    }
     IDirect3DQuery9* fence=nullptr;DX(d->CreateQuery(D3DQUERYTYPE_EVENT,&fence));
     LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);double ms=1000./double(freq.QuadPart);
     FILE* csv=nullptr;REQUIRE(!fopen_s(&csv,"frames.csv","w"));

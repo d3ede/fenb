@@ -100,6 +100,8 @@ struct Device final : Chain<IDirect3DDevice9> {
             pool.begin();
         auto r = inner->BeginScene();
         if (SUCCEEDED(r)) {
+            if (!scene && !block && !escaped && pool.status && GetCurrentThreadId() == owner)
+                pool.passes.begin(inner, pool.frames);
             scene = true;
             if (!escaped && skeleton::sampler && ready())
                 skeleton::state.scene = true;
@@ -111,6 +113,7 @@ struct Device final : Chain<IDirect3DDevice9> {
         flush();
         scene = false;
         skeleton::state.scene = false;
+        pool.passes.end();
         auto r = inner->EndScene();
         pool.closeTiming();
         return r;
@@ -176,7 +179,7 @@ struct Device final : Chain<IDirect3DDevice9> {
     HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE kind, UINT n, const void *ptr,
                                               UINT stride) override {
         flush();
-        return inner->DrawPrimitiveUP(kind, n, ptr, stride);
+        return pool.passes.draw(kind, n, false, [&] { return inner->DrawPrimitiveUP(kind, n, ptr, stride); });
     }
 #include "device.inc"
 };

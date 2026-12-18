@@ -4,6 +4,7 @@
 #include <memory>
 #include "submission_stats.hpp"
 #include "effect_stats.hpp"
+#include "pass_sampler.hpp"
 #include "upload_cache.hpp"
 #include "phase_metrics.hpp"
 #include <atomic>
@@ -83,9 +84,13 @@ struct Status {
     SlowFrame slow[256];
     fphase::Extension detail;
     performance::EffectStats effects;
+    performance::PassTotals passes;
+    performance::FanStats fans;
 };
 static_assert(offsetof(Status, detail) == 2641 * 4);
 static_assert(offsetof(Status, draw) == 31 * 4);
+static_assert(offsetof(Status, passes) == offsetof(Status, detail) + sizeof(fphase::Extension) + 12 * 4);
+static_assert(offsetof(Status, fans) == offsetof(Status, passes) + 14 * 4);
 struct Pool {
     Dev *owner, *inner;
     unsigned mouseBound = 0, merges = 0;
@@ -110,6 +115,7 @@ struct Pool {
         return t.QuadPart;
     }
     fphase::History history;
+    performance::PassSampler passes;
     void beginTiming() {
         if (!sceneAt) {
             sceneAt = now();
@@ -152,6 +158,7 @@ struct Pool {
             status->slow[slot] = event;
         }
         if (status) {
+            passes.publish(status->passes, valid, frequency.QuadPart);
             history.finish(status->detail, end, valid ? end - previous : 0, frequency.QuadPart, frames, slot);
             InterlockedIncrement(&status->sequence);
         }
@@ -223,6 +230,7 @@ struct Pool {
         status->slowVersion = 1;
         status->draw = performance::draws;
         status->effects = performance::effectStats;
+        status->fans = performance::fanStats;
         status->flags = unsigned(supported) | (unsigned(stopped) << 1) | (unsigned(lost) << 2);
         InterlockedIncrement(&status->sequence);
     }
@@ -295,6 +303,8 @@ struct Pool {
     }
     void beforeReset() {
         history.reset();
+        performance::PassTotals ignored;
+        passes.publish(ignored, false, 0);
         previous = sceneAt = sceneTicks = 0;
         ++resets;
         scheduled = false;
