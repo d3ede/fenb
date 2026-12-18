@@ -1,7 +1,6 @@
 #pragma once
 #include "instance_shader.hpp"
 #include "equipment.hpp"
-#include "particle_batch.hpp"
 
 namespace performance {
 // Only adjacent commands may be folded. Every operation observing or changing
@@ -9,9 +8,8 @@ namespace performance {
 class Submission {
     using Dev = IDirect3DDevice9;
     using VB = IDirect3DVertexBuffer9;
-    enum class Kind { empty, indexed, linear, upload, buffered, outfit, palette, fans };
+    enum class Kind { empty, indexed, linear, upload, buffered, outfit, palette };
     Equipment equipment;
-    ParticleBatch particles;
     IndexMirror *indicesData = nullptr;
     struct Draw {
         INT base;
@@ -380,16 +378,12 @@ class Submission {
         checked = false;
         broken = false;
     }
-    bool collectingFans() const { return kind==Kind::fans; }
-    bool fanStream(VB *p) const { return particles.bound(p); }
-    bool nativeBindings() const { return kind==Kind::empty || kind==Kind::indexed; }
     bool pending() const {
         return kind != Kind::empty;
     }
     HRESULT flush();
     HRESULT indexed(D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
     HRESULT linear(D3DPRIMITIVETYPE, UINT, UINT);
-    HRESULT nativeFan();
     HRESULT upload(D3DPRIMITIVETYPE, UINT, const void *, UINT, bool buffered = false);
     HRESULT constants(UINT start, const float *data, UINT n);
     HRESULT vertex(IDirect3DVertexShader9 *s) {
@@ -431,10 +425,6 @@ class Submission {
         return bind(8u, decl, p, [&] { return d->SetVertexDeclaration(p); });
     }
     HRESULT render(D3DRENDERSTATETYPE state, DWORD value) {
-        if (kind==Kind::fans && state==D3DRS_TEXTUREFACTOR) {
-            particles.current.tint=value;
-            return D3D_OK;
-        }
         if (kind == Kind::outfit && equipment.render(state, value))
             return D3D_OK;
         if (state == D3DRS_SPECULARENABLE)
@@ -451,10 +441,6 @@ class Submission {
         return d->SetTextureStageState(i, state, value);
     }
     HRESULT transform(D3DTRANSFORMSTATETYPE state, const D3DMATRIX *matrix) {
-        if (kind==Kind::fans && state==D3DTS_WORLD && matrix) {
-            particles.current.world=*matrix;
-            return D3D_OK;
-        }
         // With a programmable VS and no user clip planes, a fixed-function
         // world matrix cannot influence the queued vertices.
         if (kind != Kind::outfit || state != D3DTS_WORLD)

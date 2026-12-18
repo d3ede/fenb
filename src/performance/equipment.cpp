@@ -293,7 +293,6 @@ void Equipment::reset() {
     invalidateMaterial();
     lanes = 0;
     presentStamp = ~0u;
-    history.clear();
     cache.reset();
     for (auto &p : pairs)
         p.release();
@@ -366,7 +365,6 @@ bool Equipment::start(Dev *device, VS *v, Decl *layout, PS *p) {
         ++draws.outfitStateSkip;
         return false;
     }
-    firstPacket=true;
     ++draws.outfitSpan;
     count = rows = 0;
     alternate = false;
@@ -664,10 +662,6 @@ bool Equipment::compactPalette() {
 bool Equipment::emit() {
     if (!count)
         return true;
-    if (firstPacket) {
-        history.record(parts[0].key,frame,count>1);
-        firstPacket=false;
-    }
     unsigned submitted = 0;
     if (count > 1 && compactPalette()) {
         auto *packet = lookup();

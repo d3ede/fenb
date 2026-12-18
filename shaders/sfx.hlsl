@@ -124,12 +124,12 @@ float4 RefinementSample(float2 uv,float2 dx,float2 dy,float2 low,float2 high) {
  value.rgb*=value.a;
  return value;
 }
-float4 RefinementWisp(float2 uv,float2 dx,float2 dy,float4 color,float phase,bool fan) {
+float4 RefinementWisp(float2 uv,float2 dx,float2 dy,float4 color) {
  float2 span=max(Texel.xy,Bounds.zw-Bounds.xy),p=(uv-Bounds.xy)/span;
  float2 low=Bounds.xy+Texel.xy*.5,high=max(low,Bounds.zw-Texel.xy*.5);
  // A periodic, slowly curling field has no frame history or emission-rate dependency.
- float2 curl=float2(sin(p.y*9+phase+sin(p.x*6-phase)),
-                    sin(p.x*8-phase+sin(p.y*5+phase)));
+ float2 curl=float2(sin(p.y*9+Screen.w+sin(p.x*6-Screen.w)),
+                    sin(p.x*8-Screen.w+sin(p.y*5+Screen.w)));
  float2 q=Bounds.xy+(float2(.5,.52)+(p-float2(.5,.5))*.72+curl*.035)*span;
  float2 radius=span*float2(.12,.085);
  float4 cloud=RefinementSample(q,dx,dy,low,high)*.20;
@@ -142,7 +142,7 @@ float4 RefinementWisp(float2 uv,float2 dx,float2 dy,float4 color,float phase,boo
  cloud+=RefinementSample(q+float2(radius.x,-radius.y),dx,dy,low,high)*.08;
  cloud+=RefinementSample(q+float2(-radius.x,radius.y),dx,dy,low,high)*.08;
  cloud.rgb/=max(.0001,cloud.a);
- cloud=fan?saturate(float4(cloud.rgb,cloud.a*color.a)):Native(cloud,color);
+ cloud=Native(cloud,color);
  // Feather all four billboard/atlas edges; broad overlapping lobes stay soft in motion.
  float2 edge=smoothstep(0,.22,p)*smoothstep(0,.22,1-p);
  float envelope=edge.x*edge.y;
@@ -195,26 +195,8 @@ float4 RefinementPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:CO
  float4 original=Native(tex2D(Art,uv),color);
  float2 dx=ddx(uv),dy=ddy(uv);
  [branch]if(all(uv>=Bounds.xy) && all(uv<=Bounds.zw))
-  original=lerp(original,RefinementWisp(uv,dx,dy,color,Screen.w,false),saturate(FogExtra.y));
+  original=lerp(original,RefinementWisp(uv,dx,dy,color),saturate(FogExtra.y));
  return StyleAura(original,uv,fogDepth,color,true);
-}
-// Consecutive XYZ/UV quads with native texture RGB and texture * factor
-// alpha. Each quad retains its own transform, fade and animation phase.
-struct SpriteOutput { float4 position:POSITION; float2 uv:TEXCOORD0; float3 style:TEXCOORD1; };
-SpriteOutput SpriteVS(float3 p:POSITION,float2 uv:TEXCOORD0,float4 data:TEXCOORD1) {
- SpriteOutput o;
- o.position=float4(p,data.x);
- o.uv=Layout.y>.5?mul(float4(uv,1,0),TextureMatrix).xy:uv;
- o.style=data.yzw;
- return o;
-}
-float4 SpritePS(float2 uv:TEXCOORD0,float3 style:TEXCOORD1):COLOR0 {
- float4 color=float4(1,1,1,style.y);
- float4 original=saturate(tex2D(Art,uv)*color);
- float2 dx=ddx(uv),dy=ddy(uv);
- [branch]if(all(uv>=Bounds.xy) && all(uv<=Bounds.zw))
-  original=lerp(original,RefinementWisp(uv,dx,dy,color,style.z,true),saturate(FogExtra.y));
- return StyleAura(original,uv,style.x,color,true);
 }
 float4 RefinementDiscardPS():COLOR0 { return 0; }
 float4 RefinementCloudPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0):COLOR0 {

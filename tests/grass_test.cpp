@@ -150,29 +150,12 @@ int main(int argc,char **argv){
         CHECK(grass_bounds::outside(source,0,40,162,81,world,map));
         CHECK(SUCCEEDED(source->Lock(0,0,&upload,0)));write.begin(source,0,0,upload,0,false);write.finish(source);source->Unlock();
         CHECK(!grass_bounds::outside(source,0,40,162,81,world,map));
-        // Re-enable terrain tracking, then switch to engine-only tracking.
-        CHECK(SUCCEEDED(source->Lock(0,0,&upload,0)));
-        for (unsigned i=0;i<count;++i) {
-            Vertex v{};
-            v.x=100;
-            memcpy(static_cast<BYTE *>(upload)+i*sizeof(Vertex),&v,sizeof(v));
-        }
-        write.begin(source,0,0,upload,0,true);
-        write.finish(source);
-        CHECK(SUCCEEDED(source->Unlock()));
-        CHECK(grass_bounds::outside(source,0,40,0,81,world,map));
-        CHECK(SUCCEEDED(source->Lock(0,0,&upload,0)));
-        std::memset(upload,0,count*sizeof(Vertex));
-        write.begin(source,0,0,upload,0,true,true);
-        write.finish(source);
-        CHECK(SUCCEEDED(source->Unlock()));
-        CHECK(!grass_bounds::outside(source,0,40,0,81,world,map));
         Com<IDirect3DVertexBuffer9> prop;
         CHECK(SUCCEEDED(d->CreateVertexBuffer(7*32,D3DUSAGE_WRITEONLY,0x112,D3DPOOL_MANAGED,prop.out(),nullptr)));
         CHECK(SUCCEEDED(prop->Lock(0,0,&upload,0)));
         std::memset(upload,0,7*32);
         for(unsigned i=0;i<7;++i)static_cast<float*>(upload)[i*8]=100;
-        grass_bounds::Write rigid;rigid.begin(prop,0,0,upload,0,true,true);rigid.finish(prop);prop->Unlock();
+        grass_bounds::Write rigid;rigid.begin(prop,0,0,upload,0,true);rigid.finish(prop);prop->Unlock();
         CHECK(grass_bounds::outside(prop,0,32,0,7,world,map));
         CHECK(!grass_bounds::outside(prop,0,32,0,8,world,map));
         CHECK(!grass_bounds::outside(prop,0,32,0,7,translated,map));

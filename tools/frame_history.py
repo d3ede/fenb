@@ -107,61 +107,6 @@ FIELDS.extend(
 )
 ROW = struct.Struct(f"<{1 + len(FIELDS)}I")
 SIZE = (BASE + 2) * 4 + 257 * ROW.size
-PASS_NAMES = ("unknown", "offscreen", "screen", "fans", "indexed", "other")
-FAN_NAMES = ("sfxChecks", "system", "managed", "uploads", "mirrored", "nativeSaved")
-PASS_OFFSET = SIZE + 12 * 4  # EFX1
-EXTRA_SIZE = PASS_OFFSET + (14 + 7) * 4
-TRAIL_SIZE = EXTRA_SIZE + 12
-OBJECT_OFFSET = TRAIL_SIZE + 5 * 4
-OBJECT_SIZE = OBJECT_OFFSET + 31 * 4
-OBJECT_GROUPS = ("offscreen", "fans", "fvf112", "fvf212", "declarationOrUnknown", "otherDraw",
-                 "transform", "texture", "streamOrIndex", "state", "shaderOrLayout", "constants", "remaining")
-
-
-def rendering(a, b):
-    """Native Draw* wall time per sampled frame and fan counters per presented frame."""
-    def delta(offset, magic, count):
-        rows = []
-        for snap in (a, b):
-            if snap.layout != ROW or len(snap.raw) < offset + (1 + count) * 4:
-                return ()
-            tag, *values = struct.unpack_from(f"<{1+count}I", snap.raw, offset)
-            if tag != magic:
-                return ()
-            rows.append(values)
-        return tuple((y - x) & 0xFFFFFFFF for x, y in zip(*rows))
-
-    result = {}
-    passes = delta(PASS_OFFSET, 0x31535046, 13)
-    if passes and passes[0]:
-        result["samples"] = passes[0]
-        for i, key in enumerate(PASS_NAMES):
-            result[key] = dict(calls=round(passes[i+1] / passes[0], 2),
-                               drawUs=round(passes[i+7] / passes[0], 2))
-    fans = delta(PASS_OFFSET + 14 * 4, 0x314E4146, 6)
-    frames = (b[3] - a[3]) & 0xFFFFFFFF
-    trails = delta(EXTRA_SIZE, 0x314C5254, 2)
-    if trails and frames:
-        result["trailPerFrame"] = dict(captured=round(trails[0]/frames, 2), reused=round(trails[1]/frames, 2))
-    visibility = delta(TRAIL_SIZE, 0x31534956, 4)
-    if visibility and frames:
-        keys = ("rigidTested", "rigidBounded", "rigidRejected", "spriteDrawsSaved")
-        result["visibilityPerFrame"] = {k: round(n / frames, 2) for k, n in zip(keys, visibility)}
-    obj = delta(OBJECT_OFFSET, 0x324A424F, 30)
-    stride = 32 if obj else 1
-    if not obj:
-        obj = delta(OBJECT_OFFSET, 0x314A424F, 30)
-    if obj and obj[0]:
-        n, total, sorts, before = obj[:4]
-        groups = {key: dict(calls=round(obj[4+i]/n, 2), us=round(obj[17+i]/n, 2))
-                  for i, key in enumerate(OBJECT_GROUPS)}
-        groups["remaining"].pop("calls")
-        result["renderObject"] = dict(samples=n, setterTimingStride=stride, totalUs=round(total/n, 2), framesWithSort=sorts,
-                                      beforeFirstSortUs=round(before/sorts, 2) if sorts else None,
-                                      exclusive=groups)
-    if fans and frames:
-        result["perFrame"] = {k: round(n / frames, 2) for k, n in zip(FAN_NAMES, fans)}
-    return result
 
 
 class Snapshot:
@@ -197,7 +142,7 @@ class Snapshot:
 
 
 def map_history(kernel, h):
-    for size in (OBJECT_SIZE, TRAIL_SIZE, EXTRA_SIZE, SIZE, OLD_SIZE, BASE * 4):
+    for size in (SIZE, OLD_SIZE, BASE * 4):
         page = kernel.MapViewOfFile(c.c_void_p(h), 4, 0, 0, size)
         if page:
             return page, size
@@ -276,8 +221,6 @@ def main(pid, seconds):
             }
             for i, name in names.items():
                 print(name, round(((b[i] - a[i]) & 0xFFFFFFFF) / df, 2))
-        if passes := rendering(a, b):
-            print("native Draw calls, inclusive wall time (us)", passes)
         if b.extended:
             from collections import Counter
 

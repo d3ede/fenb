@@ -109,7 +109,6 @@ struct Clock {
     LONGLONG mark = 0, elapsed[Count]{};
     DWORD count[Counters]{};
     Stage active = Outside;
-    LONGLONG beforeSort = -1;
     void change(Stage next, LONGLONG t) noexcept {
         if (mark && t >= mark)
             elapsed[active] += t - mark;
@@ -123,8 +122,6 @@ struct Scope {
     Stage prior;
     explicit Scope(Stage stage) noexcept : prior(timer.active) {
         timer.change(stage, clock());
-        if (stage == Sort && prior == Gather && timer.beforeSort < 0)
-            timer.beforeSort = timer.elapsed[Gather];
     }
     Scope(const Scope &) = delete;
     ~Scope() {
@@ -199,9 +196,6 @@ struct Sample {
 // worker threads. CPU uses the presenting thread only. Windows can account CPU
 // in coarse ticks, so the residual is an estimate, never a measured lock wait.
 struct History {
-#ifdef FENB_FRAME_LAB
-    Row last{};
-#endif
     Sample prev{};
     Stage prior = Outside;
     void openScene(LONGLONG now) {
@@ -278,14 +272,10 @@ struct History {
             }
             for (unsigned i = 0; i < Metrics; i++)
                 sum.values[i] += (r.values[i] = detail.values[i]);
-#ifdef FENB_FRAME_LAB
-            last=r;
-#endif
             if (slot >= 0)
                 ext.slow[unsigned(slot) % 256] = r;
         }
         detail = {};
-        timer.beforeSort = -1;
         for (auto &x : timer.elapsed)
             x = 0;
         for (auto &x : timer.count)

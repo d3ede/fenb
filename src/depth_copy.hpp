@@ -122,9 +122,7 @@ class DepthCopy {
         const bool identified = !portableOnly_ && SUCCEEDED(device_->GetCreationParameters(&p)) &&
                                 SUCCEEDED(device_->GetDirect3D(root.out())) &&
                                 SUCCEEDED(root->GetAdapterIdentifier(p.AdapterOrdinal, 0, &adapter));
-        // NVAPI can report success for D16 -> INTZ while reinterpreting
-        // adjacent 16-bit samples. Let verified RESZ or depth comparisons handle D16.
-        if (identified && desc.Format != D3DFMT_D16 && adapter.VendorId == 0x10de) {
+        if (identified && adapter.VendorId == 0x10de) {
             if (!backend_)
                 backend_ = Backend::get();
             if (backend_ && SUCCEEDED(device_->CreateTexture(width_, height_, 1, D3DUSAGE_DEPTHSTENCIL, intz,

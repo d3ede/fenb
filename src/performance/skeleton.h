@@ -3,9 +3,6 @@
 #include <cmath>
 #include "../native_patch.hpp"
 #include "extra.h"
-#ifdef FENB_FRAME_LAB
-#include "session.hpp"
-#endif
 namespace skeleton {
 struct Clip {
     BYTE pad0[8];
@@ -74,9 +71,6 @@ inline bool eligible(Clip *c, void *out, Clip *old, float phase, int next, int a
 template <class Evaluate>
 inline void sample(Clip *c, void *out, Clip *old, float phase, int next, int anchor, int mix, float weight,
                    Evaluate evaluate) {
-#ifdef FENB_FRAME_LAB
-    lab::Session::TimePoses trace(lab::session);
-#endif
     auto &s = state;
     if (!old)
         old = c;
@@ -149,24 +143,6 @@ inline void sample(Clip *c, void *out, Clip *old, float phase, int next, int anc
     auto stamp = s.serial;
     s.busy = true;
     parallel::evaluate(key, stamp, out, evaluate);
-#ifdef FENB_FRAME_LAB
-    // Record the non-blended work only once. The bytes are owned by this
-    // thread. Mixed, wrapping or invalid input remains visible in telemetry.
-    if(lab::captureInputs && !mix && key.count>=8 && key.count<=48 &&
-       next==int(phase)+1 && next<c->frames) {
-        parallel::Task input;
-        input.count=key.count;
-        if(parallel::input(input,key,int(phase),false)){
-            tape::Joint data[48]{};
-            for(int j=0;j<key.count;++j){
-                auto &b=input.src[j];
-                data[j].parent=b.parent;data[j].animated=b.animated;
-                memcpy(data[j].values,&b.rest,b.animated?sizeof(b.key):sizeof(b.rest));
-            }
-            lab::savePose(data,unsigned(key.count),phase-float(int(phase)),tape::poseHash(out,key.count*64));
-        }
-    }
-#endif
     s.busy = false;
     if (slot < 512 && s.serial == stamp && s.scene) {
         memcpy(bank.matrices[slot], out, key.count * 64);

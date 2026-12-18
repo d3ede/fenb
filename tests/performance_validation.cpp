@@ -1,6 +1,5 @@
 #include "../src/performance/performance.cpp"
 #include "../src/performance/material_states.hpp"
-#include "../src/performance/effect_reads.hpp"
 namespace performance {
 bool nativePoses() {
     return false;
@@ -23,67 +22,6 @@ bool nativePoses() {
 using VB = IDirect3DVertexBuffer9;
 using Dev = IDirect3DDevice9;
 using FactoryHook = void(WINAPI *)(IDirect3D9 **);
-static void verifyEffectReads(Dev *device) {
-    using Reads = performance::EffectReads;
-    Reads::Input input(device);
-    DWORD initial, value, arg, address;
-    D3DMATRIX original, changed, observed;
-    OK(device->GetRenderState(D3DRS_TEXTUREFACTOR, &initial));
-    OK(device->GetTextureStageState(0, D3DTSS_COLORARG1, &arg));
-    OK(device->GetSamplerState(0, D3DSAMP_ADDRESSU, &address));
-    OK(device->GetTransform(D3DTS_WORLD, &original));
-    const auto sample = [&]() {
-        OK(input.GetRenderState(D3DRS_TEXTUREFACTOR, &value));
-        return value;
-    };
-    {
-        Reads guard(device, true);
-        assert(sample() == initial);
-        OK(input.GetTextureStageState(0, D3DTSS_COLORARG1, &value));
-        assert(value == arg);
-        OK(input.GetSamplerState(0, D3DSAMP_ADDRESSU, &value));
-        assert(value == address);
-        OK(input.GetTransform(D3DTS_WORLD, &observed));
-        Reads::invalidate();
-        OK(device->SetRenderState(D3DRS_TEXTUREFACTOR, ~initial));
-        assert(sample() == ~initial); // an internal override is immediately visible
-        OK(device->SetRenderState(D3DRS_TEXTUREFACTOR, initial));
-    }
-    changed = original;
-    changed._41 += 3;
-    OK(device->SetTransform(D3DTS_WORLD, &changed));
-    {
-        Reads guard(device, true);
-        OK(input.GetTransform(D3DTS_WORLD, &observed));
-        assert(observed._41 == changed._41 && sample() == initial);
-    }
-    Reads::renderWrite(D3DRS_TEXTUREFACTOR);
-    Reads::stageWrite(0,D3DTSS_COLORARG1);
-    Reads::samplerWrite(0,D3DSAMP_ADDRESSU);
-    OK(device->SetRenderState(D3DRS_TEXTUREFACTOR, ~initial));
-    OK(device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR));
-    OK(device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP));
-    {
-        Reads guard(device, true);
-        assert(sample() == ~initial);
-        OK(input.GetTextureStageState(0, D3DTSS_COLORARG1, &value));
-        assert(value == D3DTA_TFACTOR);
-        OK(input.GetSamplerState(0, D3DSAMP_ADDRESSU, &value));
-        assert(value == D3DTADDRESS_CLAMP);
-        Reads nested(device, true);
-        assert(!Reads::enabled(device));
-    }
-    Reads::barrier();
-    OK(device->SetTransform(D3DTS_WORLD, &original));
-    OK(device->SetTextureStageState(0, D3DTSS_COLORARG1, arg));
-    OK(device->SetSamplerState(0, D3DSAMP_ADDRESSU, address));
-    OK(device->SetRenderState(D3DRS_TEXTUREFACTOR, initial));
-    {
-        Reads guard(device, false);
-        assert(!Reads::enabled(device) && sample() == initial);
-    }
-    puts("PASS effect state, temporary overrides, world changes, nested and disabled draws");
-}
 static void verifyQueue() {
     using namespace skeleton;
     auto q = std::make_unique<parallel::CurrentQueue>();
@@ -137,19 +75,6 @@ static void verifyQueue() {
     // A queued model that disappeared before drawing must not keep scheduling.
     q->add(keys[3], 3);
     assert(q->used == 0);
-    // Two identities in a single bucket must both remain visible, and the
-    // older record must be replaced first when a third identity arrives.
-    auto collisions=std::make_unique<parallel::CurrentQueue>();
-    auto &one=collisions->ref(dst[0],4);
-    one={dst[0],4,0,0};
-    auto &two=collisions->ref(dst[0],5);
-    assert(&one==&two);
-    auto &bucket=collisions->recent[0];
-    bucket[0]={dst[1],3,0,0};
-    bucket[1]={dst[2],4,0,0};
-    assert(&collisions->ref(nullptr,5)==&bucket[0]);
-    bucket[0].seen=5;
-    assert(&collisions->ref(nullptr,5)==&bucket[1]);
     puts("PASS exact jobs, duplicate submissions, changed phase, changed input, invisible models");
 }
 int main(int argc, char **argv) {
@@ -179,7 +104,6 @@ int main(int argc, char **argv) {
     pp.BackBufferHeight = 240;
     pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
     OK(api->CreateDevice(0, D3DDEVTYPE_HAL, w, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &d));
-    verifyEffectReads(d);
     auto dev = static_cast<ns9::Device *>(d);
     auto &pool = dev->pool;
     assert(pool.supported);

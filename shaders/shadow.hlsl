@@ -52,7 +52,7 @@ float4 Control : register(c99); // density, softness, sky tint, warmth
 float4 Lights : register(c100); // night blend, depth quantization, world ready, actor ready
 float4 Texels : register(c101); // screen texel, mask texel
 float4 Vertical : register(c102); // view-space up, lighting distance
-float4 History : register(c103); // history weight, world and actor radii, screen mode
+float4 History : register(c103); // history weight, world and actor radii
 float DepthAt(float2 uv) {
     float z=tex2Dlod(ZBuffer,float4(uv,0,0)).r;
     return z>=1 ? 2048 : Camera.w/min(-.000001,z-Camera.z);
@@ -122,7 +122,7 @@ float FilterMap(sampler2D map,float3 p,float3 normal,float4 x,float4 y,float4 z,
     }
     return shadow*(1-smoothstep(.80,.99,edge));
 }
-float4 ShadowVisibility(float2 uv, bool screen) {
+float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     float2 maskUV=uv;
     // A half-resolution mask straddles four depth texels. Reconstruct the ray
     // through the actual point sample for both the position and the tangents.
@@ -148,32 +148,14 @@ float4 ShadowVisibility(float2 uv, bool screen) {
     normal=normalize(lerp(normal,Vertical.xyz,unstable)+float3(0,1e-6,0));
     float world=0,actors=0;
     bool inShadowRange=dot(p,p)<Coverage.w*Coverage.w && Control.x>0;
-    [branch]if(!screen && inShadowRange && Lights.z>.5)
+    [branch]if(inShadowRange && Lights.z>.5)
         world=FilterMap(Source,p,normal,WorldRows[0],WorldRows[1],WorldRows[2],Coverage.x,Control.y,false);
-    [branch]if(!screen && inShadowRange && Lights.w>.5)
+    [branch]if(inShadowRange && Lights.w>.5)
         actors=FilterMap(Extra,p,normal,ActorRows[0],ActorRows[1],ActorRows[2],Coverage.y,Control.y*.85,true);
-    // Trace short contacts toward the sun in view space. A finite slab
-    // rejects unrelated foreground geometry at depth discontinuities.
-    [branch]if(screen && inShadowRange) {
-        float3 sun=-512*WorldRows[2].xyz;
-        float bias=.014+p.z*.001;
-        float3 start=p+normal*bias;
-        [loop]for(int k=1;k<=8;k++) {
-            float t=.043*k*k;
-            float3 q=start+sun*t;
-            if(q.z<=.01)break;
-            float2 at=(q.xy/q.z-Screen.zw)/Screen.xy;
-            if(any(abs(at-.5)>.5))break;
-            float gap=q.z-DepthAt(at);
-            float hit=smoothstep(bias,2*bias,gap)*(1-smoothstep(.13+.14*t,.28+.26*t,gap));
-            world=max(world,hit*(1-.28*t));
-        }
-        world*=.85*smoothstep(-.15,.22,dot(normal,sun))*(1-.6*unstable);
-    }
     float facing=smoothstep(-.46,.65,-512*dot(normal,WorldRows[2].xyz));
     // Use the sign of depth to mark animated coverage. Never accumulate
     // an actor, its previous footprint or a newly revealed receiver.
-    [branch]if(!screen && History.x>0 && actors==0 && inShadowRange) {
+    [branch]if(History.x>0 && actors==0 && inShadowRange) {
         float4 prior=tex2Dlod(PreviousMask,float4(maskUV,0,0));
         // Some DX9 devices truncate rather than round the FP16 depth.
         if(abs(prior.w-p.z)<max(.003,p.z*.0011))
@@ -181,8 +163,6 @@ float4 ShadowVisibility(float2 uv, bool screen) {
     }
     return float4(max(world,actors),facing,saturate(dot(normal,Vertical.xyz)),actors>0 ? -p.z : p.z);
 }
-float4 ShadowVisibilityPS(float2 uv:TEXCOORD0):COLOR0 { return ShadowVisibility(uv,false); }
-float4 ShadowContactPS(float2 uv:TEXCOORD0):COLOR0 { return ShadowVisibility(uv,true); }
 float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     float4 base=tex2Dlod(Source,float4(uv,0,0));
     float3 p=PointAt(uv);
@@ -208,9 +188,8 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     float3 sum=0,weight=0;
     // Keep the receiver texture sharp. Filter only visibility and diffuse response,
     // with an explicit depth rejection across silhouettes and thin geometry.
-    int samples=History.w>.5 ? 6 : 12;
-    [loop]for(int i=0;i<samples;i++){
-        float f=float(i)/samples;
+    [loop]for(int i=0;i<12;i++){
+        float f=i/12.;
         float2 delta=Texels.zw*rot*radius*f;
         float4 tap=tex2Dlod(Extra,float4(uv+delta,0,0));
         float3 w=exp2(-abs(p.z-abs(tap.w))*rejection*float3(8,5,5)-float3(10,1.8,1.8)*f*f);

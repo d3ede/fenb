@@ -100,8 +100,6 @@ struct Device final : Chain<IDirect3DDevice9> {
             pool.begin();
         auto r = inner->BeginScene();
         if (SUCCEEDED(r)) {
-            if (!scene && !block && !escaped && pool.status && GetCurrentThreadId() == owner)
-                pool.passes.begin(inner, pool.frames);
             scene = true;
             if (!escaped && skeleton::sampler && ready())
                 skeleton::state.scene = true;
@@ -113,7 +111,6 @@ struct Device final : Chain<IDirect3DDevice9> {
         flush();
         scene = false;
         skeleton::state.scene = false;
-        pool.passes.end();
         auto r = inner->EndScene();
         pool.closeTiming();
         return r;
@@ -150,38 +147,36 @@ struct Device final : Chain<IDirect3DDevice9> {
         __asm mov diValue, edi
         const void *ret = _ReturnAddress();
         const void *slot = _AddressOfReturnAddress();
-        return pool.passes.command(performance::ObjectTotals::Constants, [&]() -> HRESULT {
-            if (count) {
-                if (stream->ret == ret && start == count && n == 3 && sourceRows == data && stackSlot == slot) {
-                    memcpy(rows + count * 4, data, 48);
-                    count += 3;
-                    return count == total ? submit() : D3D_OK;
-                }
-                submit();
+        if (count) {
+            if (stream->ret == ret && start == count && n == 3 && sourceRows == data && stackSlot == slot) {
+                memcpy(rows + count * 4, data, 48);
+                count += 3;
+                return count == total ? submit() : D3D_OK;
             }
-            if (!start && n == 3 && data && ready()) {
-                const auto tag = sites.find(ret);
-                if (tag && !(rejectedSites & bit(tag))) {
-                    UINT amount = remaining(*tag, 0, data, slot, bxValue, diValue);
-                    if (amount >= 4 && amount <= 28) {
-                        stream = tag;
-                        total = amount * 3;
-                        sourceRows = data;
-                        stackSlot = slot;
-                        memcpy(rows, data, 48);
-                        count = 3;
-                        return D3D_OK;
-                    }
+            submit();
+        }
+        if (!start && n == 3 && data && ready()) {
+            const auto tag = sites.find(ret);
+            if (tag && !(rejectedSites & bit(tag))) {
+                UINT amount = remaining(*tag, 0, data, slot, bxValue, diValue);
+                if (amount >= 4 && amount <= 28) {
+                    stream = tag;
+                    total = amount * 3;
+                    sourceRows = data;
+                    stackSlot = slot;
+                    memcpy(rows, data, 48);
+                    count = 3;
+                    return D3D_OK;
                 }
             }
-            flush();
-            return inner->SetVertexShaderConstantF(start, data, n);
-        });
+        }
+        flush();
+        return inner->SetVertexShaderConstantF(start, data, n);
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE kind, UINT n, const void *ptr,
                                               UINT stride) override {
         flush();
-        return pool.passes.draw(kind, n, false, [&] { return inner->DrawPrimitiveUP(kind, n, ptr, stride); });
+        return inner->DrawPrimitiveUP(kind, n, ptr, stride);
     }
 #include "device.inc"
 };

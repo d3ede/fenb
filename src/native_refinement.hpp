@@ -1,24 +1,15 @@
 #pragma once
 #include "native_binding.hpp"
 #include <unordered_set>
-#ifdef FENB_FRAME_LAB
-#include "session.hpp"
-#endif
 
 // A render-only scope identifies one native particle model. It never advances
 // simulation or edits an emitter, actor, lifetime, texture or game file.
 namespace native_refinement {
-#ifdef FENB_FRAME_LAB
-inline thread_local unsigned labSerial=0;
-#endif
 struct Context {
     void *model = nullptr, *consumer = nullptr;
     void (*finish)(void *) = nullptr;
     float origin[3]{};
     bool hasOrigin = false;
-#ifdef FENB_FRAME_LAB
-    unsigned labSerial=++native_refinement::labSerial;
-#endif
 };
 inline thread_local Context *current = nullptr;
 struct Scope {
@@ -26,9 +17,6 @@ struct Scope {
     Context *previous = current;
     explicit Scope(void *model,const float *origin=nullptr) : context{model} {
         if(origin){std::memcpy(context.origin,origin,sizeof(context.origin));context.hasOrigin=true;}
-#ifdef FENB_FRAME_LAB
-        if(lab::session.mine())++lab::session.now->trailScopes;
-#endif
         current = &context;
     }
     ~Scope() {

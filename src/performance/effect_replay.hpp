@@ -30,15 +30,6 @@ class EffectReplay {
     };
     Constants vs, ps;
     UINT vsFirst, vsCount, psFirst, psCount;
-    // The mask writes four disjoint constant ranges. A one-entry cache
-    // would evict each range before the next patch can reuse it.
-    struct Range {
-        DWORD words[12];
-    } surface[4];
-    DWORD ranges;
-    IDirect3DVertexDeclaration9 *layout;
-    const float *bones;
-    float view[16];
 
     template <class Write>
     HRESULT scalar(DWORD &word, unsigned bit, DWORD &current, DWORD value, Write write) {
@@ -66,9 +57,7 @@ class EffectReplay {
         invalidate();
     }
     void invalidate() {
-        valid = vsCount = psCount = samplers[0] = samplers[1] = ranges = 0;
-        layout = nullptr;
-        bones = nullptr;
+        valid = vsCount = psCount = samplers[0] = samplers[1] = 0;
         std::fill_n(known, 8, 0u);
     }
     HRESULT SetRenderState(D3DRENDERSTATETYPE t, DWORD value) {
@@ -98,51 +87,7 @@ class EffectReplay {
             valid &= ~bit;
         return hr;
     }
-    template<UINT First, UINT Slot, UINT Count>
-    HRESULT surfaceConstant(const float *data) {
-        static_assert((First == 0 && Slot == 0 && Count == 1) ||
-                      (First == 59 && Slot == 1 && Count == 1) ||
-                      (First == 61 && Slot == 2 && Count == 3) ||
-                      (First == 11 && Slot == 3 && Count == 1));
-        const auto mask = 1u << Slot;
-        auto &range = surface[Slot];
-        if (enabled && (ranges & mask) && !memcmp(data, range.words, Count * 16)) return D3D_OK;
-        auto hr = d->SetPixelShaderConstantF(First, data, Count);
-        ranges &= ~mask;
-        if (enabled && hr == D3D_OK) {
-            memcpy(range.words, data, Count * 16);
-            ranges |= mask;
-        }
-        return hr;
-    }
-    HRESULT mirrorView(const float *data) {
-        if (enabled && (ranges & 16) && !memcmp(view, data, sizeof view)) return D3D_OK;
-        auto hr = d->SetVertexShaderConstantF(4, data, 4);
-        ranges &= ~16u;
-        if (enabled && hr == D3D_OK) {
-            memcpy(view, data, sizeof view);
-            ranges |= 16;
-        }
-        return hr;
-    }
-    // Shadow commands own their pose arrays for the duration of this replay.
-    // Rigid casters also write c84+, so they cannot overwrite c0..c83.
-    bool skin(IDirect3DVertexDeclaration9 *declaration, const float *data) {
-        if (!enabled || layout != declaration) {
-            layout = nullptr;
-            if (FAILED(d->SetVertexDeclaration(declaration))) return false;
-            layout = declaration;
-            valid &= ~Fvf;
-        }
-        if (enabled && bones && !memcmp(bones, data, 84 * 16)) return true;
-        bones = nullptr;
-        if (FAILED(d->SetVertexShaderConstantF(0, data, 84))) return false;
-        bones = data;
-        return true;
-    }
-    void rigidLayout() { layout = nullptr; }
     HRESULT SetFVF(DWORD value) {
-        rigidLayout();
         if (enabled && (valid & Fvf) && format == value)
             return D3D_OK;
         const auto hr = d->SetFVF(value);

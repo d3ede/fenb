@@ -2,7 +2,6 @@
 #include "submission_stats.hpp"
 #include "performance.hpp"
 #include "pack_queue.hpp"
-#include "outfit_history.hpp"
 #include "upload_cache.hpp"
 #include <array>
 #include <cstring>
@@ -97,8 +96,6 @@ class Equipment {
         bool operator==(const Key &) const = default;
     };
     Key singleton{};
-    OutfitHistory<Key> history;
-    bool firstPacket=false;
     struct Repetition {
         Key key{};
         unsigned last = 0;
@@ -254,7 +251,7 @@ class Equipment {
         }
         if (frame - run.last <= 1 && run.key == k)
             return false;
-        return !history.isolated(k,frame);
+        return true;
     }
     void repeated(const MeshRange &mesh, const IndexMirror *ib, UINT start, UINT n) {
         if (mesh.id && ib && ib->id) {
