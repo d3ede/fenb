@@ -76,6 +76,17 @@ int main() {
     for(auto &actor:actors)field<void *>(actor.data(),0x178)=model.data();
     void *player=actors[0].data();void *objects[7]{};
     for(size_t i=0;i<7;++i)objects[i]=actors[i].data();
+    // A shifted NPC predicate must never read the old field or hide a
+    // peaceful NPC. An unvalidated field leaves non-pet NPCs untouched.
+    {
+        Settings filtered;filtered.renderMonsters=false;
+        constexpr DWORD moved=0x6dc;
+        field<DWORD>(actors[2].data(),moved)=1;
+        assert(actor_visibility::visible(filtered,actors[2].data(),player,nullptr,-1,moved));
+        assert(actor_visibility::visible(filtered,actors[2].data(),player,nullptr,-1,0));
+        assert(!actor_visibility::visible(filtered,actors[3].data(),player,nullptr,-1,moved));
+        field<DWORD>(actors[2].data(),moved)=0;
+    }
     const auto before=actors;
     Settings s;assert(!actor_visibility::changed(s));
     s.playerDrawPercent=200;s.monsterDrawPercent=150;s.petDrawPercent=50;
