@@ -12,6 +12,7 @@
 #include "refinement_trail.hpp"
 #include "particle_buffer.hpp"
 #include "refinement_state.hpp"
+#include "performance/sprite_run.hpp"
 #include "water_wake.hpp"
 
 // Material styling plus scoped reconstruction of recognized native refinement trails.
@@ -40,6 +41,7 @@ class SfxFX {
     bool rememberTrailMotion_=false;
     float trailConstants_[11][4]{};
     DWORD trailSource_=D3DBLEND_SRCALPHA;
+    refinement_trail::FanCorners trailCorners_;
     bool trailRange_=false;
     float trailLift_=0;
     void finishTrail() {
@@ -105,7 +107,12 @@ class SfxFX {
         if(trailPuffs_.size()+draw.primitives/2>256||
            (trailArt_.p&&(trailArt_.p!=texture||trailSource_!=src)))finishTrail();
         const size_t before=trailPuffs_.size();
-        if(!refinement_trail::extract(draw,fvf,world,{1,1,1,1},trailPuffs_))return false;
+        auto *cache=(!draw.indices && fvf==0x102 && draw.type==D3DPT_TRIANGLEFAN &&
+                     c[1][0]==D3DTOP_SELECTARG1 && c[1][1]==D3DTA_TEXTURE &&
+                     c[1][3]==D3DTOP_MODULATE && c[2][0]==D3DTA_TEXTURE && c[2][1]==D3DTA_TFACTOR)
+                    ? &trailCorners_ : nullptr;
+        trailCorners_.valid=false;
+        if(!refinement_trail::extract(draw,fvf,world,{1,1,1,1},trailPuffs_,cache))return false;
         auto operation=[](float op,float a,float b){return std::clamp(op<2.5f?a:op<3.5f?b:a*b*(op>5.5f?4:op>4.5f?2:1),0.f,1.f);};
         for(size_t i=before;i<trailPuffs_.size();++i){
             auto &color=trailPuffs_[i].color;const auto diffuse=color;
@@ -200,6 +207,7 @@ class SfxFX {
         IDirect3DTexture9 *texture=nullptr; // bound at stage 0 until the next proxy boundary
     } fan_{};
     Com<IDirect3DVertexBuffer9> savedFan_, gpuFan_;
+    performance::SpriteRun sprites_;
     particle_buffer::Snapshot gpuData_;
     bool attemptedFan_ = false, skipFan_ = false;
 
@@ -362,6 +370,7 @@ class SfxFX {
         spray_=false;
         end();
         gpuFan_.out();
+        sprites_.reset();
         skipFan_=attemptedFan_=false;
         wakeVS_.out();
         wakePS_.out();
@@ -696,6 +705,10 @@ class SfxFX {
             if (!light || (SUCCEEDED(texture->GetPrivateData(EmitterTag,&tag,&size)) && size==sizeof(tag) && !(tag&1))) {
                 fan_.view=view;
                 fan_.projection=projection;
+                if (refinement && savedFan_.p && operations[0]==D3DTOP_SELECTARG1 &&
+                    operations[1]==D3DTA_TEXTURE && operations[3]==D3DTOP_MODULATE &&
+                    operations[4]==D3DTA_TEXTURE && operations[5]==D3DTA_TFACTOR)
+                    sprites_.begin(gpuData_,range!=0);
                 memcpy(fan_.c,c,sizeof(c));
                 fan_.material=material;
                 fan_.texture=texture;
@@ -708,7 +721,8 @@ class SfxFX {
         return true;
     }
     bool keepFan() const { return (active_ || captured_) && fan_.texture; }
-    bool nextFan(const Settings &s, CharacterLight &light, HRESULT &result) {
+    bool nextFan(const Settings &s, CharacterLight &light, HRESULT &result,
+                 const D3DMATRIX *matrix=nullptr, const DWORD *tint=nullptr) {
         if (!keepFan()) return false;
         if (captured_) {
             if (!trailContext_ || trailContext_!=native_refinement::current ||
@@ -716,13 +730,16 @@ class SfxFX {
         } else if (native_refinement::current) return false;
         D3DMATRIX world{};
         DWORD factor=0;
-        if (FAILED(device_->GetTransform(D3DTS_WORLD,&world)) ||
-            FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor))) return false;
+        if (matrix) world=*matrix;
+        else if (FAILED(device_->GetTransform(D3DTS_WORLD,&world))) return false;
+        if (tint) factor=*tint;
+        else if (FAILED(device_->GetRenderState(D3DRS_TEXTUREFACTOR,&factor))) return false;
         auto &c=fan_.c;
         unpack(factor,c[3]);
         if(captured_) {
             ParticleDraw draw{D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};
-            if(!captureTrail(draw,0x102,world,fan_.texture,c,trailSource_,D3DBLEND_ONE))return false;
+            if(!trailCorners_.append(world,c[3][3],trailPuffs_) &&
+               !captureTrail(draw,0x102,world,fan_.texture,c,trailSource_,D3DBLEND_ONE))return false;
             if(fan_.lights)
                 sampleGlow(light,draw,0x102,multiply(world,fan_.view),fan_.texture,c,s,fan_.material);
             ++draws_;
@@ -734,16 +751,19 @@ class SfxFX {
         auto worldView=multiply(world,fan_.view), clip=multiply(worldView,fan_.projection);
         if(c[6][2]<6) c[6][3]=1.f/(1+std::max(0.f,float(draws_)-64)*.015f);
         if(c[6][2]==7) c[7][3]=float(GetTickCount64()%120000)*(6.28318530718f/120000);
-        if (FAILED(device_->SetVertexShaderConstantF(0,clip.m[0],4)) ||
+        const bool queued=sprites_.append(clip,worldView,c[3][3],c[7][3]);
+        if (!queued && (FAILED(device_->SetVertexShaderConstantF(0,clip.m[0],4)) ||
             FAILED(device_->SetVertexShaderConstantF(8,worldView.m[0],4)) ||
-            FAILED(device_->SetPixelShaderConstantF(3,c[3],5))) return false;
+            FAILED(device_->SetPixelShaderConstantF(3,c[3],5)))) return false;
         if (fan_.lights) {
             ParticleDraw draw{D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};
             sampleGlow(light,draw,0x102,worldView,fan_.texture,c,s,fan_.material);
         }
         ++draws_;
         if(savedFan_.p) ++performance::fanStats.mirrored;
-        result=device_->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
+        if (queued)
+            result=sprites_.full()?sprites_.flush(device_,gpuFan_,vs_,refinementPS_,c,false):D3D_OK;
+        else result=device_->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
         return true;
     }
     bool skipNativeDraw()const{return captured_;}
@@ -754,6 +774,7 @@ class SfxFX {
     }
     void end(bool up = false, bool indexed = false) {
         if(savedFan_.p) {
+            sprites_.flush(device_,gpuFan_,vs_,refinementPS_,fan_.c,true);
             if(FAILED(device_->SetStreamSource(0,savedFan_,0,20))) skipFan_=true;
             savedFan_.out();
         }

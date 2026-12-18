@@ -35,7 +35,10 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     let fan='if(Runtime::fanOwner)Runtime::finishFans(); ';
     if(dev && (name==='SetTransform'||name==='SetRenderState')){
         const key=name==='SetTransform'?'D3DTS_WORLD':'D3DRS_TEXTUREFACTOR';
-        fan='if(Runtime::fanOwner && (Runtime::fanOwner!=runtime_.get() || '+args[0]+'!='+key+'))Runtime::finishFans(); ';
+        const world=name==='SetTransform';
+        const write=world?'fanWorld(*'+args[1]+')':'fanTint('+args[1]+')';
+        fan='if(Runtime::fanOwner){if(Runtime::fanOwner==runtime_.get() && '+args[0]+'=='+key+
+            (world?' && '+args[1]:'')+'){runtime_->'+write+';return D3D_OK;} Runtime::finishFans();} ';
     }
     if(dev && name==='DrawPrimitive'){
         const [type,first,n]=args;
@@ -70,6 +73,8 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     }
     if(type==='IDirect3DVertexBuffer9'&&name==='Lock'){
         change('rt->surfaceBarrier();','rt->surfaceBarrier({real_,nullptr});');
+        change('rt&&rt->settings.enabled&&rt->settings.grass',
+               'rt&&((rt->settings.enabled&&rt->settings.grass)||performance::engineEnabled()),!(rt&&rt->settings.enabled&&rt->settings.grass)');
         pre='if(discard_.reuse(real_,OffsetToLock,SizeToLock,ppbData,Flags))return D3D_OK; performance::Submission::bufferWrite(); ';
         change('return hr;','if(SUCCEEDED(hr))discard_.mapped(real_,OffsetToLock,SizeToLock,ppbData,Flags); return hr;');
     }
@@ -119,7 +124,8 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
             if(name==='DrawIndexedPrimitive'){
                 const [type,base,lo,count,start,n]=args;
                 const geometry='{'+[type,start,n,lo,count,base,'true'].join(',')+'}';
-                pre='bool prop=false; if(batch_.nativeBindings() && runtime_->directMesh('+geometry+',prop)) {'+
+                pre='bool prop=false; if(batch_.nativeBindings() && runtime_->rejectNative('+geometry+'))return D3D_OK; '+
+                    'if(batch_.nativeBindings() && runtime_->directMesh('+geometry+',prop)) {'+
                     'if(prop){batch_.flush();batch_.forget();return runtime_->drawProp('+geometry+');} '+
                     'batch_.enterOverlay();return batch_.indexed('+args.join(',')+');} '+pre;
             }
@@ -133,5 +139,5 @@ const file=fs.readFileSync(input,'utf8').replace(/\r/g,'').split('\n').map(line=
     pre='if(performance::MaterialStates::pendingRestore)performance::BlockFlow::settle(); '+pre;
     return line.replace('noexcept override { ','noexcept override { '+fan+boundary+pre);
 }).join('\n');
-if(touched!==52)throw Error('Unexpected forwarding surface '+touched);
-fs.writeFileSync(output,'#include "performance/submission_blocks.hpp"\n'+file);
+if(touched!==53)throw Error('Unexpected forwarding surface '+touched);
+fs.writeFileSync(output,'#include "performance/engine_switch.hpp"\n#include "performance/submission_blocks.hpp"\n'+file);

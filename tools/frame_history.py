@@ -112,6 +112,10 @@ FAN_NAMES = ("sfxChecks", "system", "managed", "uploads", "mirrored", "nativeSav
 PASS_OFFSET = SIZE + 12 * 4  # EFX1
 EXTRA_SIZE = PASS_OFFSET + (14 + 7) * 4
 TRAIL_SIZE = EXTRA_SIZE + 12
+OBJECT_OFFSET = TRAIL_SIZE + 5 * 4
+OBJECT_SIZE = OBJECT_OFFSET + 31 * 4
+OBJECT_GROUPS = ("offscreen", "fans", "fvf112", "fvf212", "declarationOrUnknown", "otherDraw",
+                 "transform", "texture", "streamOrIndex", "state", "shaderOrLayout", "constants", "remaining")
 
 
 def rendering(a, b):
@@ -139,6 +143,19 @@ def rendering(a, b):
     trails = delta(EXTRA_SIZE, 0x314C5254, 2)
     if trails and frames:
         result["trailPerFrame"] = dict(captured=round(trails[0]/frames, 2), reused=round(trails[1]/frames, 2))
+    visibility = delta(TRAIL_SIZE, 0x31534956, 4)
+    if visibility and frames:
+        keys = ("rigidTested", "rigidBounded", "rigidRejected", "spriteDrawsSaved")
+        result["visibilityPerFrame"] = {k: round(n / frames, 2) for k, n in zip(keys, visibility)}
+    obj = delta(OBJECT_OFFSET, 0x314A424F, 30)
+    if obj and obj[0]:
+        n, total, sorts, before = obj[:4]
+        groups = {key: dict(calls=round(obj[4+i]/n, 2), us=round(obj[17+i]/n, 2))
+                  for i, key in enumerate(OBJECT_GROUPS)}
+        groups["remaining"].pop("calls")
+        result["renderObject"] = dict(samples=n, totalUs=round(total/n, 2), framesWithSort=sorts,
+                                      beforeFirstSortUs=round(before/sorts, 2) if sorts else None,
+                                      exclusive=groups)
     if fans and frames:
         result["perFrame"] = {k: round(n / frames, 2) for k, n in zip(FAN_NAMES, fans)}
     return result
@@ -177,7 +194,7 @@ class Snapshot:
 
 
 def map_history(kernel, h):
-    for size in (TRAIL_SIZE, EXTRA_SIZE, SIZE, OLD_SIZE, BASE * 4):
+    for size in (OBJECT_SIZE, TRAIL_SIZE, EXTRA_SIZE, SIZE, OLD_SIZE, BASE * 4):
         page = kernel.MapViewOfFile(c.c_void_p(h), 4, 0, 0, size)
         if page:
             return page, size

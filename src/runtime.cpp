@@ -3,6 +3,7 @@
 #include "performance/upload_cache.hpp"
 #endif
 #include "performance/phase_metrics.hpp"
+#include "performance/visibility.hpp"
 #ifdef FENB_ENGINE_OPTIMIZATIONS
 #include "performance/performance.hpp"
 static bool optimizeEngine(){return performance::engineEnabled();}
@@ -547,11 +548,22 @@ void Runtime::finishFans() {
     if (auto *owner=fanOwner) {
         fanOwner=nullptr;
         owner->sfx_->end();
+        if (owner->haveFanWorld_) {
+            owner->device_->SetTransform(D3DTS_WORLD,&owner->fanWorld_);
+            owner->haveFanWorld_=false;
+        }
+        if (owner->haveFanTint_) {
+            performance::EffectReads::renderWrite(D3DRS_TEXTUREFACTOR);
+            owner->materialStates_.invalidate();
+            owner->device_->SetRenderState(D3DRS_TEXTUREFACTOR,owner->fanTint_);
+            owner->haveFanTint_=false;
+        }
     }
 }
 bool Runtime::drawFan(HRESULT &result) {
     CharacterLight light;
-    if (!sfx_->nextFan(settings,light,result)) return false;
+    if (!sfx_->nextFan(settings,light,result,haveFanWorld_?&fanWorld_:nullptr,
+                       haveFanTint_?&fanTint_:nullptr)) return false;
     if (light.power>0) effects_->sceneFX().addCharacterLight(light);
     if (FAILED(result)) finishFans();
     return true;
@@ -596,6 +608,14 @@ void Runtime::surfaceBarrier(performance::EffectBufferWrite write) {
     scene.flushSurfaces();
     grass_->flush();
     if(ownScene)device_->EndScene();
+}
+bool Runtime::rejectNative(const SurfaceDraw &draw) const {
+    // Tiny fixed-function draws are already cheap in the native queue.
+    // Avoid paying for the bounds and state queries on every blade or card.
+    // The effect path also saves material and lighting setup, even on cards.
+    return !settings.enabled && draw.primitives>=64 && bypassDrawEffects() && canStreamParticleFan() &&
+           fvfKnown_ && drawFVF_==0x112 && shaderKnown_ && !vertexShaderActive_ &&
+           performance::rejectRigid(device_,draw);
 }
 // Let plain fixed-function meshes use the same submission queue as the
 // native renderer. Only trust classifications already established by the
@@ -646,6 +666,9 @@ bool Runtime::directMesh(SurfaceDraw geometry, bool &prop) {
 }
 HRESULT Runtime::drawProp(SurfaceDraw g) {
     if (settings.sfx || settings.waterActive()) sfx_->observe();
+    // directMesh excludes shadow capture, mirrors and emitters. Only skip
+    // this particular color pass. Other cameras still see the same object.
+    if (performance::rejectRigid(device_,g)) return D3D_OK;
     auto &scene=effects_->sceneFX();
     const bool tree=trees_->begin(settings,flaris_,g);
     auto *foliage=trees_->nativeFoliage();

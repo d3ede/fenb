@@ -54,6 +54,8 @@ def extended(n):
     page += struct.pack("<14I", 0x31535046, n, *([2 * n] * 6), *([40 * n] * 6))
     page += struct.pack("<7I", 0x314E4146, *([62 * n] * 6))
     page += struct.pack("<3I", 0x314C5254, 93*n, 31*n)
+    page += struct.pack("<5I", 0x31534956, 124*n, 93*n, 31*n, 62*n)
+    page += struct.pack("<31I", 0x314A424F, n, 260*n, n, 10*n, *([3*n]*13), *([20*n]*13))
     return Snapshot(page)
 
 
@@ -62,5 +64,12 @@ detail = rendering(extended(2), extended(5))
 assert detail["samples"] == 3 and detail["screen"] == {"calls": 2, "drawUs": 40}
 assert detail["perFrame"]["mirrored"] == 2
 assert detail["trailPerFrame"] == {"captured": 3, "reused": 1}
+assert detail["visibilityPerFrame"]["rigidRejected"] == 1
+assert detail["visibilityPerFrame"]["spriteDrawsSaved"] == 2
+obj = detail["renderObject"]
+assert obj["samples"] == obj["framesWithSort"] == 3 and obj["beforeFirstSortUs"] == 10
+assert obj["exclusive"]["state"] == {"calls": 3, "us": 20}
+assert obj["exclusive"]["remaining"] == {"us": 20}
+assert sum(g["us"] for g in obj["exclusive"].values()) == obj["totalUs"]
 assert not rendering(extended(3), extended(3))
 print("PASS historical and current fields, mismatched frames, short mappings, wrap and sums")

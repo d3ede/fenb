@@ -124,8 +124,33 @@ inline DWORD packed(const std::array<float,4>&color,float gain=1){
 }
 // Copy only complete, conventional UP quads. No GPU buffer readback, WRITEONLY
 // lock, retained native pointer or cross-model nearest-neighbor association.
+struct FanCorners {
+    std::array<Vec,4> local{};
+    bool valid=false;
+
+    // The first validated fan supplies the four positions in UV order.
+    // Re-evaluate the exact world-space footprint for each subsequent fan.
+    bool append(const D3DMATRIX &world,float fade,std::vector<Puff> &out) const {
+        if (!valid || !(std::abs(world._14)+std::abs(world._24)+std::abs(world._34)+
+                        std::abs(world._44-1)<=.00001f)) return false;
+        Vec vertices[4];
+        Puff p;
+        for (unsigned j=0;j<4;++j) {
+            vertices[j]=transform(local[j],world);
+            if (!finite(vertices[j])) return false;
+            p.position=p.position+vertices[j]*.25f;
+        }
+        const float width=length(vertices[1]-vertices[0]), height=length(vertices[2]-vertices[0]);
+        if (!(width>=.001f && height>=.001f && width<=2 && height<=2)) return false;
+        p.radius=std::clamp(std::max(width*1.4f,height*.65f),.20f,.75f);
+        p.color={1,1,1,fade};
+        out.push_back(p);
+        return true;
+    }
+};
 inline bool extract(const ParticleDraw &draw,DWORD fvf,const D3DMATRIX &world,
-                    const std::array<float,4>&tint,std::vector<Puff>&out) {
+                    const std::array<float,4>&tint,std::vector<Puff>&out,FanCorners *cache=nullptr) {
+    if (cache) cache->valid=false;
     if(!draw.data || (fvf!=0x102&&fvf!=0x142) || draw.stride!=(fvf==0x142?24u:20u) ||
        !draw.primitives || draw.primitives>512 || std::abs(world._14)+std::abs(world._24)+
        std::abs(world._34)+std::abs(world._44-1)>.00001f)return false;
@@ -154,6 +179,7 @@ inline bool extract(const ParticleDraw &draw,DWORD fvf,const D3DMATRIX &world,
                std::abs(uv[0]-std::round(uv[0]))>.0001f||std::abs(uv[1]-std::round(uv[1]))>.0001f||
                uv[0]<0||uv[0]>1||uv[1]<0||uv[1]>1){out.resize(before);return false;}
             unsigned corner=unsigned(uv[0])|unsigned(uv[1])*2;
+            if (cache) cache->local[corner]=position;
             auto p=transform(position,world);
             if(!finite(p)||(mask&(1u<<corner)&&length(p-positions[corner])>.0001f)){out.resize(before);return false;}
             positions[corner]=p;mask|=1u<<corner;
@@ -167,6 +193,7 @@ inline bool extract(const ParticleDraw &draw,DWORD fvf,const D3DMATRIX &world,
         puff.radius=std::clamp(std::max(width*1.4f,height*.65f),.20f,.75f);
         out.push_back(puff);
     }
+    if (cache) cache->valid=fvf==0x102 && !draw.indices && draw.type==D3DPT_TRIANGLEFAN;
     return true;
 }
 // Merge paired emitters at the same fade stage, then resample their own path.

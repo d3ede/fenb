@@ -109,6 +109,7 @@ struct Clock {
     LONGLONG mark = 0, elapsed[Count]{};
     DWORD count[Counters]{};
     Stage active = Outside;
+    LONGLONG beforeSort = -1;
     void change(Stage next, LONGLONG t) noexcept {
         if (mark && t >= mark)
             elapsed[active] += t - mark;
@@ -122,6 +123,8 @@ struct Scope {
     Stage prior;
     explicit Scope(Stage stage) noexcept : prior(timer.active) {
         timer.change(stage, clock());
+        if (stage == Sort && prior == Gather && timer.beforeSort < 0)
+            timer.beforeSort = timer.elapsed[Gather];
     }
     Scope(const Scope &) = delete;
     ~Scope() {
@@ -276,6 +279,7 @@ struct History {
                 ext.slow[unsigned(slot) % 256] = r;
         }
         detail = {};
+        timer.beforeSort = -1;
         for (auto &x : timer.elapsed)
             x = 0;
         for (auto &x : timer.count)

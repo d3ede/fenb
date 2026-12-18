@@ -338,6 +338,59 @@ int main(int argc, char **argv) {
             ParticleDraw fan{D3DPT_TRIANGLEFAN,2};
             fan.buffered={D3DPT_TRIANGLEFAN,0,2};
             std::vector<DWORD> reference,empty;
+            if (pool==D3DPOOL_SYSTEMMEM) {
+                // Cross the batch boundary and exercise a short tail. Check
+                // the entire borrowed register range, streams and shader state.
+                const auto savedSettings=settings;
+                settings.sfxSmoothAura=true;
+                settings.sfxAura=.85f;
+                std::vector<DWORD> plain;
+                for (bool reuse : {false,true}) {
+                    CHECK(nativeFan(7,2));
+                    CHECK(SUCCEEDED(d->SetStreamSource(0,stream,0,20)));
+                    d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+                    d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+                    d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+                    d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+                    d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_TFACTOR);
+                    float seed[192][4], restored[192][4];
+                    for (int i=0;i<192;++i) for (int j=0;j<4;++j) seed[i][j]=float(i*4+j);
+                    CHECK(SUCCEEDED(d->SetVertexShaderConstantF(13,seed[0],192)));
+                    d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff000000,1,0);
+                    CHECK(SUCCEEDED(d->BeginScene()));
+                    MistStateSnapshot before{},after{};
+                    CHECK(before.read(d));
+                    auto start=performance::visibilityStats.spriteSaved;
+                    for (unsigned j=0;j<68;++j) {
+                        auto m=id;
+                        m._41=(float(j%9)-4)*.36f;
+                        m._42=(float(j/9)-2.5f)*.38f;
+                        m._43=float(j%4)*.06f;
+                        d->SetTransform(D3DTS_WORLD,&m);
+                        d->SetRenderState(D3DRS_TEXTUREFACTOR,((11+j*37)%233)<<24);
+                        if (!reuse || !j) {
+                            CHECK(sfx.begin(settings,false,true,fan,nullptr,reuse));
+                            CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2)));
+                            if (!reuse) sfx.end();
+                        } else {
+                            HRESULT hr=E_FAIL;
+                            CharacterLight light;
+                            CHECK(sfx.nextFan(settings,light,hr) && SUCCEEDED(hr));
+                        }
+                    }
+                    sfx.end();
+                    CHECK(performance::visibilityStats.spriteSaved-start==(reuse?63u:0u));
+                    CHECK(SUCCEEDED(d->GetVertexShaderConstantF(13,restored[0],192)));
+                    CHECK(!memcmp(seed,restored,sizeof(seed)));
+                    d->SetTransform(D3DTS_WORLD,&id);
+                    CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+                    CHECK(SUCCEEDED(d->EndScene()));
+                    if (!reuse) plain=Read(d);
+                    else CHECK(!plain.empty() && Difference(plain,Read(d),2)==0);
+                }
+                settings=savedSettings;
+                sfx.invalidate();
+            }
             for (unsigned run=0;run<4;++run) {
                 const bool reuse=run!=0;
                 if (run==3) {

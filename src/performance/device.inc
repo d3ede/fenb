@@ -218,16 +218,20 @@ HRESULT STDMETHODCALLTYPE Clear(DWORD Count, CONST D3DRECT *pRects, DWORD Flags,
     return inner->Clear(Count, pRects, Flags, Color, Z, Stencil);
 }
 HRESULT STDMETHODCALLTYPE SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX *pMatrix) override {
-    flush();
-    return inner->SetTransform(State, pMatrix);
+    return pool.passes.command(performance::ObjectTotals::Transform, [&]() -> HRESULT {
+        flush();
+        return inner->SetTransform(State, pMatrix);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX *pMatrix) override {
     flush();
     return inner->GetTransform(State, pMatrix);
 }
 HRESULT STDMETHODCALLTYPE MultiplyTransform(D3DTRANSFORMSTATETYPE state, CONST D3DMATRIX *matrix) override {
-    flush();
-    return inner->MultiplyTransform(state, matrix);
+    return pool.passes.command(performance::ObjectTotals::Transform, [&]() -> HRESULT {
+        flush();
+        return inner->MultiplyTransform(state, matrix);
+    });
 }
 HRESULT STDMETHODCALLTYPE SetViewport(CONST D3DVIEWPORT9 *pViewport) override {
     flush();
@@ -238,8 +242,10 @@ HRESULT STDMETHODCALLTYPE GetViewport(D3DVIEWPORT9 *pViewport) override {
     return inner->GetViewport(pViewport);
 }
 HRESULT STDMETHODCALLTYPE SetMaterial(CONST D3DMATERIAL9 *pMaterial) override {
-    flush();
-    return inner->SetMaterial(pMaterial);
+    return pool.passes.command(performance::ObjectTotals::State, [&]() -> HRESULT {
+        flush();
+        return inner->SetMaterial(pMaterial);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetMaterial(D3DMATERIAL9 *pMaterial) override {
     flush();
@@ -270,17 +276,19 @@ HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD Index, float *pPlane) override {
     return inner->GetClipPlane(Index, pPlane);
 }
 HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) override {
-    flush();
+    return pool.passes.command(performance::ObjectTotals::State, [&]() -> HRESULT {
+        flush();
 #ifdef TEST_STATES
-    if (verifySet && ready() && fxAllowed) {
-        DWORD real = 0;
-        if (SUCCEEDED(inner->GetRenderState(State, &real)) && real == Value)
-            return D3D_OK;
-    }
+        if (verifySet && ready() && fxAllowed) {
+            DWORD real = 0;
+            if (SUCCEEDED(inner->GetRenderState(State, &real)) && real == Value)
+                return D3D_OK;
+        }
 #endif
-    if (performance::MaterialStates::repeat(inner, State, Value))
-        return D3D_OK;
-    return inner->SetRenderState(State, Value);
+        if (performance::MaterialStates::repeat(inner, State, Value))
+            return D3D_OK;
+        return inner->SetRenderState(State, Value);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE State, DWORD *pValue) override {
     flush();
@@ -303,8 +311,10 @@ HRESULT STDMETHODCALLTYPE GetTexture(DWORD Stage, IDirect3DBaseTexture9 **ppText
     return inner->GetTexture(Stage, ppTexture);
 }
 HRESULT STDMETHODCALLTYPE SetTexture(DWORD Stage, IDirect3DBaseTexture9 *pTexture) override {
-    flush();
-    return inner->SetTexture(Stage, pTexture);
+    return pool.passes.command(performance::ObjectTotals::Texture, [&]() -> HRESULT {
+        flush();
+        return inner->SetTexture(Stage, pTexture);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type,
                                                DWORD *pValue) override {
@@ -313,34 +323,38 @@ HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATE
 }
 HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type,
                                                DWORD Value) override {
-    flush();
+    return pool.passes.command(performance::ObjectTotals::State, [&]() -> HRESULT {
+        flush();
 #ifdef TEST_STATES
-    if (verifySet && ready() && fxAllowed) {
-        DWORD real = 0;
-        if (SUCCEEDED(inner->GetTextureStageState(Stage, Type, &real)) && real == Value)
-            return D3D_OK;
-    }
+        if (verifySet && ready() && fxAllowed) {
+            DWORD real = 0;
+            if (SUCCEEDED(inner->GetTextureStageState(Stage, Type, &real)) && real == Value)
+                return D3D_OK;
+        }
 #endif
-    if (performance::MaterialStates::repeat(inner, Stage, Type, Value))
-        return D3D_OK;
-    return inner->SetTextureStageState(Stage, Type, Value);
+        if (performance::MaterialStates::repeat(inner, Stage, Type, Value))
+            return D3D_OK;
+        return inner->SetTextureStageState(Stage, Type, Value);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD *pValue) override {
     flush();
     return inner->GetSamplerState(Sampler, Type, pValue);
 }
 HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value) override {
-    flush();
+    return pool.passes.command(performance::ObjectTotals::State, [&]() -> HRESULT {
+        flush();
 #ifdef TEST_STATES
-    if (verifySet && ready() && fxAllowed) {
-        DWORD real = 0;
-        if (SUCCEEDED(inner->GetSamplerState(Sampler, Type, &real)) && real == Value)
-            return D3D_OK;
-    }
+        if (verifySet && ready() && fxAllowed) {
+            DWORD real = 0;
+            if (SUCCEEDED(inner->GetSamplerState(Sampler, Type, &real)) && real == Value)
+                return D3D_OK;
+        }
 #endif
-    if (performance::MaterialStates::repeat(inner, Sampler, Type, Value))
-        return D3D_OK;
-    return inner->SetSamplerState(Sampler, Type, Value);
+        if (performance::MaterialStates::repeat(inner, Sampler, Type, Value))
+            return D3D_OK;
+        return inner->SetSamplerState(Sampler, Type, Value);
+    });
 }
 HRESULT STDMETHODCALLTYPE ValidateDevice(DWORD *pNumPasses) override {
     flush();
@@ -430,22 +444,26 @@ HRESULT STDMETHODCALLTYPE CreateVertexDeclaration(CONST D3DVERTEXELEMENT9 *pVert
     return inner->CreateVertexDeclaration(pVertexElements, ppDecl);
 }
 HRESULT STDMETHODCALLTYPE SetVertexDeclaration(IDirect3DVertexDeclaration9 *pDecl) override {
-    flush();
-    auto hr = inner->SetVertexDeclaration(pDecl);
-    if (!block && SUCCEEDED(hr))
-        pool.passes.format(0);
-    return hr;
+    return pool.passes.command(performance::ObjectTotals::Shader, [&]() -> HRESULT {
+        flush();
+        auto hr = inner->SetVertexDeclaration(pDecl);
+        if (!block && SUCCEEDED(hr))
+            pool.passes.format(0);
+        return hr;
+    });
 }
 HRESULT STDMETHODCALLTYPE GetVertexDeclaration(IDirect3DVertexDeclaration9 **ppDecl) override {
     flush();
     return inner->GetVertexDeclaration(ppDecl);
 }
 HRESULT STDMETHODCALLTYPE SetFVF(DWORD FVF) override {
-    flush();
-    auto hr = inner->SetFVF(FVF);
-    if (!block && SUCCEEDED(hr))
-        pool.passes.format(FVF);
-    return hr;
+    return pool.passes.command(performance::ObjectTotals::Shader, [&]() -> HRESULT {
+        flush();
+        auto hr = inner->SetFVF(FVF);
+        if (!block && SUCCEEDED(hr))
+            pool.passes.format(FVF);
+        return hr;
+    });
 }
 HRESULT STDMETHODCALLTYPE GetFVF(DWORD *pFVF) override {
     flush();
@@ -457,8 +475,10 @@ HRESULT STDMETHODCALLTYPE CreateVertexShader(CONST DWORD *pFunction,
     return inner->CreateVertexShader(pFunction, ppShader);
 }
 HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9 *pShader) override {
-    flush();
-    return inner->SetVertexShader(pShader);
+    return pool.passes.command(performance::ObjectTotals::Shader, [&]() -> HRESULT {
+        flush();
+        return inner->SetVertexShader(pShader);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetVertexShader(IDirect3DVertexShader9 **ppShader) override {
     flush();
@@ -491,8 +511,10 @@ HRESULT STDMETHODCALLTYPE GetVertexShaderConstantB(UINT StartRegister, BOOL *pCo
 }
 HRESULT STDMETHODCALLTYPE SetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer9 *pStreamData,
                                           UINT OffsetInBytes, UINT Stride) override {
-    flush();
-    return pool.bind(StreamNumber, pStreamData, OffsetInBytes, Stride, !escaped && ready());
+    return pool.passes.command(performance::ObjectTotals::Stream, [&]() -> HRESULT {
+        flush();
+        return pool.bind(StreamNumber, pStreamData, OffsetInBytes, Stride, !escaped && ready());
+    });
 }
 HRESULT STDMETHODCALLTYPE GetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer9 **ppStreamData,
                                           UINT *pOffsetInBytes, UINT *pStride) override {
@@ -511,8 +533,10 @@ HRESULT STDMETHODCALLTYPE GetStreamSourceFreq(UINT StreamNumber, UINT *pSetting)
     return inner->GetStreamSourceFreq(StreamNumber, pSetting);
 }
 HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer9 *pIndexData) override {
-    flush();
-    return inner->SetIndices(pIndexData);
+    return pool.passes.command(performance::ObjectTotals::Stream, [&]() -> HRESULT {
+        flush();
+        return inner->SetIndices(pIndexData);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer9 **ppIndexData) override {
     flush();
@@ -524,8 +548,10 @@ HRESULT STDMETHODCALLTYPE CreatePixelShader(CONST DWORD *pFunction,
     return inner->CreatePixelShader(pFunction, ppShader);
 }
 HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9 *pShader) override {
-    flush();
-    return inner->SetPixelShader(pShader);
+    return pool.passes.command(performance::ObjectTotals::Shader, [&]() -> HRESULT {
+        flush();
+        return inner->SetPixelShader(pShader);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9 **ppShader) override {
     flush();
@@ -533,8 +559,10 @@ HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9 **ppShader) overr
 }
 HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT StartRegister, CONST float *pConstantData,
                                                   UINT Vector4fCount) override {
-    flush();
-    return inner->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+    return pool.passes.command(performance::ObjectTotals::Constants, [&]() -> HRESULT {
+        flush();
+        return inner->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+    });
 }
 HRESULT STDMETHODCALLTYPE GetPixelShaderConstantF(UINT StartRegister, float *pConstantData,
                                                   UINT Vector4fCount) override {

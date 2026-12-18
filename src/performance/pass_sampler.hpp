@@ -13,15 +13,54 @@ struct PassTotals {
 };
 static_assert(sizeof(PassTotals) == 14 * sizeof(DWORD));
 
+// Exclusive Windows QPC time within the same sampled RenderObject calls.
+// A state change can pay for earlier queued draws. Names describe the call
+// which incurred the time, not necessarily the resource which caused it.
+struct ObjectTotals {
+    enum Group { Target, Fan, Rigid, Terrain, Decl, Draw, Transform, Texture, Stream,
+                 State, Shader, Constants, Other, Count };
+    DWORD magic = 0x314a424f; // OBJ1
+    DWORD samples=0, us=0, sorts=0, beforeSortUs=0, calls[Count]{}, times[Count]{};
+};
+static_assert(sizeof(ObjectTotals)==31*sizeof(DWORD));
+
 class PassSampler {
     using P = PassTotals;
     P total;
+    using O = ObjectTotals;
+    O objects;
+    LONGLONG objectTicks[O::Count]{};
+    DWORD objectCalls[O::Count]{};
+    bool inside=false;
+    static LONGLONG gathered(LONGLONG now) noexcept {
+        const auto &t=fphase::timer;
+        return t.elapsed[fphase::Gather]+(t.active==fphase::Gather ? now-t.mark : 0);
+    }
+    void charge(O::Group group, LONGLONG start, LONGLONG end) {
+        ++objectCalls[group];
+        objectTicks[group]+=end-start;
+        inside=false;
+    }
     LONGLONG ticks[P::Count]{};
     DWORD calls[P::Count]{};
     DWORD fvf = 0;
     bool sampling = false, started = false, known = false, back = false;
 
+    template<class F>
+    __declspec(noinline) HRESULT timed(O::Group group, F &submit) {
+        if (inside || fphase::timer.active!=fphase::Gather) return submit();
+        inside=true;
+        const auto start=gathered(fphase::clock());
+        const auto hr=submit();
+        charge(group,start,gathered(fphase::clock()));
+        return hr;
+    }
   public:
+    // Keep exception frames and QPC calls out of ordinary unsampled setters.
+    template<class F>
+    __forceinline HRESULT command(O::Group group, F submit) {
+        return sampling ? timed(group,submit) : submit();
+    }
     void target(IDirect3DDevice9 *d) {
         if (!sampling)
             return;
@@ -54,12 +93,22 @@ class PassSampler {
                      !indexed && kind == D3DPT_TRIANGLEFAN && n == 2 && fvf == 0x102 ? P::Fan :
                      indexed ? P::Mesh : P::Other;
         auto at = fphase::clock();
+        const bool measure=!inside && fphase::timer.active==fphase::Gather;
+        const auto start=measure ? gathered(at) : 0;
+        if (measure) inside=true;
         auto hr = submit();
-        ticks[group] += fphase::clock() - at;
+        auto end=fphase::clock();
+        if (measure) {
+            auto g=group==P::Offscreen ? O::Target : group==P::Fan ? O::Fan :
+                   group!=P::Mesh ? O::Draw : fvf==0x112 ? O::Rigid :
+                   fvf==0x212 ? O::Terrain : !fvf ? O::Decl : O::Draw;
+            charge(g,start,gathered(end));
+        }
+        ticks[group] += end - at;
         ++calls[group];
         return hr;
     }
-    void publish(P &out, bool valid, LONGLONG frequency) {
+    void publish(P &out, bool valid, LONGLONG frequency, O *detail=nullptr) {
         if (!started)
             return;
         sampling = started = false;
@@ -70,7 +119,27 @@ class PassSampler {
                 total.us[i] += DWORD(double(ticks[i]) * (1000000. / double(frequency)) + .5);
             }
             out = total;
+            const auto dt=fphase::timer.elapsed[fphase::Gather];
+            if (detail && dt>0) {
+                auto us=[frequency](LONGLONG t){return DWORD(double(t)*(1000000./frequency)+.5);};
+                ++objects.samples;
+                objects.us+=us(dt);
+                if (fphase::timer.beforeSort>=0) {
+                    ++objects.sorts;
+                    objects.beforeSortUs+=us(fphase::timer.beforeSort);
+                }
+                LONGLONG rest=dt;
+                for (unsigned i=0;i<O::Other;++i) {
+                    objects.times[i]+=us(objectTicks[i]);
+                    objects.calls[i]+=objectCalls[i];
+                    rest-=objectTicks[i];
+                }
+                if (rest>0) objects.times[O::Other]+=us(rest);
+                *detail=objects;
+            }
         }
+        for (auto &t : objectTicks) t=0;
+        for (auto &c : objectCalls) c=0;
         for (auto &t : ticks) t = 0;
         for (auto &c : calls) c = 0;
     }

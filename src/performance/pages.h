@@ -87,6 +87,8 @@ struct Status {
     performance::PassTotals passes;
     performance::FanStats fans;
     performance::TrailStats trails;
+    performance::VisibilityStats visibility;
+    performance::ObjectTotals objects;
 };
 static_assert(offsetof(Status, detail) == 2641 * 4);
 static_assert(offsetof(Status, draw) == 31 * 4);
@@ -159,7 +161,7 @@ struct Pool {
             status->slow[slot] = event;
         }
         if (status) {
-            passes.publish(status->passes, valid, frequency.QuadPart);
+            passes.publish(status->passes, valid, frequency.QuadPart, &status->objects);
             history.finish(status->detail, end, valid ? end - previous : 0, frequency.QuadPart, frames, slot);
             InterlockedIncrement(&status->sequence);
         }
@@ -233,6 +235,7 @@ struct Pool {
         status->effects = performance::effectStats;
         status->fans = performance::fanStats;
         status->trails = performance::trailStats;
+        status->visibility = performance::visibilityStats;
         status->flags = unsigned(supported) | (unsigned(stopped) << 1) | (unsigned(lost) << 2);
         InterlockedIncrement(&status->sequence);
     }

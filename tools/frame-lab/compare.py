@@ -26,7 +26,8 @@ def measure(args, tape, dll, path, effects, turns=()):
     (path / 'mods').mkdir(parents=True)
     shutil.copyfile(dll, path / 'mods/FENB.dll')
     config = args.ini.read_bytes()
-    for key, value in {'enabled': effects, 'open_on_start': 0, 'engine_optimizations': 1}.items():
+    engine = not (args.baseline_engine_off and path.name == 'before')
+    for key, value in {'enabled': effects, 'open_on_start': 0, 'engine_optimizations': engine}.items():
         config, count = re.subn(rb'(?m)^'+key.encode()+rb'=[^\r\n]*',
                                 f'{key}={int(value)}'.encode(), config)
         if count != 1:
@@ -76,7 +77,9 @@ def main():
     for key in ('tape', 'ini', 'exe', 'before', 'after', 'out'):
         parser.add_argument(key, type=Path)
     parser.add_argument('--samples', type=int, default=20, choices=range(1, 401), metavar='1..400')
-    parser.add_argument('--no-effects', action='store_true', help='measure native rendering with engine optimizations on')
+    parser.add_argument('--no-effects', action='store_true', help='measure native rendering without visual effects')
+    parser.add_argument('--baseline-engine-off', action='store_true',
+                        help='turn off engine optimizations only in the before arm')
     parser.add_argument('--system-fans', action='store_true', help='model system-memory XYZ/UV quads on old tapes only')
     parser.add_argument('--static-view', type=int, help='repeat one zero-based view, excluding recorded resource uploads')
     parser.add_argument('--paired', action='store_true', help='alternate complete routes on two isolated devices')
@@ -99,7 +102,8 @@ def main():
     args.views = views
     report = dict(tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
                   assets=objects, missing=missing, skipped=skipped, bounded=bounded,
-                  effects=not args.no_effects, legacy_system_fans=args.system_fans, static_view=args.static_view,
+                  effects=not args.no_effects, baseline_engine=not args.baseline_engine_off,
+                  legacy_system_fans=args.system_fans, static_view=args.static_view,
                   samples_per_view=args.samples, paired=args.paired, reverse=args.reverse,
                   throughput=args.throughput, cpu=args.cpu, delta=[])
     if missing or skipped:

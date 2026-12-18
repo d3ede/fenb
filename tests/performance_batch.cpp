@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d9.h>
+#include "../src/performance/pass_sampler.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cassert>
@@ -316,6 +317,96 @@ static void checkFans(IDirect3DSurface9 *rt, IDirect3DSurface9 *sys, DWORD *stat
     art->Release();
     stream->Release();
 }
+static void checkSampler() {
+    using namespace performance;
+    using O=ObjectTotals;
+    PassSampler sampler;
+    PassTotals passes;
+    ObjectTotals objects;
+    LARGE_INTEGER hz{};
+    QueryPerformanceFrequency(&hz);
+    auto &clock=fphase::timer;
+    clock={};
+    sampler.begin(d,7);
+    sampler.format(0x102);
+    auto call=[&] { return sampler.draw(D3DPT_TRIANGLEFAN,2,false,[]{return D3D_OK;}); };
+    OK(call()); // Outside RenderObject.
+    clock.change(fphase::Gather,fphase::clock());
+    OK(call());
+    OK(sampler.command(O::Transform,[&] {
+        return sampler.command(O::State,[&] { // charged once
+            clock.change(fphase::Resource,fphase::clock());
+            clock.change(fphase::Gather,fphase::clock());
+            return D3D_OK;
+        });
+    }));
+    clock.change(fphase::Outside,fphase::clock());
+    sampler.end();
+    sampler.publish(passes,true,hz.QuadPart,&objects);
+    assert(passes.calls[PassTotals::Fan]==2 && objects.samples==1 && objects.calls[O::Fan]==1);
+    assert(objects.calls[O::Transform]==1 && !objects.calls[O::State]);
+    assert(objects.times[O::Transform]+objects.times[O::Fan]+objects.times[O::Other]<=objects.us+2);
+    sampler.begin(d,38);
+    OK(call());
+    sampler.publish(passes,false,hz.QuadPart,&objects);
+    assert(passes.samples==1 && objects.samples==1);
+    clock={};
+}
+static void checkRigid(DWORD *stats) {
+    Block *original;
+    OK(d->CreateStateBlock(D3DSBT_ALL,&original));
+    VB *vb=nullptr;
+    IDirect3DIndexBuffer9 *ib=nullptr;
+    const float points[3][8]={{-.1f,-.1f,0,0,0,1},{0,.1f,0,0,0,1},{.1f,-.1f,0,0,0,1}};
+    WORD order[64*3];
+    for (unsigned j=0;j<64*3;++j) order[j]=WORD(j%3);
+    OK(d->CreateVertexBuffer(sizeof(points),D3DUSAGE_WRITEONLY,0x112,D3DPOOL_MANAGED,&vb,nullptr));
+    OK(d->CreateIndexBuffer(sizeof(order),D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_MANAGED,&ib,nullptr));
+    void *p=nullptr;
+    OK(vb->Lock(0,0,&p,0));
+    memcpy(p,points,sizeof(points));
+    OK(vb->Unlock());
+    OK(ib->Lock(0,0,&p,0));
+    memcpy(p,order,sizeof(order));
+    OK(ib->Unlock());
+    D3DMATRIX m{},proj{};
+    m._11=m._22=m._33=m._44=1;
+    proj._11=proj._22=proj._33=proj._34=1;
+    proj._43=-.1f;
+    OK(d->SetTransform(D3DTS_VIEW,&m));
+    OK(d->SetTransform(D3DTS_PROJECTION,&proj));
+    OK(d->SetRenderState(D3DRS_VERTEXBLEND,D3DVBF_DISABLE));
+    OK(d->SetRenderState(D3DRS_INDEXEDVERTEXBLENDENABLE,FALSE));
+    OK(d->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID));
+    OK(d->SetVertexShader(nullptr));
+    OK(d->SetPixelShader(nullptr));
+    OK(d->SetFVF(0x112));
+    OK(d->SetStreamSource(0,vb,0,32));
+    OK(d->SetIndices(ib));
+    m._43=3;
+    constexpr unsigned vis=2641+2+257*108+12+14+7+3;
+    assert(stats[vis]==0x31534956);
+    const DWORD before=stats[vis+3];
+    for (unsigned i=0;i<4;++i) {
+        if (i==3) {
+            OK(vb->Lock(0,4,&p,0));
+            memcpy(p,points,4);
+            OK(vb->Unlock());
+        }
+        OK(d->BeginScene());
+        m._41=i==1 ? 3.02f : 20.f;
+        OK(d->SetTransform(D3DTS_WORLD,&m));
+        OK(d->SetRenderState(D3DRS_CLIPPING,i==2 ? FALSE : TRUE));
+        OK(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,3,0,64));
+        OK(d->EndScene());
+        OK(d->Present(nullptr,nullptr,nullptr,nullptr));
+        assert(stats[vis+3]==before+1);
+    }
+    OK(original->Apply());
+    original->Release();
+    ib->Release();
+    vb->Release();
+}
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     const int frames = argc > 1 ? atoi(argv[1]) : 3, mode = argc > 2 ? atoi(argv[2]) : 0;
@@ -449,7 +540,7 @@ int main(int argc, char **argv) {
             assert(s[48] + s[57] == (frames + 13) * 2 * labels);
             assert(s[47] + s[58] == (frames + 13) * labels);
         }
-        if (!mode) checkFans(rt, sys, s);
+        if (!mode) { checkFans(rt, sys, s); checkRigid(s); checkSampler(); }
         UnmapViewOfFile(s);
         CloseHandle(mapping);
     }

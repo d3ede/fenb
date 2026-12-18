@@ -153,6 +153,7 @@ class Runtime {
     // A hotkey can change the switch inside a frame. Once an effect could
     // have started, retain all normal teardown paths until the next reset.
     bool directCharacters() const;
+    bool rejectNative(const SurfaceDraw &draw) const;
     bool directMesh(SurfaceDraw geometry, bool &prop);
     HRESULT drawProp(SurfaceDraw geometry);
     bool bypassDrawEffects() const {
@@ -174,6 +175,11 @@ class Runtime {
     inline static thread_local Runtime *fanOwner = nullptr;
     static void finishFans();
     bool drawFan(HRESULT &result);
+    // Between adjacent qualified fans only two native writes may occur.
+    // The effect reads both values directly and publishes the last pair on
+    // the first observable operation, even when that operation is a getter.
+    void fanWorld(const D3DMATRIX &matrix) { fanWorld_=matrix; haveFanWorld_=true; }
+    void fanTint(DWORD value) { fanTint_=value; haveFanTint_=true; }
     bool shareEffectReads() const {
         return settings.enabled && canStreamParticleFan() && !hudStarted_ && !compare &&
                shaderKnown_ && (vertexShaderActive_ ? settings.shadowsActive() :
@@ -271,6 +277,9 @@ class Runtime {
     IDirect3DSurface9 *sceneBackbuffer_ = nullptr;
     IDirect3DSurface9 *drawTarget_ = nullptr; // borrowed from current native binding
     DWORD drawFVF_ = 0;
+    D3DMATRIX fanWorld_{};
+    DWORD fanTint_=0;
+    bool haveFanWorld_=false, haveFanTint_=false;
     bool fvfKnown_ = false, shaderKnown_ = false, targetKnown_ = false, vertexShaderActive_ = false;
     bool sawWorld_ = false, hudStarted_ = false, sawScreenSpace_ = false;
     bool effectsSeen_ = true;

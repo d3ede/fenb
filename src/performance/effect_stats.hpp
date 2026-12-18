@@ -18,4 +18,9 @@ struct TrailStats {
     DWORD captured = 0, reused = 0;
 };
 inline constinit thread_local TrailStats trailStats{};
+struct VisibilityStats {
+    DWORD magic = 0x31534956; // VIS1
+    DWORD tested = 0, bounded = 0, rejected = 0, spriteSaved = 0;
+};
+inline constinit thread_local VisibilityStats visibilityStats{};
 }
