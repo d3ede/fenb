@@ -1,6 +1,8 @@
 """Replay a trusted, locally captured scene with two local x86 FENB builds."""
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor
+import uuid
 import hashlib
 import json
 import os
@@ -20,7 +22,7 @@ def sha(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
-def measure(args, tape, dll, path, effects):
+def measure(args, tape, dll, path, effects, turns=()):
     (path / 'mods').mkdir(parents=True)
     shutil.copyfile(dll, path / 'mods/FENB.dll')
     config = args.ini.read_bytes()
@@ -31,7 +33,7 @@ def measure(args, tape, dll, path, effects):
             raise ValueError(f'Expected one {key} in FENB.ini')
     (path / 'FENB.ini').write_bytes(config)
     env = dict(os.environ, PATH=str(args.ini.resolve().parent)+os.pathsep+os.environ['PATH'])
-    result = subprocess.run([args.exe.resolve(), tape, str(args.samples)], cwd=path, env=env,
+    result = subprocess.run([args.exe.resolve(), tape, str(args.samples), *turns], cwd=path, env=env,
                             creationflags=subprocess.CREATE_NO_WINDOW, timeout=180, capture_output=True)
     if result.returncode or b'headless=1' not in result.stdout:
         raise RuntimeError(result.stdout[-512:], result.stderr[-512:], result.returncode)
@@ -54,6 +56,7 @@ def main():
     for key in ('tape', 'ini', 'exe', 'before', 'after', 'out'):
         parser.add_argument(key, type=Path)
     parser.add_argument('--samples', type=int, default=20, choices=range(1, 401), metavar='1..400')
+    parser.add_argument('--paired', action='store_true', help='alternate complete routes on two isolated devices')
     parser.add_argument('--keep-view', type=int, default=-1, help='keep only this pair of BGRX buffers')
     args = parser.parse_args()
     tape = args.tape.resolve()
@@ -63,7 +66,7 @@ def main():
         raise RuntimeError('Incomplete or incompatible scene')
     report = dict(tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
                   assets=objects, missing=missing, skipped=skipped, bounded=bounded,
-                  samples_per_view=args.samples, delta=[])
+                  samples_per_view=args.samples, paired=args.paired, delta=[])
     if missing or skipped:
         print('Partial capture. Inspect the views before interpreting the timings.')
     args.out.mkdir(parents=True, exist_ok=True)
@@ -71,8 +74,18 @@ def main():
         raise RuntimeError('Insufficient temporary disk space')
     with tempfile.TemporaryDirectory(dir=args.out) as folder:
         root = Path(folder)
+        if args.paired:
+            pair = 'Local\\FENBRoute-' + uuid.uuid4().hex
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tasks = {key: pool.submit(measure, args, tape, getattr(args, key).resolve(),
+                                          root/key, True, (pair, str(i)))
+                         for i, key in enumerate(('before', 'after'))}
+                for key, task in tasks.items():
+                    report[key] = task.result()
+        else:
+            for key in ('before', 'after'):
+                report[key] = measure(args, tape, getattr(args, key).resolve(), root/key, True)
         for key in ('before', 'after'):
-            report[key] = measure(args, tape, getattr(args, key).resolve(), root/key, True)
             print(key, report[key]['median_ms'], 'ms', flush=True)
         for i in range(views):
             paths = [root/name/f'view-{i}.raw' for name in ('before', 'after')]

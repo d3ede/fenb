@@ -208,7 +208,7 @@ static void snapshot(const Header& h,UINT i){
     fclose(out);DX(sys->UnlockRect());rt->Release();sys->Release();
 }
 static int run(int argc,wchar_t** argv){
-    REQUIRE(argc==3);
+    REQUIRE(argc==3||argc==5);
     const int samples=std::clamp(_wtoi(argv[2]),1,400);
     HANDLE file=CreateFileW(argv[1],GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
     LARGE_INTEGER size{};
@@ -235,7 +235,21 @@ static int run(int argc,wchar_t** argv){
     LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);double ms=1000./double(freq.QuadPart);
     FILE* csv=nullptr;REQUIRE(!fopen_s(&csv,"frames.csv","w"));
     fprintf(csv,"iteration,view,draws,submit_ms,complete_ms\n");
+    // Give each DLL a full route at a time. Never include a wait in the
+    // measured interval or overlap GPU work from the two replay devices.
+    HANDLE turns[2]{};
+    int side=0;
+    if(argc==5){
+        side=_wtoi(argv[4]);
+        REQUIRE(side==0||side==1);
+        for(int i=0;i<2;++i){
+            auto name=std::wstring(argv[3])+std::to_wstring(i);
+            turns[i]=CreateEventW(nullptr,FALSE,i==0,name.c_str());
+            REQUIRE(turns[i]);
+        }
+    }
     for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){
+        if(!i&&turns[side])REQUIRE(WaitForSingleObject(turns[side],30000)==WAIT_OBJECT_0);
         MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
         REQUIRE(!IsWindowVisible(w)&&GetForegroundWindow()!=w);
         drawCount=0;
@@ -251,7 +265,9 @@ static int run(int argc,wchar_t** argv){
         if(k>=0)fprintf(csv,"%d,%u,%lu,%.6f,%.6f\n",k,i,drawCount,(cpu-start)*ms,(tick()-start)*ms);
         if(k==samples-1)snapshot(h,i);
         DX(d->Present(nullptr,nullptr,nullptr,nullptr));
+        if(i+1==h.frames&&turns[1-side])REQUIRE(SetEvent(turns[1-side]));
     }
+    for(auto handle:turns)if(handle)CloseHandle(handle);
     fclose(csv);fence->Release();
     for(auto& o:objects)if(o.obj)o.obj->Release();
     d->Release();api->Release();DestroyWindow(w);
