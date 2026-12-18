@@ -1,8 +1,10 @@
-// SMAA 1x, High preset. See vendor/smaa/LICENSE.txt and UPSTREAM.md.
+// SMAA 1x. See vendor/smaa/LICENSE.txt and UPSTREAM.md.
 float4 Metrics : register(c0);
 #define SMAA_RT_METRICS Metrics
 #define SMAA_HLSL_3
-#define SMAA_PRESET_HIGH
+// Use Ultra edge sensitivity for low-contrast contours under colored
+// lighting. Keep the default High search distances and corner rounding.
+#define SMAA_THRESHOLD 0.05
 #include "../vendor/smaa/SMAA.hlsl"
 sampler2D Image : register(s0);
 sampler2D Second : register(s1);

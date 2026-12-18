@@ -68,6 +68,39 @@ bool Screenshot(IDirect3DDevice9* dev,IDirect3DSurface9* source,const wchar_t* p
     {Gdiplus::Bitmap image(d.Width,d.Height,lock.Pitch,PixelFormat32bppRGB,(BYTE*)lock.pBits);ok=image.Save(path,&png,nullptr)==Gdiplus::Ok;}
     Gdiplus::GdiplusShutdown(token);copy->UnlockRect();return ok;
 }
+// Close layers of armor against a cyan aura. Keep the receiver uniform so
+// any dark bands between the overlapping edges come from scene processing.
+bool OcclusionFrame(IDirect3DDevice9 *d) {
+    D3DMATRIX id{};
+    id._11=id._22=id._33=id._44=1;
+    auto projection=id;
+    projection._11=1.1f;projection._22=1.76f;
+    projection._33=200.f/199.9f;projection._34=1;projection._43=-.1f*projection._33;projection._44=0;
+    if(FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff88aacc,1,0)) ||
+       FAILED(d->BeginScene()))return false;
+    d->SetTransform(D3DTS_WORLD,&id);
+    d->SetTransform(D3DTS_VIEW,&id);
+    d->SetTransform(D3DTS_PROJECTION,&projection);
+    d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE);
+    d->SetRenderState(D3DRS_LIGHTING,FALSE);
+    d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+    auto strip=[&](float x,float width,float slope,float z,DWORD color) {
+        struct V {float x,y,z;DWORD color;};
+        const float k=z/352.f;
+        const V v[]={{x*k,.5f*z,z,color},{(x+width)*k,.5f*z,z,color},
+                     {(x+slope)*k,-.5f*z,z,color},{(x+slope+width)*k,-.5f*z,z,color}};
+        return SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof(V)));
+    };
+    bool ok=strip(-300,280,0,2.2f,0xff387894) && strip(-20,290,0,2.2f,0xff60d8fc);
+    for(int i=0;i<4;++i)
+        ok &= strip(-278.f+i*62,38,66,1.96f,0xff32547c);
+    ok &= strip(65,118,60,1.96f,0xff32547c);
+    // A coplanar highlight only 20 code values above the surrounding armor.
+    ok &= strip(118,22,44,1.96f,0xff466890);
+    return SUCCEEDED(d->EndScene()) && ok && SUCCEEDED(d->Present(nullptr,nullptr,nullptr,nullptr));
+}
 void Scene(IDirect3DDevice9* dev,IDirect3DSurface9* surface,UINT width,UINT height) {
     dev->ColorFill(surface,nullptr,D3DCOLOR_XRGB(35,39,57));
     // A repeatable stylized scene for checking bloom, color, and the overlay.
@@ -237,9 +270,17 @@ int main(int argc,char** argv) {
         return RefinementPreview(!strcmp(argv[1],"--refinement-jump-capture"),false,true);
     bool interactive=argc>1 && strcmp(argv[1],"--preview")==0;
     bool aaTest=argc>1 && strcmp(argv[1],"--aa-test")==0;
+    bool aoTest=argc>1 && strcmp(argv[1],"--ao-test")==0;
     auto dir=Directory(); auto config=dir+L"FENB.ini";
     Settings saved;saved.load(config);
-    Settings test; test.openOnStart=!aaTest;test.exposure=.12f;test.save(config);
+    Settings test; test.openOnStart=!aaTest && !aoTest;test.exposure=.12f;
+    if(aoTest){
+        test.bloom=test.color=false;
+        test.preciseWaterDepth=false; // Exercise the non-NVAPI D16 path.
+        test.ssao=test.sceneQuality=test.smaa=true;
+        test.aoStrength=1.9f;test.aoRadius=1.3f;test.aoBias=.045f;test.aoDistance=200;
+    }
+    test.save(config);
     HMODULE dll=LoadLibraryW((dir+L"FENB.dll").c_str());
     if(!Check(dll!=nullptr,"load local proxy"))return 2;
     using Create=IDirect3D9*(WINAPI*)(UINT);
@@ -261,10 +302,37 @@ int main(int argc,char** argv) {
     pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.BackBufferWidth=1160;pp.BackBufferHeight=800;pp.BackBufferCount=1;
     pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     pp.EnableAutoDepthStencil=TRUE;pp.AutoDepthStencilFormat=D3DFMT_D16;
+    if(aoTest){pp.BackBufferWidth=640;pp.BackBufferHeight=400;}
     Com<IDirect3DDevice9> dev;
     HRESULT hr=d3d->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,dev.out());
     if(FAILED(hr))hr=d3d->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,dev.out());
     if(!Check(SUCCEEDED(hr),"create DX9 device"))return 4;
+    if(aoTest){
+        D3DADAPTER_IDENTIFIER9 adapter{};
+        d3d->GetAdapterIdentifier(0,0,&adapter);
+        printf("AO preview adapter: %s\n",adapter.Description);
+        Com<IDirect3DSurface9> back;
+        Check(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out())) &&
+              OcclusionFrame(dev) && OcclusionFrame(dev),"draw layered AO scene");
+        if(back.p){
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-ao.png"),"save AO preview");
+            const DWORD contact=Sample(dev,back,125,200)&255, glow=Sample(dev,back,408,200)&255;
+            printf("AO blue at contact %lu/148, aura %lu/252\n",contact,glow);
+            Check(contact>=100 && contact<146,"retain contact shadow without blackening armor");
+            Check(glow>=235,"preserve the bright aura beside the silhouette");
+            unsigned blended=0;
+            for(UINT y=197;y<=204;++y){
+                DWORD blue=Sample(dev,back,460,y)&255;
+                blended+=blue>125 && blue<143;
+            }
+            printf("SMAA intermediate samples on dim diagonal: %u/8\n",blended);
+            Check(blended>=3,"smooth low-contrast steps under the aura");
+            Check((Sample(dev,back,470,200)&255)==144,"retain the flat highlight interior");
+        }
+        Drop(back.p);Drop(dev.p);saved.save(config);
+        return failures?1:0;
+    }
     Com<IDirect3D9> parent;dev->GetDirect3D(parent.out());Check(parent.p==d3d.p,"GetDirect3D returns wrapped identity");Drop(parent.p);
     Com<IDirect3DTexture9> texture;
     Check(SUCCEEDED(dev->CreateTexture(16,16,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,texture.out(),nullptr)),"create wrapped texture");

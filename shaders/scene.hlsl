@@ -99,24 +99,34 @@ float2 Kernel(int i) {
     return float2(cos(a),sin(a));
 }
 float4 SceneAO(float2 uv:TEXCOORD0):COLOR0 {
-    float raw=RawDepth(uv),z=Z(uv);
+    // At even downsample factors the field centres fall exactly between
+    // depth texels. Resolve ties the same way here and in BilateralFields.
+    uv=DepthUV(uv+.01*Texel.xy);
+    float raw=RawDepth(uv),z=LinearZ(raw);
     // The final fade is zero for sky and for receivers beyond the AO distance.
     [branch]if(raw>=.999999 || z>=Occlusion.w)return 1;
-    float3 p=Point(uv,z),n=SurfaceNormal(uv,Point(uv,z));
+    float3 p=Point(uv,z),n=SurfaceNormal(uv,p);
     float occlusion=0;
-    float2 radius=min(.12,Occlusion.y*Camera.xy/max(.1,z)*.5)*Viewport.zw;
+    // Limit the whole view-space sphere when its projection reaches the
+    // screen cap. Keeping a long Z range on a tiny disk makes nearby layers
+    // of armor occlude each other across almost the entire silhouette.
+    float range=min(Occlusion.y,.24*z/max(Camera.x,Camera.y));
+    float2 radius=range*Camera.xy/max(.1,z)*.5*Viewport.zw;
     [loop]for(int i=0;i<16;++i){
         if(i>=Quality.x)break;
         float2 q=uv+Kernel(i)*radius*(.2+.8*(i+.5)/Quality.x);
-        float3 delta=Point(q,Z(q))-p;
+        float sampleDepth=RawDepth(q);
+        float3 delta=Point(q,LinearZ(sampleDepth))-p;
         float distance=length(delta);
         float horizon=max(0,dot(n,delta)-Occlusion.z)/max(.01,distance);
-        float valid=all(q>=Viewport.xy)&&all(q<=Viewport.xy+Viewport.zw)&&RawDepth(q)<.999999;
-        occlusion+=horizon*saturate(1-distance/Occlusion.y)*valid;
+        float valid=all(q>=Viewport.xy)&&all(q<=Viewport.xy+Viewport.zw)&&sampleDepth<.999999;
+        occlusion+=horizon*saturate(1-distance/range)*valid;
     }
     float fade=saturate(1-z/Occlusion.w)*(raw<.999999);
     // Share depth samples, then choose the receiver at full resolution.
-    float2 visibility=1-saturate(occlusion*(4/Quality.x)*fade*float2(Occlusion.x,Texel.z));
+    // Retain the weak-contact slope but leave indirect light in deep creases.
+    float2 amount=occlusion*(4/Quality.x)*fade*float2(Occlusion.x,Texel.z);
+    float2 visibility=1-amount/(1+1.5*amount);
     // The AO footprint includes ground visible through subpixel holes in
     // the same tuft. Keep strong object AO from flashing through those gaps.
     [branch]if(Texel.w>.5) {
@@ -171,7 +181,8 @@ float4 BilateralFields(float2 uv,float z) {
         float2 corner=float2(fmod(i,2),floor(i*.5));
         float2 q=(base+corner+.5)*stepUV;
         float2 bilinear=lerp(1-f,f,corner);
-        float dz=abs(Z(q)-z);
+        // Depth is point sampled. Match the field's texel tie break directly.
+        float dz=abs(LinearZ(tex2Dlod(Depth,float4(q+.01*Texel.xy,0,0)).r)-z);
         float w=bilinear.x*bilinear.y*exp(-dz/max(.1,z*.01));
         if(Enabled.x>.5)visibility+=tex2Dlod(AO,float4(q,0,0)).rg*w;
         if(Local.w>.5){
@@ -287,7 +298,9 @@ float4 SceneComposite(float2 uv:TEXCOORD0):COLOR0 {
     float3 reflectance=min(.8,rgb*Illumination.w);
     float4 fields=float4(0,0,0,1);
     if((Enabled.x>.5 || Local.w>.5) && raw<.999999)fields=BilateralFields(uv,z);
-    if(Enabled.x>.5)rgb*=fields.a;
+    // Additive particles are already in the scene color but have no depth
+    // of their own. Avoid imprinting the underlying surface AO on bright cores.
+    if(Enabled.x>.5)rgb*=lerp(fields.a,1,emissiveCore);
     bool equipment=z>=GlowBounds.y && z<=GlowBounds.z;
     if((Local.w>.5 || equipment) && raw<.999999){
         float3 light=fields.rgb;
@@ -803,6 +816,7 @@ float4 EmitterSum(float2 uv:TEXCOORD0):COLOR0 {
     return sum/(Camera.z*Camera.z);
 }
 float4 EmitterLighting(float2 uv:TEXCOORD0):COLOR0 {
+    uv=DepthUV(uv+.01*Texel.xy); // Shared receiver depth with SceneAO and BilateralFields.
     float raw=RawDepth(uv),z=Z(uv);float3 p=Point(uv,z),n=SurfaceNormal(uv,p);
     if(DepthPrecision.y>.5) {
         float4 receiver=tex2Dlod(SkyBackdrop,float4(DepthUV(uv),0,0));
