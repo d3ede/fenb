@@ -33,7 +33,8 @@ static IDirect3DDevice9* d;
 static DWORD frameNo, drawCount;
 using Commands=std::vector<const Packet*>;
 static std::vector<Commands> frames;
-static bool assumeSystemFans;
+static bool assumeSystemFans, halfSize;
+static DWORD originalWidth, originalHeight;
 using ModelMarker=void (__cdecl *)(unsigned,const float *);
 static ModelMarker modelMarker=nullptr;
 static unsigned modelPackets=0, inputPackets=0;
@@ -170,8 +171,24 @@ static void execute(const Packet& p){
     case Material:DX(d->SetMaterial(value<D3DMATERIAL9>(p)));break;
     case Light:DX(d->SetLight(p.a,value<D3DLIGHT9>(p)));break;
     case Lit:DX(d->LightEnable(p.a,x));break;
-    case Viewport:DX(d->SetViewport(value<D3DVIEWPORT9>(p)));break;
-    case Scissor:DX(d->SetScissorRect(value<RECT>(p)));break;
+    case Viewport:{
+        auto v=*value<D3DVIEWPORT9>(p);
+        if(halfSize){
+            REQUIRE(!v.X && !v.Y && v.Width==originalWidth && v.Height==originalHeight);
+            v.Width=(v.Width+1)/2;
+            v.Height=(v.Height+1)/2;
+        }
+        DX(d->SetViewport(&v));break;
+    }
+    case Scissor:{
+        auto s=*value<RECT>(p);
+        if(halfSize){
+            REQUIRE(!s.left && !s.top && s.right==LONG(originalWidth) && s.bottom==LONG(originalHeight));
+            s.right=(s.right+1)/2;
+            s.bottom=(s.bottom+1)/2;
+        }
+        DX(d->SetScissorRect(&s));break;
+    }
     case Plane:REQUIRE(p.size==16);DX(d->SetClipPlane(p.a,value<float>(p)));break;
     case VS:DX(d->SetVertexShader(get<IDirect3DVertexShader9>(x,Vertex)));break;
     case PS:DX(d->SetPixelShader(get<IDirect3DPixelShader9>(x,Pixel)));break;
@@ -252,6 +269,106 @@ static Commands repeatedInputs(const Commands &commands) {
     return result;
 }
 
+// An optimistic lower bound on D3D9 input traffic. Do all analysis outside
+// the timed loop. Preserve the order of surviving writes and every draw.
+// The mod can observe intermediate changes, so verify images independently.
+static void compactInputs() {
+    unsigned replaced=0, repeated=0;
+    for(auto &frame:frames) {
+        Commands out;
+        out.reserve(frame.size());
+        std::unordered_map<uint64_t,const Packet*> applied;
+        std::unordered_map<uint64_t,size_t> pending;
+        const auto key=[](const Packet &p) {
+            // FVF and vertex declarations change the same layout.
+            const auto op=p.op==Decl ? Fvf : p.op;
+            REQUIRE(p.a<=0xffffff && p.b<=0xffffff);
+            return (uint64_t(op)<<48) | (uint64_t(p.a)<<24) | p.b;
+        };
+        size_t begin=0;
+        auto commit=[&] {
+            for(size_t i=begin;i<out.size();++i) {
+                auto p=out[i];
+                if(!p)continue;
+                auto &prev=applied[key(*p)];
+                if(prev && prev->op==p->op && prev->size==p->size &&
+                   !memcmp(bytes(*prev),bytes(*p),p->size)) {
+                    out[i]=nullptr;
+                    ++repeated;
+                } else prev=p;
+            }
+            pending.clear();
+        };
+        for(auto p:frame) {
+            const bool scalar=p->op==Render || p->op==Stage || p->op==Sampler ||
+                p->op==Transform || p->op==Material || p->op==VS || p->op==PS ||
+                (p->op>=Fvf && p->op<=Bind);
+            if(scalar) {
+                auto [it,first]=pending.emplace(key(*p),out.size());
+                if(!first) {
+                    out[it->second]=nullptr;
+                    it->second=out.size();
+                    ++replaced;
+                }
+                out.push_back(p);
+                continue;
+            }
+            commit();
+            if(p->op==Immediate || p->op==ImmediateIndexed) {
+                applied.erase(key(Packet{Stream}));
+                if(p->op==ImmediateIndexed)applied.erase(key(Packet{Index}));
+            }
+            out.push_back(p);
+            begin=out.size();
+        }
+        commit();
+        std::erase(out,nullptr);
+        frame.swap(out);
+    }
+    printf("replaced=%u repeated=%u\n",replaced,repeated);
+}
+
+// Diagnostic exclusions happen on the immutable command list before timing.
+// Keep the full state traffic, assets, pose jobs, UP draws and model markers.
+// UP draws must preserve their stream/index clearing side effects.
+static void excludeDraws() {
+    char option[24]{};
+    auto size=GetEnvironmentVariableA("FENB_REPLAY_EXCLUDE",option,sizeof(option));
+    if(!size)return;
+    REQUIRE(size<sizeof(option));
+    const std::string group(option);
+    REQUIRE(group=="fans" || group=="rigid" || group=="shader" || group=="terrain" || group=="mesh");
+    DWORD onlyTexture=0;
+    char textureId[16]{};
+    if(auto n=GetEnvironmentVariableA("FENB_REPLAY_FAN_TEXTURE",textureId,sizeof(textureId))){
+        REQUIRE(n<sizeof(textureId) && group=="fans");
+        char* end=nullptr;
+        onlyTexture=strtoul(textureId,&end,10);
+        REQUIRE(!*end && onlyTexture && onlyTexture<objects.size() && objects[onlyTexture].op==Texture);
+        printf("fan_texture=%lu\n",onlyTexture);
+    }
+    unsigned removed=0;
+    for(auto &frame:frames) {
+        DWORD fvf=0,texture=0;
+        bool shader=false;
+        std::erase_if(frame,[&](const Packet *p){
+            if(p->op==Fvf)fvf=*value<DWORD>(*p);
+            if(p->op==Decl)fvf=0;
+            if(p->op==Bind && p->a==0)texture=*value<DWORD>(*p);
+            if(p->op==VS)shader=*value<DWORD>(*p)!=0;
+            const bool indexed=p->op==Indexed;
+            const bool fan=p->op==Draw && !shader && fvf==0x102 && p->a==D3DPT_TRIANGLEFAN && p->c==2;
+            const bool skip=(group=="fans" && fan && (!onlyTexture || onlyTexture==texture)) || (indexed && (
+                (group=="shader" && shader) || (group=="terrain" && !shader && fvf==0x212) ||
+                (group=="rigid" && !shader && fvf==0x112) || group=="mesh"));
+            if(skip)++removed;
+            return skip;
+        });
+    }
+    REQUIRE(removed>0);
+    printf("excluded=%u\\n",removed);
+}
+
 static void finishWorld(){
     // Force FENB's normal pre-HUD boundary without drawing any HUD pixels.
     DX(d->SetVertexShader(nullptr));DX(d->SetPixelShader(nullptr));
@@ -285,6 +402,13 @@ static int run(int argc,wchar_t** argv){
     REQUIRE(h.signature==magic&&(h.format==version||h.format==2)&&h.bytes==size.QuadPart&&h.assets<100000&&h.frames<=10);
     REQUIRE(h.width&&h.width<=8192&&h.height&&h.height<=8192);
     printf("tape %lux%lu frames=%lu draws=%lu assets=%lu missing=%lu skipped=%lu\n",h.width,h.height,h.frames,h.draws,h.assets,h.missing,h.skipped);
+    halfSize=GetEnvironmentVariableW(L"FENB_REPLAY_HALF",nullptr,0)!=0;
+    if(halfSize){
+        REQUIRE(GetEnvironmentVariableW(L"FENB_REPLAY_THROUGHPUT",nullptr,0));
+        originalWidth=h.width; originalHeight=h.height;
+        h.width=(h.width+1)/2; h.height=(h.height+1)/2;
+        puts("half_size=1");
+    }
     WNDCLASSW c{};c.lpfnWndProc=DefWindowProcW;c.lpszClassName=L"D3D Window";c.hInstance=GetModuleHandleW(nullptr);
     REQUIRE(RegisterClassW(&c));
     HWND w=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,c.lpszClassName,L"",WS_POPUP,0,0,256,256,nullptr,nullptr,c.hInstance,nullptr);
@@ -352,6 +476,8 @@ static int run(int argc,wchar_t** argv){
     }
     if (GetEnvironmentVariableW(L"FENB_REPLAY_REPEAT_INPUTS",nullptr,0))
         for (auto &frame:frames) frame=repeatedInputs(frame);
+    if(GetEnvironmentVariableW(L"FENB_REPLAY_COMPACT",nullptr,0))compactInputs();
+    excludeDraws();
     pose_lab::init();
     long long routeStart=0;
     for(int k=-10;k<samples;k++)for(UINT i=0;i<h.frames;i++){

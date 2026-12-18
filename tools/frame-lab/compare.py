@@ -25,7 +25,7 @@ def sha(path):
 def measure(args, tape, dll, path, effects, turns=()):
     (path / 'mods').mkdir(parents=True)
     shutil.copyfile(dll, path / 'mods/FENB.dll')
-    config = args.ini.read_bytes()
+    config = (args.after_ini if path.name == 'after' and args.after_ini else args.ini).read_bytes()
     engine = not (args.baseline_engine_off and path.name == 'before')
     for key, value in {'enabled': effects, 'open_on_start': 0, 'engine_optimizations': engine}.items():
         config, count = re.subn(rb'(?m)^'+key.encode()+rb'=[^\r\n]*',
@@ -36,8 +36,21 @@ def measure(args, tape, dll, path, effects, turns=()):
     env = dict(os.environ, PATH=str(args.ini.resolve().parent)+os.pathsep+os.environ['PATH'])
     for key in ('FENB_REPLAY_SYSTEM_FANS', 'FENB_REPLAY_STATIC_VIEW'):
         env.pop(key, None)
+    env.pop('FENB_REPLAY_COMPACT', None)
+    if args.compact_after and path.name == 'after':
+        env['FENB_REPLAY_COMPACT'] = '1'
+    env.pop('FENB_REPLAY_HALF', None)
+    env.pop('FENB_REPLAY_FAN_TEXTURE', None)
+    if path.name == 'after':
+        if args.half_after:
+            env['FENB_REPLAY_HALF'] = '1'
+        if args.fan_texture:
+            env['FENB_REPLAY_FAN_TEXTURE'] = str(args.fan_texture)
+    env.pop('FENB_REPLAY_EXCLUDE', None)
+    if args.exclude_after and path.name == 'after' and args.exclude_after != 'poses':
+        env['FENB_REPLAY_EXCLUDE'] = args.exclude_after
     env.pop('FENB_REPLAY_NO_POSES', None)
-    if args.no_poses:
+    if args.no_poses or (args.exclude_after == 'poses' and path.name == 'after'):
         env['FENB_REPLAY_NO_POSES'] = '1'
     env.pop('FENB_REPLAY_REPEAT_INPUTS', None)
     if args.repeat_inputs:
@@ -57,7 +70,18 @@ def measure(args, tape, dll, path, effects, turns=()):
     if result.returncode or b'headless=1' not in result.stdout:
         raise RuntimeError(result.stdout[-512:], result.stderr[-512:], result.returncode)
     checks = {k.decode():int(v) for k,v in re.findall(
-        rb'(measured_inputs|model_scopes|poses|mismatched|ready|fallback|disabled)=(\d+)',result.stdout)}
+        rb'(measured_inputs|model_scopes|poses|mismatched|ready|fallback|disabled|excluded|replaced|repeated)=(\d+)',result.stdout)}
+    if path.name == 'after':
+        if args.compact_after and 'replaced' not in checks:
+            raise RuntimeError('Replay does not support input compaction')
+        if args.half_after and b'half_size=1' not in result.stdout:
+            raise RuntimeError('Replay does not support half-resolution diagnostics')
+        if args.exclude_after == 'poses' and not (checks.get('poses') and checks.get('disabled')):
+            raise RuntimeError('Expected recorded pose work to be disabled')
+        if args.exclude_after and args.exclude_after != 'poses' and not checks.get('excluded'):
+            raise RuntimeError('Expected excluded draws')
+        if args.fan_texture and f'fan_texture={args.fan_texture}\n'.encode() not in result.stdout.replace(b'\r', b''):
+            raise RuntimeError('Replay does not support filtering a single particle texture')
     if checks.get('mismatched'):
         print(f"Warning: {checks['mismatched']} pose checksum differences in {path.name}")
     with (path / 'frames.csv').open() as f:
@@ -91,6 +115,13 @@ def main():
     parser.add_argument('--baseline-engine-off', action='store_true',
                         help='turn off engine optimizations only in the before arm')
     parser.add_argument('--system-fans', action='store_true', help='model system-memory XYZ/UV quads on old tapes only')
+    parser.add_argument('--after-ini', type=Path, help='optional second FENB.ini for paired setting comparisons')
+    parser.add_argument('--compact-after', action='store_true',
+                        help='prune redundant state commands offline in the second arm, verify the images')
+    parser.add_argument('--half-after', action='store_true', help='halve both output dimensions in the second arm')
+    parser.add_argument('--fan-texture', type=int, help='limit --exclude-after fans to a texture ID in this tape')
+    parser.add_argument('--exclude-after', choices=['fans','terrain','rigid','shader','mesh','poses'],
+                        help='diagnostic omission in the second arm, only for throughput tests')
     parser.add_argument('--no-poses', action='store_true', help='omit recorded CPU pose work in both runs')
     parser.add_argument('--repeat-inputs', action='store_true', help='synthetic repeated state and binding submissions')
     parser.add_argument('--static-view', type=int, help='repeat one zero-based view, excluding recorded resource uploads')
@@ -100,6 +131,16 @@ def main():
     parser.add_argument('--reverse', action='store_true', help='start each paired run with the second build')
     parser.add_argument('--cpu', type=int, choices=range(32), metavar='0..31', help='pin only the replay thread to a logical processor')
     args = parser.parse_args()
+    if args.compact_after and (not args.paired or args.half_after or args.exclude_after or args.after_ini or args.repeat_inputs):
+        parser.error('compaction requires --paired with identical replay inputs')
+    if args.fan_texture is not None and (args.exclude_after != 'fans' or not 1 <= args.fan_texture <= 100000):
+        parser.error('--fan-texture requires --exclude-after fans and a positive tape texture ID')
+    if args.half_after and (not args.paired or not args.throughput or args.exclude_after or args.after_ini):
+        parser.error('--half-after requires a paired throughput test with all draws and identical settings')
+    if args.after_ini and (not args.paired or args.exclude_after):
+        parser.error('comparing settings requires --paired without diagnostic omissions')
+    if args.exclude_after and (not args.throughput or not args.paired or args.no_poses):
+        parser.error('diagnostic omissions require paired throughput with the default pose settings')
     if args.throughput and args.keep_view >= 0:
         parser.error('--throughput does not capture images')
     if args.reverse and not args.paired:
@@ -114,12 +155,20 @@ def main():
     if args.static_view is not None and not 0 <= args.static_view < views:
         parser.error('--static-view is out of range')
     args.views = views
-    report = dict(version=version, tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
+    report = dict(exclude_after=args.exclude_after, version=version, tape=sha(tape), ini=sha(args.ini), width=w, height=h, views=views, draws=draws,
                   assets=objects, missing=missing, skipped=skipped, bounded=bounded,
                   effects=not args.no_effects, baseline_engine=not args.baseline_engine_off,
                   legacy_system_fans=args.system_fans, static_view=args.static_view,
                   samples_per_view=args.samples, paired=args.paired, reverse=args.reverse,
                   no_poses=args.no_poses, repeat_inputs=args.repeat_inputs, throughput=args.throughput, cpu=args.cpu, delta=[])
+    if args.compact_after:
+        report['compact_after'] = True
+    if args.half_after:
+        report['after_size'] = [(w+1)//2, (h+1)//2]
+    if args.fan_texture:
+        report['fan_texture'] = args.fan_texture
+    if args.after_ini:
+        report['after_ini'] = sha(args.after_ini)
     if missing or skipped:
         print('Partial capture. Inspect the views before interpreting the timings.')
     args.out.mkdir(parents=True, exist_ok=True)
