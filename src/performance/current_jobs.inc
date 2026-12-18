@@ -2,7 +2,7 @@
 // phase. All indices and D3DX inputs are captured on the owner thread.
 // A slow or unavailable worker can only lose an opportunity, never stall a draw.
 struct CurrentQueue {
-    static constexpr unsigned width = 12, groups = 20, mask = 2047;
+    static constexpr unsigned width = 12, groups = 24, mask = 2047;
     struct Group {
         Batch::Entry entries[width];
         unsigned count = 0;
@@ -26,13 +26,18 @@ struct CurrentQueue {
         unsigned seen = 0, submitted = 0, index = 0;
     };
     Group chunks[groups];
-    Ref recent[mask + 1]{};
+    Ref recent[mask + 1][2]{};
     unsigned stamp = 0, group = 0, used = 0, queued = 0, ready = 0, accepted = 0;
     unsigned sampleStart = 0, hitStart = 0, coolUntil = 0;
     bool drawing = false;
-    Ref &ref(void *out) {
+    Ref &ref(void *out,unsigned serial) {
         auto h = unsigned(uintptr_t(out) >> 4);
-        return recent[((h ^ (h >> 12)) * 2654435761u) >> 21];
+        auto &pair=recent[((h ^ (h >> 12)) * 2654435761u) >> 21];
+        if (pair[0].out==out) return pair[0];
+        if (pair[1].out==out) return pair[1];
+        // Collisions must not evict a pose every frame when both characters
+        // stay visible. A miss can only replace the older of the two.
+        return serial-pair[0].seen >= serial-pair[1].seen ? pair[0] : pair[1];
     }
     void dispatch() {
         if (!used)
@@ -47,7 +52,7 @@ struct CurrentQueue {
         ++group;
     }
     void add(const Key &key, unsigned serial) {
-        auto &r = ref(key.destination);
+        auto &r = ref(key.destination,serial);
         if (r.out != key.destination || r.seen + 1 != serial || r.submitted == serial || serial < coolUntil)
             return;
         if (stamp != serial) {
@@ -82,7 +87,7 @@ struct CurrentQueue {
             dispatch();
     }
     Task *visit(const Key &key, unsigned serial) {
-        auto &r = ref(key.destination);
+        auto &r = ref(key.destination,serial);
         const auto previous = r;
         r = {key.destination, serial, 0, width * groups};
         if (stamp != serial)

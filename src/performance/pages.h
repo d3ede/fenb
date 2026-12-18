@@ -4,9 +4,13 @@
 #include <memory>
 #include "submission_stats.hpp"
 #include "effect_stats.hpp"
+#include "pass_sampler.hpp"
 #include "upload_cache.hpp"
 #include "phase_metrics.hpp"
 #include <atomic>
+#ifdef FENB_FRAME_LAB
+#include "session.hpp"
+#endif
 namespace pages {
 using VB = IDirect3DVertexBuffer9;
 using Dev = IDirect3DDevice9;
@@ -83,9 +87,16 @@ struct Status {
     SlowFrame slow[256];
     fphase::Extension detail;
     performance::EffectStats effects;
+    performance::PassTotals passes;
+    performance::FanStats fans;
+    performance::TrailStats trails;
+    performance::VisibilityStats visibility;
+    performance::ObjectTotals objects;
 };
 static_assert(offsetof(Status, detail) == 2641 * 4);
 static_assert(offsetof(Status, draw) == 31 * 4);
+static_assert(offsetof(Status, passes) == offsetof(Status, detail) + sizeof(fphase::Extension) + 12 * 4);
+static_assert(offsetof(Status, fans) == offsetof(Status, passes) + 14 * 4);
 struct Pool {
     Dev *owner, *inner;
     unsigned mouseBound = 0, merges = 0;
@@ -109,7 +120,11 @@ struct Pool {
         QueryPerformanceCounter(&t);
         return t.QuadPart;
     }
+#ifdef FENB_FRAME_LAB
+    DWORD lastPosesCached=0;
+#endif
     fphase::History history;
+    performance::PassSampler passes;
     void beginTiming() {
         if (!sceneAt) {
             sceneAt = now();
@@ -152,9 +167,16 @@ struct Pool {
             status->slow[slot] = event;
         }
         if (status) {
+            passes.publish(status->passes, valid, frequency.QuadPart, &status->objects);
             history.finish(status->detail, end, valid ? end - previous : 0, frequency.QuadPart, frames, slot);
             InterlockedIncrement(&status->sequence);
         }
+#ifdef FENB_FRAME_LAB
+        if(status) lab::session.samples(status->objects.calls,status->objects.times);
+        if(status) lab::session.end(history.last,valid ? DWORD(std::min(4294967295.,(end-previous)*1e6/frequency.QuadPart)) : 0,
+            (frames-1)%31==7,calls-lastPoses,hits-lastPosesCached,status->submitted,status->accepted);
+        lastPosesCached=hits;
+#endif
         previous = SUCCEEDED(hr) && !sceneAt ? end : 0;
         sceneTicks = 0;
         textureCreates = 0;
@@ -223,6 +245,9 @@ struct Pool {
         status->slowVersion = 1;
         status->draw = performance::draws;
         status->effects = performance::effectStats;
+        status->fans = performance::fanStats;
+        status->trails = performance::trailStats;
+        status->visibility = performance::visibilityStats;
         status->flags = unsigned(supported) | (unsigned(stopped) << 1) | (unsigned(lost) << 2);
         InterlockedIncrement(&status->sequence);
     }
@@ -295,6 +320,8 @@ struct Pool {
     }
     void beforeReset() {
         history.reset();
+        performance::PassTotals ignored;
+        passes.publish(ignored, false, 0);
         previous = sceneAt = sceneTicks = 0;
         ++resets;
         scheduled = false;

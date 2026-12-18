@@ -219,7 +219,11 @@ inline void __fastcall moveHook(void *p,void *,void *soundPosition,float speed,i
     const float delta=ticks();
     advancePhase(p,speed,delta);advanceTrails(p);advanceBlend(p,delta);
 #ifdef FENB_ENGINE_OPTIMIZATIONS
-    performance::observeAnimation(p,table,boneEntry);
+    // The queue accepts one immutable snapshot per destination and scene.
+    // Earlier substeps still advance events and motion, but their pose would
+    // be stale by the time the renderer asks for it.
+    if(hybrid_time::frame.finalWorldStep)
+        performance::observeAnimation(p,table,boneEntry);
 #endif
 }
 inline void __fastcall baseMoveHook(void *p,void *,void *unused,float speed,int extra) {

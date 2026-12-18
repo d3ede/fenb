@@ -36,7 +36,7 @@ int wmain(int argc,wchar_t **argv) {
     if(!effects){puts("FAIL: native effect-filter ABI discovery");return 5;}
     if(!effects.owners()){puts("FAIL: pet effect-owner ABI discovery");return 6;}
     const auto actors=optimization_detail::discoverActors(effects);
-    if(!actors){puts("FAIL: actor render-list ABI discovery");return 7;}
+    if(!actors.filters()){puts("FAIL: actor render-list ABI discovery");return 7;}
     if(!std::isfinite(actors.maximum())||actors.maximum()<1||actors.maximum()>1000){puts("FAIL: native actor-distance maximum");return 8;}
     printf("Native actor draw-distance maximum: %.0f\n",actors.maximum());
     std::array<float,12> nativeRanges{};std::memcpy(nativeRanges.data(),actors.distances,sizeof(nativeRanges));
@@ -75,27 +75,47 @@ int wmain(int argc,wchar_t **argv) {
         stackRejected=!optimization_detail::discoverEffects();*stackSize=saved;
         VirtualProtect(stackSize,1,protection,&ignored);
     }
+    // Change the disp8 of a single device read, then both. Only the
+    // corroborated move may preserve the binding. Never execute client code.
+    bool deviceRejected=false,deviceMoved=false;
+    auto *callerDevice=effects.calls[1]+7;
+    auto *drawDevice=effects.sfxCall-1;
+    DWORD drawProtection=0;
+    if(VirtualProtect(callerDevice,1,PAGE_EXECUTE_READWRITE,&protection)) {
+        if(VirtualProtect(drawDevice,1,PAGE_EXECUTE_READWRITE,&drawProtection)) {
+            const auto first=*callerDevice,second=*drawDevice;
+            const auto moved=static_cast<unsigned char>(first==4?8:first-4);
+            *callerDevice=moved;
+            deviceRejected=!optimization_detail::discoverEffects();
+            *drawDevice=moved;
+            const auto both=optimization_detail::discoverEffects();
+            deviceMoved=both.owners()&&both.render==effects.render&&both.sfxCall==effects.sfxCall;
+            *drawDevice=second;*callerDevice=first;
+            VirtualProtect(drawDevice,1,drawProtection,&ignored);
+        }
+        VirtualProtect(callerDevice,1,protection,&ignored);
+    }
+    printf("Corroborated device move=%d inconsistent move rejected=%d.\n",deviceMoved,deviceRejected);
     bool ownerGuardRejected=false;
-    const auto petProbe=optimization_detail::memberProbe("83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 ",
-        0x340+native_binding::cached.layout.action-0x324,4,"E8");
-    const DWORD pet=scan.find(petProbe.c_str());
+    const DWORD pet=scan.find("83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 ?? ?? 00 00 E8");
     if(pet) {
         auto *aiField=reinterpret_cast<unsigned char *>(image)+pet+11;
         if(VirtualProtect(aiField,1,PAGE_EXECUTE_READWRITE,&protection)) {
             const auto saved=*aiField;*aiField^=4;
             const auto changed=optimization_detail::discoverEffects();
-            ownerGuardRejected=bool(changed)&&!changed.owners();*aiField=saved;
+            const auto list=optimization_detail::discoverActors(changed);
+            ownerGuardRejected=bool(changed)&&!changed.owners()&&list&&!list.filters()&&list.data==actors.data;*aiField=saved;
             VirtualProtect(aiField,1,protection,&ignored);
         }
     }
     bool actorGuardRejected=false;
-    const auto peacefulProbe=optimization_detail::memberProbe("33 C0 83 B9 ",actors.layout.peaceful,4,"01 0F 94 C0 C3 CC CC CC");
-    const DWORD peace=scan.find(peacefulProbe.c_str());
+    const DWORD peace=scan.find("33 C0 83 B9 ?? ?? 00 00 01 0F 94 C0 C3 CC CC CC");
     if(peace) {
         auto *offset=reinterpret_cast<unsigned char *>(image)+peace+4;
         if(VirtualProtect(offset,1,PAGE_EXECUTE_READWRITE,&protection)) {
             const auto saved=*offset;*offset^=4;
-            actorGuardRejected=!optimization_detail::discoverActors(effects);*offset=saved;
+            const auto list=optimization_detail::discoverActors(effects);
+            actorGuardRejected=list&&!list.filters()&&list.sortCall==actors.sortCall&&list.data==actors.data;*offset=saved;
             VirtualProtect(offset,1,protection,&ignored);
         }
     }
@@ -111,7 +131,7 @@ int wmain(int argc,wchar_t **argv) {
     const bool hybrid=native_hybrid::install();
     const bool background=hybrid&&native_background::install();
     const auto alongside=optimization_detail::discoverEffects();
-    bool coexist=hybrid&&background&&alongside.owners()&&bool(optimization_detail::discoverActors(alongside));
+    bool coexist=hybrid&&background&&alongside.owners()&&optimization_detail::discoverActors(alongside).filters();
     if(coexist) {
         Optimization option;Settings pets;pets.hidePetEffects=true;option.update(pets);
         coexist=option.supported()&&option.effectsSupported()&&option.petEffectsSupported()&&option.actorVisibilitySupported();
@@ -134,6 +154,11 @@ int wmain(int argc,wchar_t **argv) {
 #endif
         coexist=coexist&&option.actorDistanceMaximum()==actors.maximum();
         coexist=coexist&&optimization_detail::state().effectsInstalled&&native_hybrid::installed&&native_background::installed;
+        coexist=coexist&&!std::memcmp(distanceCompare.data(),actors.distanceCompare,8);
+        pets.renderMonsters=false;option.update(pets);
+        coexist=coexist&&actors.distanceCompare[0]==0xe8;
+        pets.renderMonsters=true;option.update(pets);
+        coexist=coexist&&!std::memcmp(distanceCompare.data(),actors.distanceCompare,8);
         pets.hidePetEffects=false;option.update(pets);
         coexist=coexist&&!optimization_detail::state().effectsInstalled&&native_hybrid::installed&&native_background::installed;
         pets.renderPlayers=pets.renderMonsters=pets.renderPets=false;option.update(pets);
@@ -153,5 +178,5 @@ int wmain(int argc,wchar_t **argv) {
     printf("Native effects ABI: install=%d restored=%d changed-skill-field-rejected=%d unknown-stack-rejected=%d. No game callback executed.\n",effectsInstalled,effectsRestored,effectsRejected,stackRejected);
     native_patch::imageOverride=nullptr;FreeLibrary(image);
     printf("Shop-sign ABI: install=%d restored=%d changed-layout-rejected=%d restored-layout-accepted=%d. No game callback executed.\n",installed,restored,rejected,acceptedAgain);
-    return installed&&restored&&rejected&&acceptedAgain&&effectsInstalled&&effectsRestored&&effectsRejected&&stackRejected&&ownerGuardRejected&&coexist&&actorInstalled&&actorRestored&&actorGuardRejected&&rangeGuardRejected&&distanceInstalled&&distanceRestored?0:1;
+    return installed&&restored&&rejected&&acceptedAgain&&effectsInstalled&&effectsRestored&&effectsRejected&&stackRejected&&deviceRejected&&deviceMoved&&ownerGuardRejected&&coexist&&actorInstalled&&actorRestored&&actorGuardRejected&&rangeGuardRejected&&distanceInstalled&&distanceRestored?0:1;
 }

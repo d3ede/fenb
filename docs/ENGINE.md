@@ -9,8 +9,9 @@ independent. The existing FENB clock owns simulation timing.
 World time and freeze controls also work with image effects disabled or in
 comparison mode. Native shop-sign limits, effect filters and actor visibility
 retain their own switches when image effects or Engine boost are disabled.
-Native effect filters and actor visibility use the same validated client layout
-as the timing adapters, including expanded world and actor fields. Peaceful NPCs
+Effect filters validate the device field at both render sites and the owner ID
+against the client profile. Visibility checks the NPC field independently at
+three sites, so a mismatch preserves animation scheduling. Peaceful NPCs
 keep their native visibility, captions and attached effects.
 
 ## What runs
@@ -80,3 +81,21 @@ With multiple clients, select the PID you want to measure. Keep the scene,
 camera, resolution and graphics settings fixed for each interval. Compare
 frame times as well as draw counts. The CPU and I/O counters overlap the
 timed phases and should be read separately.
+
+The frame reader also reports inclusive wall time inside the client's Draw
+calls on one frame in 31. Offscreen covers all non-backbuffer targets,
+including previews. Screen uses the last known pretransformed vertex format
+and may include visibility probes. Fan means an XYZ/UV two-triangle fan.
+These are submission costs. They can include deferred work or driver stalls
+and exclude work flushed by later state changes. They overlap the scene timer.
+
+The fan counters use all frames. With effects enabled, system and managed
+count eligible stream checks, uploads counts managed copies, and mirrored
+counts draws served from that copy. Reuse requires an exact match against
+the last complete write. Without effects, nativeSaved counts calls eliminated
+by combining adjacent unlit quads. Partial writes invalidate both paths.
+
+A separate trailPerFrame pair counts captured refinement particles and
+those which reused the current model's validated SFX state. A D3D-only
+recording lacks these native model boundaries. Check the real counters or
+the scoped SFX fixture when testing this path.

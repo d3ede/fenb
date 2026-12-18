@@ -77,6 +77,17 @@ int main() {
     for(auto &actor:actors)field<void *>(actor.data(),0x178)=model.data();
     void *player=actors[0].data();void *objects[7]{};
     for(size_t i=0;i<7;++i)objects[i]=actors[i].data();
+    // A shifted NPC predicate must never read the old field or hide a
+    // peaceful NPC. An unvalidated field leaves non-pet NPCs untouched.
+    {
+        Settings filtered;filtered.renderMonsters=false;
+        constexpr DWORD moved=0x6dc;
+        field<DWORD>(actors[2].data(),moved)=1;
+        assert(actor_visibility::visible(filtered,actors[2].data(),player,nullptr,-1,moved));
+        assert(actor_visibility::visible(filtered,actors[2].data(),player,nullptr,-1,0));
+        assert(!actor_visibility::visible(filtered,actors[3].data(),player,nullptr,-1,moved));
+        field<DWORD>(actors[2].data(),moved)=0;
+    }
     const auto before=actors;
     Settings s;assert(!actor_visibility::changed(s));
     s.playerDrawPercent=200;s.monsterDrawPercent=150;s.petDrawPercent=50;
@@ -190,7 +201,7 @@ int main() {
     owners.erase(reinterpret_cast<const Optimization *>(2));merged=optimization_detail::combined(owners);assert(merged.playerDrawDistance==100&&merged.renderPets);
     assert(merged.playerDrawPercent==200&&merged.monsterDrawPercent==100);
     for(DWORD peaceful:{0x6e8u,0x6f0u}) {
-        const actor_visibility::Layout layout{peaceful};
+        const DWORD layout=peaceful;
         actors=before;
         if(peaceful!=0x6e8) {
             // Contradict the old field to catch a fallback to the legacy layout.
@@ -205,21 +216,20 @@ int main() {
         s=Settings{};s.renderMonsters=false;s.monsterDrawPercent=50;
         assert(actor_visibility::cullDistance(s,actors[2].data(),player,400,layout)==200);
         assert(actor_visibility::cullDistance(s,actors[3].data(),player,400,layout)==400);
-        effects.layout=layout;
         for(unsigned id:{3u,4u}) {
             field<uint32_t>(effect.data(),0x5f8)=id;
-            assert(optimization_detail::hideSfx(effects,s,effect.data(),player,true)==(id==3));
+            assert(optimization_detail::hideSfx(effects,s,effect.data(),player,true,nullptr,-1,layout)==(id==3));
         }
         field<void *>(captions[1].data(),0x78)=actors[3].data();
         {optimization_detail::Filter filter(shops,s,true,nullptr,-1,layout);
             assert(count==2&&data[0]==entries[0]&&data[1]==entries[1]);}
         for(size_t i=0;i<7;++i)objects[i]=actors[i].data();count=7;
         state.actors={&instruction,&sort,&compare,objects,&active,&count,nativeRanges.data(),&instruction,&quality,layout};
-        {optimization_detail::OwnerScope scope(effects,s,player,true);
+        {optimization_detail::OwnerScope scope(effects,s,player,true,nullptr,-1,layout);
             optimization_detail::actorSortHook(objects,7,4,&compare);}
         assert(count==6&&sortedCount==6&&objects[2]==actors[3].data());
 #if FENB_NATIVE_X86_ASM
-        {optimization_detail::OwnerScope scope(effects,s,player,true);
+        {optimization_detail::OwnerScope scope(effects,s,player,true,nullptr,-1,layout);
             assert(compareBridge(actors[2].data(),0,201)==0);
             assert(compareBridge(actors[3].data(),0,201)==1);}
 #endif

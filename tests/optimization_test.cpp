@@ -62,10 +62,11 @@ void layoutDiscovery() {
         point(0x2d7180,0x4000);point(0x86c12c,0x6008);
         native_patch::imageOverride=profile.module;
         auto binding=optimization_detail::discoverEffects();
-        assert(binding.owners()&&binding.layout.peaceful==(expanded?0x6f0u:0x6e8u));
+        assert(binding.owners());
         assert(binding.sfxCall==image+0x230b&&binding.calls[1]==image+0x1106);
         image[0x110d]^=4;assert(!optimization_detail::discoverEffects());image[0x110d]^=4;
-        for(DWORD operand:{0x230au,0x305du,0x3056u}){
+        image[0x230a]^=4;assert(!optimization_detail::discoverEffects());image[0x230a]^=4;
+        for(DWORD operand:{0x305du,0x3056u}){
             image[operand]^=4;binding=optimization_detail::discoverEffects();
             assert(binding&&!binding.owners());image[operand]^=4;
         }

@@ -12,6 +12,9 @@ std::wstring ModuleDirectory() {
 }
 void Log(const char *) {}
 struct DepthCopyFixture {
+    static bool usesNvCopy(const DepthCopy &copy) {
+        return copy.sourceRegistered_ || copy.destinationRegistered_;
+    }
     static void forcePortable(DepthCopy &copy) {
         copy.portableOnly_ = true;
     }
@@ -149,6 +152,8 @@ int main() {
                     CHECK(SUCCEEDED(d->SetRenderState(D3DRS_MULTISAMPLEMASK, 0)));
                     CHECK(SUCCEEDED(d->SetRenderState(D3DRS_ZFUNC, D3DCMP_NEVER)));
                     CHECK(water->capture(64, 64));
+                    if (format == D3DFMT_D16)
+                        CHECK(!DepthCopyFixture::usesNvCopy(*water));
                     CHECK(checkPixels(d, *water));
                     {
                         Com<IDirect3DSurface9> world, marker, restored;

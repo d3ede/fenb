@@ -27,7 +27,7 @@ inline Bounds *get(IDirect3DVertexBuffer9 *buffer){
 }
 struct Write {
     const unsigned char *data=nullptr;UINT offset=0,bytes=0,stride=0;bool tracked=false;
-    void begin(IDirect3DVertexBuffer9 *buffer,UINT first,UINT size,void *pointer,DWORD flags,bool enabled){
+    void begin(IDirect3DVertexBuffer9 *buffer,UINT first,UINT size,void *pointer,DWORD flags,bool enabled,bool rigidOnly=false){
         data=nullptr;
         if(flags&D3DLOCK_READONLY)return;
         if(!enabled){if(tracked)buffer->FreePrivateData(Tag);tracked=false;return;}
@@ -36,6 +36,13 @@ struct Write {
         // A rigid mesh declares its 32-byte XYZ/normal/UV format explicitly.
         // Undeclared buffers are eligible only under the existing terrain patch rule.
         stride=desc.FVF==0x112?32:Stride;
+        // A terrain buffer tracked while effects were on can be rewritten
+        // while only rigid bounds are requested. Never reuse that old map.
+        if (stride==Stride && rigidOnly) {
+            if (tracked) buffer->FreePrivateData(Tag);
+            tracked=false;
+            return;
+        }
         if(stride==Stride && ((desc.FVF&&desc.FVF!=0x212)||desc.Size%(Stride*Block)))return;
         if(desc.Size%stride)return;
         if(flags&D3DLOCK_DISCARD)buffer->FreePrivateData(Tag);

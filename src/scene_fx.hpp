@@ -7,6 +7,7 @@
 #include "settings.hpp"
 #include "draw_call.hpp"
 #include <bcrypt.h>
+#include <memory_resource>
 #include "scene_tags.hpp"
 #include "smaa.hpp"
 #include "puddles.hpp"
@@ -38,6 +39,13 @@ class SceneFX {
         }
     };
     IDirect3DDevice9 *device_;
+    // Recycle storage only. Commands release their COM references as before.
+    // The pool outlives every queue and retained scenery entry on this device.
+    std::pmr::unsynchronized_pool_resource commandPool_{{128, 2048}};
+    template<class T> std::shared_ptr<T> command(bool pool) {
+        if (!pool) return std::make_shared<T>();
+        return std::allocate_shared<T>(std::pmr::polymorphic_allocator<T>(&commandPool_));
+    }
 #ifdef FENB_DIAGNOSTICS
     PipelineProbe *probe_ = nullptr;
 #endif
@@ -58,13 +66,19 @@ class SceneFX {
         Com<IDirect3DIndexBuffer9> indices;
         Com<IDirect3DBaseTexture9> art;
         Com<IDirect3DVertexDeclaration9> declaration;
-        std::unique_ptr<float[]> pose;
+        const float *pose = nullptr;
         D3DMATRIX world{};
         float placement[4][4]{};
         SurfaceDraw draw;
         UINT offset = 0, stride = 0;
         float cut = 0;
         bool terrain = false, cacheable = false, actorOnly = false;
+    };
+    // Keep an animated draw and its palette in a single allocation. Rigid
+    // geometry never pays for bone storage. The captured data stays immutable.
+    struct SkinCommand : ShadowCommand {
+        float matrices[84 * 4];
+        SkinCommand() noexcept {}
     };
     struct ShadowMap {
         Target target;
@@ -99,7 +113,7 @@ class SceneFX {
         ULONGLONG tick = 0;
     } shadowHistory_;
     Com<IDirect3DVertexShader9> shadowRigidVS_, shadowSkinVS_;
-    Com<IDirect3DPixelShader9> shadowCastPS_, shadowVisibilityPS_, shadowResolvePS_;
+    Com<IDirect3DPixelShader9> shadowCastPS_, shadowVisibilityPS_, shadowContactPS_, shadowResolvePS_;
     bool shadowFrame_ = false, shadowFailed_ = false;
     float shadowNight_ = 0, shadowWarmth_ = 0;
     void resetShadows(bool release);
@@ -107,7 +121,7 @@ class SceneFX {
     performance::StaticShadows staticShadows_;
     bool replayShadows(ShadowMap &, bool actor, bool complete=false);
     IDirect3DTexture9 *shadeWorld(IDirect3DTexture9 *, const Settings &);
-    Target surfaceMask_, surfaceOutput_;
+    Target surfaceMask_, surfaceOutput_, surfaceTrace_;
     Com<IDirect3DSurface9> surfaceMaskDepth_;
     Com<IDirect3DVertexShader9> surfaceVS_;
     Com<IDirect3DPixelShader9> surfaceMaskPS_, surfacePS_, surfaceResolvePS_, puddleRipplePS_;
@@ -127,7 +141,7 @@ class SceneFX {
         UINT offset=0, stride=0;
         bool blend=false;
     };
-    std::vector<std::unique_ptr<SurfaceCommand>> surfaceCommands_;
+    std::vector<std::shared_ptr<SurfaceCommand>> surfaceCommands_;
     // Rigid meshes are replayed before the next resource write, like the paving mask.
     struct MirrorDraw {
         Com<IDirect3DVertexBuffer9> vertices;
@@ -189,6 +203,10 @@ class SceneFX {
     Com<IDirect3DSurface9> riverDepth_, sampleDepth_;
     Com<IDirect3DPixelShader9> levelPS_, riverBlockPS_, riverPlanePS_, riverPS_;
     Com<IDirect3DVertexShader9> levelVS_, riverVS_, riverLayerVS_;
+    bool fastFrame_ = false;
+    UINT fieldScale(const Settings &s) const {
+        return s.sceneQuality ? (fastFrame_ ? 3u : 2u) : 4u;
+    }
     bool riverCapture_ = false, riverSeen_ = false, levelWritten_ = false;
     bool riverReady_ = false, riverFailed_ = false, riverLevelInitialized_ = false;
     UINT riverCount_ = 0, riverTriangles_ = 0, bankCount_ = 0, bankTriangles_ = 0;
@@ -302,7 +320,8 @@ class SceneFX {
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
     void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,
-                    bool backbufferClear = false, uint64_t worldKey = 0, bool water = true, bool paving = true);
+                    bool backbufferClear = false, uint64_t worldKey = 0, bool water = true, bool paving = true,
+                    bool fastFrame = false);
     void updatePuddles(const Settings &s, float rain, ULONGLONG now, bool active = true) {
         puddles_.update(s,rain,now,active);
         puddleRain_ = active && s.enabled ? rain : 0.f;
@@ -361,6 +380,9 @@ class SceneFX {
     }
     bool localLights(const Settings &s) const { return s.localLighting && s.localStrength > 0 && lampWeight_ > 0; }
     void captureEmitter(const Settings &, DrawCall, UINT primitives = 0);
+    bool observedCamera() const { return camera_; }
+    bool needsSurfaceLayer() const { return surfaceCaptured_; }
+    bool outsideSurface(const Settings &, SurfaceDraw, const D3DMATRIX &, const D3DMATRIX &) const;
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});
     void captureScenery(const Settings &, SurfaceDraw, DWORD fvf);
     void observeShadowTarget(IDirect3DSurface9 *);

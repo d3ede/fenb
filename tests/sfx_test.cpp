@@ -319,6 +319,133 @@ int main(int argc, char **argv) {
         CHECK(nativeFan(7,2) && sampled.kind==7 && sampled.color[2]==1 && sampled.power>0);
         CHECK(nativeFan(9,4) && sampled.power==0);
         CHECK(nativeFan(1,2) && sampled.power==0);
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        for (auto pool : {D3DPOOL_MANAGED,D3DPOOL_SYSTEMMEM}) {
+            // Different world matrices and texture factors, same art and pipeline.
+            // Compare all pixels and the restored native device, including constants.
+            Com<IDirect3DVertexBuffer9> stream;
+            const float quad[4][5]={{-.32f,.32f,0,0,0},{.32f,.32f,0,1,0},
+                                    {.32f,-.32f,0,1,1},{-.32f,-.32f,0,0,1}};
+            CHECK(SUCCEEDED(d->CreateVertexBuffer(sizeof(quad),D3DUSAGE_WRITEONLY,0x102,
+                                                  pool,stream.out(),nullptr)));
+            void *data=nullptr;
+            CHECK(SUCCEEDED(stream->Lock(0,0,&data,0)));
+            particle_buffer::Write write(stream);
+            write.begin(stream,0,0,data,0);
+            memcpy(data,quad,sizeof(quad));
+            write.finish(stream);
+            CHECK(SUCCEEDED(stream->Unlock()));
+            ParticleDraw fan{D3DPT_TRIANGLEFAN,2};
+            fan.buffered={D3DPT_TRIANGLEFAN,0,2};
+            std::vector<DWORD> reference,empty;
+            if (pool==D3DPOOL_SYSTEMMEM) {
+                // Cross the batch boundary and exercise a short tail. Check
+                // the entire borrowed register range, streams and shader state.
+                const auto savedSettings=settings;
+                settings.sfxSmoothAura=true;
+                settings.sfxAura=.85f;
+                std::vector<DWORD> plain;
+                for (bool reuse : {false,true}) {
+                    CHECK(nativeFan(7,2));
+                    CHECK(SUCCEEDED(d->SetStreamSource(0,stream,0,20)));
+                    d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+                    d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+                    d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+                    d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+                    d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_TFACTOR);
+                    float seed[192][4], restored[192][4];
+                    for (int i=0;i<192;++i) for (int j=0;j<4;++j) seed[i][j]=float(i*4+j);
+                    CHECK(SUCCEEDED(d->SetVertexShaderConstantF(13,seed[0],192)));
+                    d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff000000,1,0);
+                    CHECK(SUCCEEDED(d->BeginScene()));
+                    MistStateSnapshot before{},after{};
+                    CHECK(before.read(d));
+                    auto start=performance::visibilityStats.spriteSaved;
+                    for (unsigned j=0;j<68;++j) {
+                        auto m=id;
+                        m._41=(float(j%9)-4)*.36f;
+                        m._42=(float(j/9)-2.5f)*.38f;
+                        m._43=float(j%4)*.06f;
+                        d->SetTransform(D3DTS_WORLD,&m);
+                        d->SetRenderState(D3DRS_TEXTUREFACTOR,((11+j*37)%233)<<24);
+                        if (!reuse || !j) {
+                            CHECK(sfx.begin(settings,false,true,fan,nullptr,reuse));
+                            CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2)));
+                            if (!reuse) sfx.end();
+                        } else {
+                            HRESULT hr=E_FAIL;
+                            CharacterLight light;
+                            CHECK(sfx.nextFan(settings,light,hr) && SUCCEEDED(hr));
+                        }
+                    }
+                    sfx.end();
+                    CHECK(performance::visibilityStats.spriteSaved-start==(reuse?63u:0u));
+                    CHECK(SUCCEEDED(d->GetVertexShaderConstantF(13,restored[0],192)));
+                    CHECK(!memcmp(seed,restored,sizeof(seed)));
+                    d->SetTransform(D3DTS_WORLD,&id);
+                    CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+                    CHECK(SUCCEEDED(d->EndScene()));
+                    if (!reuse) plain=Read(d);
+                    else CHECK(!plain.empty() && Difference(plain,Read(d),2)==0);
+                }
+                settings=savedSettings;
+                sfx.invalidate();
+            }
+            for (unsigned run=0;run<4;++run) {
+                const bool reuse=run!=0;
+                if (run==3) {
+                    // Partial locks invalidate even an otherwise identical upload.
+                    CHECK(SUCCEEDED(stream->Lock(0,4,&data,0)));
+                    write.begin(stream,0,4,data,0);
+                    memcpy(data,quad,4);
+                    write.finish(stream);
+                    CHECK(SUCCEEDED(stream->Unlock()));
+                }
+                const auto initial=performance::fanStats;
+                CHECK(nativeFan(1,2));
+                CHECK(SUCCEEDED(d->SetStreamSource(0,stream,0,20)));
+                d->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_TFACTOR);
+                d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_TFACTOR);
+                d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff000000,1,0);
+                if (!reuse) empty=Read(d);
+                CHECK(SUCCEEDED(d->BeginScene()));
+                MistStateSnapshot before{},after{};
+                CHECK(before.read(d));
+                for (int j=0;j<4;++j) {
+                    auto transform=id;
+                    transform._41=(j-1.5f)*.38f;
+                    d->SetTransform(D3DTS_WORLD,&transform);
+                    d->SetRenderState(D3DRS_TEXTUREFACTOR,0x40ff2050u+j*0x30001002u);
+                    if (!reuse || !j) {
+                        CHECK(sfx.begin(settings,false,true,fan,nullptr,reuse));
+                        CHECK(sfx.keepFan()==reuse);
+                        CHECK(SUCCEEDED(d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2)));
+                        if (!reuse) sfx.end();
+                    } else {
+                        HRESULT hr=E_FAIL;
+                        CharacterLight light;
+                        CHECK(sfx.nextFan(settings,light,hr) && SUCCEEDED(hr));
+                    }
+                }
+                sfx.end();
+                CHECK(!sfx.keepFan());
+                const auto &stats=performance::fanStats;
+                const bool mirrored=pool==D3DPOOL_SYSTEMMEM && (run==1 || run==2);
+                CHECK(stats.mirrored-initial.mirrored==(mirrored?4u:0u));
+                CHECK(stats.uploads-initial.uploads==(mirrored && run==1?1u:0u));
+                Com<IDirect3DVertexBuffer9> bound;
+                UINT offset=1,stride=0;
+                CHECK(SUCCEEDED(d->GetStreamSource(0,bound.out(),&offset,&stride)));
+                CHECK(bound.p==stream.p && !offset && stride==20);
+                d->SetTransform(D3DTS_WORLD,&id);
+                CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+                CHECK(SUCCEEDED(d->EndScene()));
+                if (!reuse) {reference=Read(d); CHECK(!reference.empty() && reference!=empty);}
+                else CHECK(reference==Read(d));
+            }
+            d->SetStreamSource(0,nullptr,0,0);
+        }
+#endif
         material(8);
         settings.sfxWeaponCustomColor=false;
         float previous=0;
@@ -585,7 +712,7 @@ int main(int argc, char **argv) {
         auto saved=settings;settings=Settings{};settings.sfx=true;settings.sceneQuality=true;
         flatBackground=true;
         auto clouds=[&](bool continuous,float amount,float phase=17,bool buffered=false,bool separateModels=false,
-                        unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false)->int {
+                        unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false,bool reuse=false,bool batch=false)->int {
             sfx.beginFrame(true);background();setup();
             Com<IDirect3DVertexBuffer9> fan;
             if(buffered){
@@ -617,15 +744,26 @@ int main(int argc, char **argv) {
                                   {-.035f,-.10f,0,color,0,1},{.035f,-.10f,0,color,1,1}};
                     ParticleDraw geometry{D3DPT_TRIANGLESTRIP,2,particle,sizeof(V)};
                     if(buffered){geometry={D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};d->SetRenderState(D3DRS_TEXTUREFACTOR,color);}
-                    CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{}));
+                    if (reuse && sfx.keepFan()) {
+                        CharacterLight light{};
+                        HRESULT hr=E_FAIL;
+                        if(sfx.nextFan(settings,light,hr)){
+                            CHECK(SUCCEEDED(hr) && sfx.skipNativeDraw());
+                            continue;
+                        }
+                        sfx.end();
+                    }
+                    CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{},nullptr,reuse));
                     if(continuous&&settings.sfxSmoothAura)CHECK(SfxFXFixture::captured(sfx,d));
                     if(grassHeight>0)sfx.grassClearance(grassHeight);
                     if(!sfx.skipNativeDraw()){
                         if(buffered)d->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
                         else d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,particle,sizeof(V));
                     }
-                    sfx.end(!buffered);
-                    CHECK(!sfx.skipNativeDraw());
+                    if(!sfx.keepFan()) {
+                        sfx.end(!buffered);
+                        CHECK(!sfx.skipNativeDraw());
+                    }
                 }
                 CHECK(!continuous || !settings.sfxSmoothAura || scope.context.finish);
                 if(scope.context.finish&&modelsCount==1){
@@ -633,7 +771,12 @@ int main(int argc, char **argv) {
                     d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_CCW);
                 }
                 MistStateSnapshot beforeState{},afterState{};CHECK(beforeState.read(d));
+                if(batch)sfx.enableTrailBatch();
                 if(scope.context.finish){SfxFXFixture::cloudPhase(sfx,phase);scope.context.finish(scope.context.consumer);scope.context.finish=nullptr;}
+                CHECK(sfx.keepFan()==batch);
+                if(batch && (model+1<modelsCount || (separateModels && !owner)))continue;
+                if (reuse) sfx.end();
+                CHECK(!sfx.keepFan());
                 CHECK(afterState.read(d));CHECK(!memcmp(&beforeState,&afterState,sizeof(beforeState)));
                 d->SetRenderState(D3DRS_LIGHTING,FALSE);d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
                 d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
@@ -657,6 +800,29 @@ int main(int argc, char **argv) {
         unsigned filled=0;
         for(UINT y=65;y<150;++y)filled+=((mist[y*W+W/2]&255)>(strips[y*W+W/2]&255)+2);
         CHECK(filled>60); // No empty stripe between the two native emitters.
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+        // Model boundaries are not guaranteed to include a native state call.
+        for (auto split : {false,true}) {
+            CHECK(clouds(true,1,17,true,split,2,6)==0);
+            auto plain=Read(d);
+            auto before=performance::trailStats;
+            CHECK(clouds(true,1,17,true,split,2,6,0,false,true)==0);
+            CHECK(plain==Read(d));
+            CHECK(performance::trailStats.captured-before.captured==24);
+            CHECK(performance::trailStats.reused-before.reused==(split?20:22));
+            // Adjacent models share the same validated vertex stream. No
+            // original state can be observed before the batch is drained.
+            before=performance::trailStats;
+            CHECK(clouds(true,1,17,true,split,2,6,0,false,true,true)==0);
+            CHECK(plain==Read(d));
+            CHECK(performance::trailStats.captured-before.captured==24);
+            CHECK(performance::trailStats.reused-before.reused==23);
+        }
+        auto before=performance::trailStats;
+        CHECK(clouds(true,1,17,true,false,1,160,0,false,true)==0);
+        CHECK(performance::trailStats.captured-before.captured==320);
+        CHECK(performance::trailStats.reused-before.reused==318);
+#endif
         CHECK(clouds(true,1,17,true,true)==0);const auto separateMist=Read(d);
         unsigned separateFilled=0;
         for(UINT y=65;y<150;++y)separateFilled+=((separateMist[y*W+W/2]&255)>(strips[y*W+W/2]&255)+2);

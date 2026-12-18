@@ -196,7 +196,9 @@ float4 SceneDoF(float2 uv:TEXCOORD0):COLOR0 {
  bool sky=FogTint.w>.5 && raw>=.999999;
  float core=raw<.999999?smoothstep(.85,.99,max(source.r,max(source.g,source.b))):0;
  if(core>.999)return source;
- float samples=max(16,Quality.x*2),weights=1;
+ // At a two pixel radius, 24 depth taps repeatedly cover the same
+ // texels. Keep more support as the blur disk grows.
+ float samples=Quality.x==12 ? clamp(ceil(Lens.z*3),8,24) : max(16,Quality.x*2),weights=1;
  float3 rgb=pow(max(0,source.rgb),2.2),sum=rgb;
  [loop]for(int i=0;i<32;++i){
   if(i>=samples)break;
@@ -1172,8 +1174,17 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  float4 base=tex2D(Depth,uv),center=tex2D(Image,uv);
  if(center.a<.5/255.)return base;
  float4 material=tex2Dlod(AO,float4(DepthUV(uv),0,0));
+ // Low-resolution rays must never spill a floor reflection onto a
+ // foreground silhouette. Recheck the plane at the exact output pixel.
+ if(SurfaceControls.w<=16) {
+  float raw=tex2Dlod(LocalField,float4(DepthUV(uv),0,0)).r;
+  if(material.r<.001 || material.a<.0001 || raw>=.999999 ||
+     ReceiverDepth(raw,material.b,Point(uv,1),normalize(View[1].xyz))<=0)return base;
+ }
  float rough=saturate(abs(material.g)/max(.0001,material.a));
- bool planar=(SurfaceControls.x>.5 || (SurfaceEnvironment.w>0 && SurfaceControls.w>32)) && material.g>=0;
+ // A negative plane count selects the same wet stone response with
+ // screen-space hits. No reflected mesh textures are bound in that mode.
+ bool planar=(abs(SurfaceControls.x)>.5 || (SurfaceEnvironment.w>0 && SurfaceControls.w>32)) && material.g>=0;
  float3 n=normalize(View[1].xyz),ray=Point(uv,1);
  float z=material.b/min(-.0001,dot(ray,n));
  float2 sampleUV=uv;
@@ -1193,7 +1204,7 @@ float4 SurfaceResolvePS(float2 uv:TEXCOORD0):COLOR0 {
  float4 sum=center*2;
  float weight=2;
  if(radius>.5) {
-  int count=planar?32:12;
+  int count=SurfaceControls.x<0?6:planar?32:12;
   [loop]for(int i=0;i<count;++i) {
    float f=(i+.5)/count;
    float2 at=sampleUV+Kernel(i)*sqrt(f)*radius*Texel.xy;

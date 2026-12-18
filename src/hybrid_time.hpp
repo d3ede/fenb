@@ -15,6 +15,7 @@ struct Frame {
     bool active=false;
     Stage stage=Stage::Idle;
     float fraction=0;
+    bool finalWorldStep=true;
 };
 inline Frame frame;
 class Scope {

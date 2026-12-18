@@ -44,7 +44,9 @@ class Runtime {
         ++performance::draws.sceneBoundaries;
         materialStates_.invalidate();
         inScene_ = begin;
-        if(begin&&wrapped&&canStreamParticleFan()&&bypassDrawEffects())materialStates_.attach(wrapped);
+        // The outer and inner proxy share the same logical material state.
+        // An identical setter can be answered before staging a new effect.
+        if(begin&&wrapped&&canStreamParticleFan())materialStates_.attach(wrapped);
         else materialStates_.detach();
     }
     bool inScene() const {
@@ -152,11 +154,17 @@ class Runtime {
     // Keep tracking world/HUD boundaries even with the master switch off.
     // A hotkey can change the switch inside a frame. Once an effect could
     // have started, retain all normal teardown paths until the next reset.
+    bool directCharacters() const;
+    bool rejectNative(const SurfaceDraw &draw) const;
+    bool directMesh(SurfaceDraw geometry, bool &prop);
+    HRESULT drawProp(SurfaceDraw geometry);
     bool bypassDrawEffects() const {
 #ifdef FENB_DIAGNOSTICS
         return false;
 #else
         if (!settings.enabled) return !effectsSeen_;
+        // Screen-space shadows no longer need to replay programmable meshes.
+        if (vertexShaderActive_ && shaderKnown_ && directCharacters()) return true;
         // finishWorld has already resolved depth and post-processing. Only
         // pretransformed vertices qualify. A preview, an unknown block or a
         // late XYZ particle still goes through the normal effects path.
@@ -164,10 +172,23 @@ class Runtime {
                fvfKnown_ && (drawFVF_ & D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW;
 #endif
     }
+    // Only the single-threaded submission proxy can open a run. Every
+    // unrelated COM call (including getters and resource writes) closes it.
+    inline static thread_local Runtime *fanOwner = nullptr;
+    static void finishFans();
+    bool batchingTrail() const;
+    bool sameFanTexture(IDirect3DBaseTexture9 *texture) const;
+    bool sameFanStream(IDirect3DVertexBuffer9 *stream) const;
+    bool drawFan(HRESULT &result);
+    // Between adjacent qualified fans only two native writes may occur.
+    // The effect reads both values directly and publishes the last pair on
+    // the first observable operation, even when that operation is a getter.
+    void fanWorld(const D3DMATRIX &matrix) { fanWorld_=matrix; haveFanWorld_=true; }
+    void fanTint(DWORD value) { fanTint_=value; haveFanTint_=true; }
     bool shareEffectReads() const {
         return settings.enabled && canStreamParticleFan() && !hudStarted_ && !compare &&
-               shaderKnown_ && !vertexShaderActive_ && fvfKnown_ &&
-               (drawFVF_==0x112 || drawFVF_==0x212);
+               shaderKnown_ && (vertexShaderActive_ ? settings.shadowsActive() :
+                   (fvfKnown_ && (drawFVF_==0x112 || drawFVF_==0x212 || drawFVF_==0x142 || drawFVF_==0x102)));
     }
     void targetCleared(DWORD flags, DWORD rectangles);
     void environmentDraw(D3DPRIMITIVETYPE type, UINT start, UINT count);
@@ -178,6 +199,11 @@ class Runtime {
     void drawFVF(DWORD value) {
         drawFVF_ = value;
         fvfKnown_ = true;
+    }
+    void drawDeclaration() {
+        // SetVertexDeclaration changes the vertex layout only. A full
+        // invalidation discards the VS and target just before every mesh.
+        fvfKnown_ = false;
     }
     void drawShader(bool active) {
         vertexShaderActive_ = active;
@@ -242,6 +268,7 @@ class Runtime {
     unsigned cursorHideCalls_ = 0;
     bool lost_ = false, inScene_ = false, subclassed_ = false;
     void applyEngineSwitch();
+    bool fastFrame_ = false;
     bool engineCapable_ = false, streamParticleFans_ = false, recordingStateBlock_ = false;
     std::recursive_mutex mutex_;
     bool forwardedKeys_[256]{};
@@ -255,6 +282,9 @@ class Runtime {
     IDirect3DSurface9 *sceneBackbuffer_ = nullptr;
     IDirect3DSurface9 *drawTarget_ = nullptr; // borrowed from current native binding
     DWORD drawFVF_ = 0;
+    D3DMATRIX fanWorld_{};
+    DWORD fanTint_=0;
+    bool haveFanWorld_=false, haveFanTint_=false;
     bool fvfKnown_ = false, shaderKnown_ = false, targetKnown_ = false, vertexShaderActive_ = false;
     bool sawWorld_ = false, hudStarted_ = false, sawScreenSpace_ = false;
     bool effectsSeen_ = true;
