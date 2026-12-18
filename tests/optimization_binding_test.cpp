@@ -1,7 +1,12 @@
 #include "optimization.cpp"
 #include "native_hybrid.hpp"
 #include <cstdio>
+#include <cstdlib>
 void Log(const char *) {}
+#ifdef FENB_ENGINE_OPTIMIZATIONS
+// This fixture verifies bindings and patch lifetime without executing client callbacks.
+void performance::observeAnimation(void *,void *,void *) noexcept { std::abort(); }
+#endif
 int wmain(int argc,wchar_t **argv) {
     if(argc!=2)return 2;
     HMODULE image=LoadLibraryExW(argv[1],nullptr,DONT_RESOLVE_DLL_REFERENCES);
@@ -71,7 +76,9 @@ int wmain(int argc,wchar_t **argv) {
         VirtualProtect(stackSize,1,protection,&ignored);
     }
     bool ownerGuardRejected=false;
-    const DWORD pet=scan.find("83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 40 03 00 00 E8");
+    const auto petProbe=optimization_detail::memberProbe("83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 ",
+        0x340+native_binding::cached.layout.action-0x324,4,"E8");
+    const DWORD pet=scan.find(petProbe.c_str());
     if(pet) {
         auto *aiField=reinterpret_cast<unsigned char *>(image)+pet+11;
         if(VirtualProtect(aiField,1,PAGE_EXECUTE_READWRITE,&protection)) {
@@ -82,7 +89,8 @@ int wmain(int argc,wchar_t **argv) {
         }
     }
     bool actorGuardRejected=false;
-    const DWORD peace=scan.find("33 C0 83 B9 E8 06 00 00 01 0F 94 C0 C3 CC CC CC");
+    const auto peacefulProbe=optimization_detail::memberProbe("33 C0 83 B9 ",actors.layout.peaceful,4,"01 0F 94 C0 C3 CC CC CC");
+    const DWORD peace=scan.find(peacefulProbe.c_str());
     if(peace) {
         auto *offset=reinterpret_cast<unsigned char *>(image)+peace+4;
         if(VirtualProtect(offset,1,PAGE_EXECUTE_READWRITE,&protection)) {
@@ -106,6 +114,7 @@ int wmain(int argc,wchar_t **argv) {
     bool coexist=hybrid&&background&&alongside.owners()&&bool(optimization_detail::discoverActors(alongside));
     if(coexist) {
         Optimization option;Settings pets;pets.hidePetEffects=true;option.update(pets);
+        coexist=option.supported()&&option.effectsSupported()&&option.petEffectsSupported()&&option.actorVisibilitySupported();
 #ifdef FENB_FRAME_PROFILE
         frame_profile::Recorder recording;
         recording.begin(frame_profile::now(),false);

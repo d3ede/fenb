@@ -186,10 +186,14 @@ if ($Tests) {
         Remove-Item -LiteralPath $scratch
     }
     if($NativeTestImage) {
-        & $cxx '-std=c++20' '-O2' '-static' '-municode' '-Isrc' @nativeAsmOptions @frameOptions 'tests/optimization_binding_test.cpp' '-lwinmm' '-luser32' '-o' 'build/optimization-binding-test.exe'
-        if($LASTEXITCODE){throw 'Optimization binding test build failed'}
-        & './build/optimization-binding-test.exe' $NativeTestImage
-        if($LASTEXITCODE){throw 'Optimization binding test failed'}
+        foreach($engine in @('standard','engine')) {
+            $engineOptions=@()
+            if($engine -eq 'engine'){$engineOptions+='-DFENB_ENGINE_OPTIMIZATIONS'}
+            & $cxx '-std=c++20' '-O2' '-static' '-municode' '-Isrc' @nativeAsmOptions @frameOptions @engineOptions 'tests/optimization_binding_test.cpp' '-lwinmm' '-luser32' '-o' "build/optimization-binding-$engine-test.exe"
+            if($LASTEXITCODE){throw "Optimization binding $engine test build failed"}
+            & "./build/optimization-binding-$engine-test.exe" $NativeTestImage
+            if($LASTEXITCODE){throw "Optimization binding $engine test failed"}
+        }
     }
     $nativeTests=@('native_animation','native_camera','native_world','native_mover','native_mover_legacy',
         'native_mover_services','native_app','native_sfx_follow','native_sfx_time','native_refinement','native_layer_time','native_background','native_hybrid','native_binding',
@@ -348,6 +352,14 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'UI test build failed'}
     & '.\build\ui-test.exe'
     if($LASTEXITCODE){throw 'UI interaction tests failed'}
+    if($NativeTestImage) {
+        $previousTestImage=$env:FENB_TEST_NATIVE_IMAGE
+        try {
+            $env:FENB_TEST_NATIVE_IMAGE=$NativeTestImage
+            & '.\build\ui-test.exe' '--native-optimization'
+            if($LASTEXITCODE){throw 'Native optimization UI tests failed'}
+        } finally {$env:FENB_TEST_NATIVE_IMAGE=$previousTestImage}
+    }
     & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File './tests/updater_test.ps1' -Binary (Join-Path $outputDirectory 'FENB.dll')
     if($LASTEXITCODE){throw 'Updater transaction tests failed'}
 

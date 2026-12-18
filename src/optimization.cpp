@@ -54,9 +54,19 @@ struct EffectsBinding {
     unsigned char *sfxCall=nullptr;
     Resolve resolve=nullptr;
     void *ctrlMap=nullptr;
+    actor_visibility::Layout layout{};
     explicit operator bool() const { return calls[0]&&calls[1]&&render&&decorative&&skills; }
     bool owners() const { return bool(*this)&&sfxCall&&resolve&&ctrlMap; }
 };
+std::string memberProbe(const char *before,DWORD member,unsigned bytes,const char *after) {
+    constexpr char hex[]="0123456789ABCDEF";
+    std::string pattern=before;
+    for(unsigned i=0;i<bytes;++i) {
+        const auto value=(member>>(8*i))&255;
+        pattern+=hex[value>>4];pattern+=hex[value&15];pattern+=' ';
+    }
+    return pattern+after;
+}
 EffectsBinding discoverEffects() {
     const auto module=native_patch::image();
     if((native_binding::cached.module!=module||!native_binding::cached.valid)&&!native_binding::prepare(module))return {};
@@ -64,7 +74,8 @@ EffectsBinding discoverEffects() {
     // Both world-render paths call the same RenderObject method. Hook the calls,
     // leaving the application/environment vtable and simulation dispatch alone.
     const DWORD a=scan.find("FF 75 B4 8B CF E8 ?? ?? ?? ?? 8B 4D FC 5F 5E 33 CD 5B");
-    const DWORD b=scan.find("FF 74 24 1C 8B CE E8 ?? ?? ?? ?? 8B 46 6C 89 44 24 38 E8");
+    const auto caller=memberProbe("FF 74 24 1C 8B CE E8 ?? ?? ?? ?? 8B 46 ",native_binding::cached.layout.device,1,"89 44 24 38 E8");
+    const DWORD b=scan.find(caller.c_str());
     const DWORD flags=scan.find("83 3D ?? ?? ?? ?? 00 74 09 83 BE E8 05 00 00 00 74 12 83 3D ?? ?? ?? ?? 00 74 49 83 BE E8 05 00 00 00 74 40");
     if(!a||!b||!flags)return {};
     const DWORD render=DWORD(a+10+int32_t(scan.value(a+6)));
@@ -79,13 +90,17 @@ EffectsBinding discoverEffects() {
     auto *base=reinterpret_cast<unsigned char *>(module);
     EffectsBinding result{{base+a+5,base+b+6},reinterpret_cast<Render>(base+render),
             reinterpret_cast<int *>(base+decorative),reinterpret_cast<int *>(base+skills)};
+    result.layout.peaceful=0x6e8+native_binding::cached.layout.fuel-0x700;
     // Replace only the complete five-byte virtual render dispatch. ECX and
     // the device argument have already been set by the native SFX-only loop.
-    const DWORD draw=scan.find("8B 85 ?? ?? ?? ?? 8B CE FF 70 6C 8B 06 FF 50 24 47 3B 3D");
+    const auto dispatch=memberProbe("8B 85 ?? ?? ?? ?? 8B CE FF 70 ",native_binding::cached.layout.device,1,"8B 06 FF 50 24 47 3B 3D");
+    const DWORD draw=scan.find(dispatch.c_str());
     // Native pet movement distinguishes egg/system pets (9) and following
     // pets (5) through CObj::m_dwAIInterface, not a model-name/asset heuristic.
     const DWORD egg=scan.find("83 BE 8C 01 00 00 09 75 66 8B 86 88 01 00 00 85 C0 74 5C 8D 4D F8");
-    const DWORD pet=scan.find("83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 40 03 00 00 E8");
+    const auto petProbe=memberProbe("83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 ",
+        0x340+native_binding::cached.layout.action-0x324,4,"E8");
+    const DWORD pet=scan.find(petProbe.c_str());
     auto *resolve=native_binding::cached.address(0x2d7180),*map=native_binding::cached.address(0x86c12c);
     if(draw>=render && draw-render<8192 && egg && pet>egg && pet-egg<512 && resolve && map &&
        base+DWORD(pet+38+int32_t(scan.value(pet+34)))==resolve &&
@@ -117,7 +132,7 @@ bool hideSfx(const EffectsBinding &binding,const Settings &settings,void *effect
     // Detached/retargeted effects can retain a destination after their source
     // is unavailable. A valid monster source must not become a player effect.
     if(!actor)actor=resolveActor(binding,field<uint32_t>(effect,0x5fc));
-    if(actors && !actor_visibility::visible(settings,actor,player,ranges,quality))return true;
+    if(actors && !actor_visibility::visible(settings,actor,player,ranges,quality,binding.layout))return true;
     const auto kind=owner(actor);
     if(kind==Owner::Pet)return settings.hidePetEffects;
     if(kind!=Owner::Player)return false;
@@ -169,6 +184,7 @@ struct ActorBinding {
     const float *distances=nullptr;
     unsigned char *distanceCompare=nullptr;
     const int *distanceQuality=nullptr;
+    actor_visibility::Layout layout{};
     explicit operator bool() const { return sortCall&&sort&&compare&&data&&player&&size&&distances&&distanceCompare&&distanceQuality; }
     float maximum() const { return distances?*std::max_element(distances,distances+12):400.f; }
 };
@@ -195,7 +211,8 @@ ActorBinding discoverActors(const EffectsBinding &effects) {
     if(!limit)limit=findInside(scan,render,8192,"81 3D ?? ?? ?? ?? 88 13 00 00 C7 86 B8 02 00 00 00 00 00 00 0F 8D ?? ?? ?? ?? 8B 86 78 01 00 00");
     const DWORD sort=findInside(scan,limit,512,"6A 04 FF 35 ?? ?? ?? ?? 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 35 ?? ?? ?? ?? 83 C4 10 33 D2 85 F6");
     const DWORD publish=sort?findInside(scan,sort+18,64,"8B 04 95 ?? ?? ?? ?? 8D 0C 95 ?? ?? ?? ?? 42 89 88 94 01 00 00 3B D6 7C E7"):0;
-    const DWORD peaceful=scan.find("33 C0 83 B9 E8 06 00 00 01 0F 94 C0 C3 CC CC CC");
+    const auto peacefulProbe=memberProbe("33 C0 83 B9 ",effects.layout.peaceful,4,"01 0F 94 C0 C3 CC CC CC");
+    const DWORD peaceful=scan.find(peacefulProbe.c_str());
     const DWORD distanceCheck=findInside(scan,render,8192,"D1 E9 83 E1 03 8D 04 81 0F 2F 04 85 ?? ?? ?? ?? 0F 86");
     const DWORD distances=distanceCheck?scan.relative(scan.value(distanceCheck+12)):0;
     const DWORD quality=distanceCheck?scan.relative(scan.value(distanceCheck-4)):0;
@@ -221,14 +238,14 @@ ActorBinding discoverActors(const EffectsBinding &effects) {
        !scan.bytes(target,"8B FF 55 8B EC 81 EC 18 01 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 45 08"))return {};
     return {base+sort+13,reinterpret_cast<Sort>(base+target),reinterpret_cast<Compare>(base+compare),
         reinterpret_cast<void **>(base+data),reinterpret_cast<void **>(native_binding::cached.address(0x842168)),
-        reinterpret_cast<int *>(base+count),reinterpret_cast<const float *>(base+distances),base+distanceCheck+8,reinterpret_cast<const int *>(base+quality)};
+        reinterpret_cast<int *>(base+count),reinterpret_cast<const float *>(base+distances),base+distanceCheck+8,reinterpret_cast<const int *>(base+quality),effects.layout};
 }
 struct Filter {
     Binding binding;
     void **original=nullptr;
     int count=0;
     std::array<void *,4096> visible{};
-    Filter(Binding b,const Settings &s,bool actors=false,const float *ranges=nullptr,int quality=-1):binding(b) {
+    Filter(Binding b,const Settings &s,bool actors=false,const float *ranges=nullptr,int quality=-1,actor_visibility::Layout layout={}):binding(b) {
         if(!b || (!s.limitShopSigns&&!(actors&&actor_visibility::changed(s))) ||
            !*b.player || *b.size<0 || *b.size>4096 || (*b.size&&!*b.data))return;
         auto *player=*b.player;
@@ -241,7 +258,7 @@ struct Filter {
             auto *object=text?field<void *>(text,0x78):nullptr;
             bool keep=true;
             if(object && object!=player) {
-                if(actors)keep=actor_visibility::visible(s,object,player,ranges,quality);
+                if(actors)keep=actor_visibility::visible(s,object,player,ranges,quality,layout);
                 if(range&&keep) {
                 const auto *p=reinterpret_cast<const float *>(static_cast<unsigned char *>(object)+0x160);
                 const double x=double(p[0])-eye[0],y=double(p[1])-eye[1],z=double(p[2])-eye[2];
@@ -329,7 +346,7 @@ Settings combined(const std::map<const Optimization *,Settings> &owners) {
 uint32_t __fastcall actorDistanceHook(void *object,unsigned index) {
     const float native=state().actors.distances[index];
     const float limit=effectContext&&effectContext->actors ?
-        actor_visibility::cullDistance(effectContext->settings,object,effectContext->player,native):native;
+        actor_visibility::cullDistance(effectContext->settings,object,effectContext->player,native,effectContext->binding.layout):native;
     uint32_t bits;std::memcpy(&bits,&limit,sizeof(bits));return bits;
 }
 #if FENB_NATIVE_X86_ASM
@@ -386,7 +403,7 @@ void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare comp
     const auto &binding=state().actors;
     if(effectContext&&effectContext->actors&&objects==binding.data&&stride==sizeof(void *)&&
        count<=5000&&*binding.size==int(count)&&compare==binding.compare) {
-        count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player,effectContext->ranges,effectContext->quality);
+        count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player,effectContext->ranges,effectContext->quality,binding.layout);
         *binding.size=int(count);
     }
 #ifdef FENB_FRAME_PROFILE
@@ -419,7 +436,7 @@ void __fastcall renderHook(void *dialog,void *,void *render2D) {
         if(filter)shared.rendering=true;
     }
     if(filter) {
-        { Filter scope(shared.binding,settings,bool(shared.actors),shared.actors.distances,shared.actors?*shared.actors.distanceQuality:-1);shared.binding.render(dialog,render2D); }
+        { Filter scope(shared.binding,settings,bool(shared.actors),shared.actors.distances,shared.actors?*shared.actors.distanceQuality:-1,shared.actors.layout);shared.binding.render(dialog,render2D); }
         std::lock_guard lock(shared.mutex);shared.rendering=false;
     } else shared.binding.render(dialog,render2D);
 }

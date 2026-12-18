@@ -4,6 +4,7 @@
 #include "imgui_internal.h"
 #include "backends/imgui_impl_dx9.h"
 #include "ui_fonts.hpp"
+#include "native_patch.hpp"
 #include "gdiplus_compat.hpp"
 #include <cstdio>
 #define CHECK(x)                                                                                             \
@@ -91,7 +92,22 @@ struct UpdateTestAccess {
         updater.status_ = {state, version, rollback};
     }
 };
-int main() {
+int main(int argc,char **argv) {
+    const bool nativeOptimization=argc==2&&!std::strcmp(argv[1],"--native-optimization");
+    CHECK(argc==1||nativeOptimization);
+    struct ClientFixture {
+        HMODULE module=nullptr;
+        ~ClientFixture(){if(module){native_patch::imageOverride=nullptr;FreeLibrary(module);}}
+    } client;
+    if(nativeOptimization) {
+        const auto length=GetEnvironmentVariableW(L"FENB_TEST_NATIVE_IMAGE",nullptr,0);
+        CHECK(length>1);
+        std::wstring path(length,L'\0');
+        CHECK(GetEnvironmentVariableW(L"FENB_TEST_NATIVE_IMAGE",path.data(),length)==length-1);
+        client.module=LoadLibraryExW(path.c_str(),nullptr,DONT_RESOLVE_DLL_REFERENCES);
+        CHECK(client.module);
+        native_patch::imageOverride=client.module;
+    }
     CreateDirectoryW(ModuleDirectory().c_str(), nullptr);
     // The embedded fallback must remain usable without a Windows font file.
     ImGui::CreateContext();
@@ -207,6 +223,35 @@ int main() {
     auto selectItem=[&](const char *id){ImGui::ActivateItemByID(scoped(navigation(),id,"select"));frame();frame();};
     auto control=[&](const char *scope,const char *id){ImGui::ActivateItemByID(scoped(inspector(),scope,id));frame();frame();};
     auto numeric=[&](const char *scope,float &value){const void *pointer=&value;auto row=ImHashData(&pointer,sizeof(pointer),inspector()->GetID(scope));return ImHashStr("##value",0,row);};
+    if(nativeOptimization) {
+        CHECK(r.shopOptimizationSupported()&&r.nativeEffectOptimizationSupported()&&
+            r.petEffectOptimizationSupported()&&r.actorVisibilitySupported());
+        CreateDirectoryW(L"build/ui-native-optimization",nullptr);
+        r.editorPage=7;r.editorSelection[7]=3;frame();frame();
+        for(std::size_t language=0;language<LanguageCount;++language) {
+            r.settings.language=static_cast<Language>(language);frame();frame();
+            for(bool graphics:{false,true}) {
+                r.settings.enabled=graphics;frame();frame();
+                for(const auto &[id,member]:std::array<std::pair<const char *,bool Settings::*>,7>{{
+                    {"shops",&Settings::limitShopSigns},{"decorative",&Settings::hideDecorativeEffects},
+                    {"skills",&Settings::hideSkillEffects},{"pets",&Settings::hidePetEffects},
+                    {"visible-players",&Settings::renderPlayers},{"visible-monsters",&Settings::renderMonsters},
+                    {"visible-pets",&Settings::renderPets}}}) {
+                    selectItem(id);const bool previous=r.settings.*member;
+                    control(id,"enabled");CHECK((r.settings.*member)==!previous);
+                    CHECK(r.settings.enabled==graphics&&r.settings.language==static_cast<Language>(language));
+                    if(!graphics&&!std::strcmp(id,"pets")) {
+                        const std::wstring locale(LanguageCodes[language],LanguageCodes[language]+2);
+                        CHECK(Screenshot(d,(L"build/ui-native-optimization/"+locale+L"-pets.png").c_str()));
+                    }
+                    control(id,"enabled");CHECK((r.settings.*member)==previous);
+                }
+            }
+        }
+        ImGui_ImplDX9_Shutdown();ImGui::DestroyContext();DestroyWindow(window);DeleteFileW(r.configPath.c_str());
+        puts("PASS: all seven native optimization controls toggle with graphics on/off in every locale using the mapped client ABI; no client callback executed.");
+        return 0;
+    }
     CHECK(r.editorSelection[0]==5 && inspector());
     const auto body=inspector()->Pos;
     const float width=inspector()->Size.x, rowY=body.y+34;

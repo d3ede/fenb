@@ -9,6 +9,9 @@ independent. The existing FENB clock owns simulation timing.
 World time and freeze controls also work with image effects disabled or in
 comparison mode. Native shop-sign limits, effect filters and actor visibility
 retain their own switches when image effects or Engine boost are disabled.
+Native effect filters and actor visibility use the same validated client layout
+as the timing adapters, including expanded world and actor fields. Peaceful NPCs
+keep their native visibility, captions and attached effects.
 
 ## What runs
 

@@ -13,8 +13,70 @@ BOOL FENB_TEST_THISCALL resolveOwner(void *map FENB_TEST_EDX,uint32_t id,void **
     *out=actors[id-1].data();return TRUE;
 }
 void FENB_TEST_THISCALL drawEffect(void *effect FENB_TEST_EDX,void *device) { assert(effect&&device==&deviceToken);++draws; }
+void layoutDiscovery() {
+    // Isolate this adapter after the central profile has been validated. No
+    // client files or game callbacks are needed for either world layout.
+    const auto saved=native_binding::cached;
+    const auto savedImage=native_patch::imageOverride;
+    for(bool expanded:{false,true}) {
+        auto *image=static_cast<BYTE *>(VirtualAlloc(nullptr,0x8000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+        assert(image);
+        auto *dos=reinterpret_cast<IMAGE_DOS_HEADER *>(image);
+        dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x80;
+        auto *nt=reinterpret_cast<IMAGE_NT_HEADERS32 *>(image+0x80);
+        nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_I386;
+        nt->FileHeader.NumberOfSections=2;nt->FileHeader.SizeOfOptionalHeader=sizeof(IMAGE_OPTIONAL_HEADER32);
+        nt->OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR32_MAGIC;nt->OptionalHeader.SizeOfImage=0x8000;
+        auto *sections=IMAGE_FIRST_SECTION(nt);
+        sections[0].VirtualAddress=0x1000;sections[0].Misc.VirtualSize=0x5000;
+        sections[0].Characteristics=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_EXECUTE;
+        sections[1].VirtualAddress=0x6000;sections[1].Misc.VirtualSize=0x1000;
+        sections[1].Characteristics=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE;
+        auto emit=[&](DWORD at,const char *pattern) {
+            std::istringstream input(pattern);std::string byte;
+            while(input>>byte)image[at++]=byte=="??"?0:BYTE(std::stoi(byte,nullptr,16));
+        };
+        auto word=[&](DWORD at,DWORD value){std::memcpy(image+at,&value,4);};
+        auto pointer=[&](DWORD at,DWORD target){word(at,DWORD(uintptr_t(image))+target);};
+        auto call=[&](DWORD at,DWORD target){word(at,target-at-4);};
+        emit(0x1000,"FF 75 B4 8B CF E8 ?? ?? ?? ?? 8B 4D FC 5F 5E 33 CD 5B");call(0x1006,0x2000);
+        emit(0x1100,"FF 74 24 1C 8B CE E8 ?? ?? ?? ?? 8B 46 6C 89 44 24 38 E8");call(0x1107,0x2000);
+        emit(0x2000,"53 8B DC 83 EC 08 83 E4 F8 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 6A FF");
+        emit(0x2025,"81 EC 68 02 00 00");
+        emit(0x2200,"83 3D ?? ?? ?? ?? 00 74 09 83 BE E8 05 00 00 00 74 12 83 3D ?? ?? ?? ?? 00 74 49 83 BE E8 05 00 00 00 74 40");
+        pointer(0x2202,0x6000);pointer(0x2214,0x6004);
+        emit(0x225b,"83 B9 1C 03 00 00 00 75 29");
+        emit(0x2300,"8B 85 ?? ?? ?? ?? 8B CE FF 70 6C 8B 06 FF 50 24 47 3B 3D");
+        emit(0x3000,"83 BE 8C 01 00 00 09 75 66 8B 86 88 01 00 00 85 C0 74 5C 8D 4D F8");
+        emit(0x3040,"83 BE 1C 03 00 00 00 75 60 83 BE 8C 01 00 00 05 75 57 8D 45 F8 B9 ?? ?? ?? ?? 50 FF B6 40 03 00 00 E8");
+        pointer(0x3056,0x6008);call(0x3062,0x4000);
+        if(expanded){image[0x110d]=0x70;image[0x230a]=0x70;image[0x305d]=0x44;image[0x2027]=0x60;}
+        native_binding::cached={};auto &profile=native_binding::cached;
+        profile.module=reinterpret_cast<HMODULE>(image);profile.valid=true;
+        profile.layout=expanded?native_binding::Expanded:native_binding::Layout{};
+        auto point=[&](DWORD reference,DWORD at){
+            auto first=std::begin(native_binding::catalog::specs),last=std::end(native_binding::catalog::specs);
+            const auto spec=std::lower_bound(first,last,reference,[](const auto &s,DWORD value){return s.reference<value;});
+            assert(spec!=last&&spec->reference==reference);profile.points[size_t(spec-first)]={at,at};
+        };
+        point(0x2d7180,0x4000);point(0x86c12c,0x6008);
+        native_patch::imageOverride=profile.module;
+        auto binding=optimization_detail::discoverEffects();
+        assert(binding.owners()&&binding.layout.peaceful==(expanded?0x6f0u:0x6e8u));
+        assert(binding.sfxCall==image+0x230b&&binding.calls[1]==image+0x1106);
+        image[0x110d]^=4;assert(!optimization_detail::discoverEffects());image[0x110d]^=4;
+        for(DWORD operand:{0x230au,0x305du,0x3056u}){
+            image[operand]^=4;binding=optimization_detail::discoverEffects();
+            assert(binding&&!binding.owners());image[operand]^=4;
+        }
+        assert(optimization_detail::discoverEffects().owners());
+        native_patch::imageOverride=nullptr;profile={};assert(VirtualFree(image,0,MEM_RELEASE));
+    }
+    native_binding::cached=saved;native_patch::imageOverride=savedImage;
+}
 }
 int main() {
+    layoutDiscovery();
     using namespace optimization_detail;
     alignas(4) std::array<unsigned char,0x16c> player{},nearby{},distant{},invalid{};
     field<float>(nearby.data(),0x160)=10;
