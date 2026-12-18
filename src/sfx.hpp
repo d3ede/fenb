@@ -11,6 +11,7 @@
 #include <cstring>
 #include "refinement_trail.hpp"
 #include "particle_buffer.hpp"
+#include "particle_coverage.hpp"
 #include "refinement_state.hpp"
 #include "performance/sprite_run.hpp"
 #include "water_wake.hpp"
@@ -25,6 +26,8 @@
 class SfxFX {
     friend struct SfxFXFixture;
     IDirect3DDevice9 *device_;
+    ParticleCoverage coverage_;
+    Com<IDirect3DPixelShader9> coveragePS_;
     BCRYPT_ALG_HANDLE hash_ = nullptr;
     Com<IDirect3DVertexShader9> vs_;
     Com<IDirect3DPixelShader9> ps_, auraPS_, refinementPS_, cloudPS_;
@@ -299,7 +302,7 @@ class SfxFX {
     }
     D3DMATRIX view_{}, projection_{};
     D3DVIEWPORT9 viewport_{};
-    // Material replacement never changes targets, transforms, streams or the vertex declaration.
+    // Coverage restores its own targets. Material replacement saves only the states it changes.
     // A full D3DSBT_ALL block per particle restores render targets and stalls the driver.
     bool active_ = false, wakeState_ = false;
     float savedVertex_[13][4]{}, savedPixel_[11][4]{};
@@ -396,7 +399,7 @@ class SfxFX {
     }
 
   public:
-    explicit SfxFX(IDirect3DDevice9 *d) : device_(d) {
+    explicit SfxFX(IDirect3DDevice9 *d) : device_(d),coverage_(d) {
 #ifdef FENB_FRAME_LAB
         trail_timing::stats.init();
 #endif
@@ -413,6 +416,8 @@ class SfxFX {
     void invalidate() {
         spray_=false;
         end();
+        coverage_.reset();
+        coveragePS_.out();
         gpuFan_.out();
         sprites_.reset();
         skipFan_=attemptedFan_=false;
@@ -436,6 +441,7 @@ class SfxFX {
     void beginFrame(bool enabled,bool detailedRefinement=false,const float *waterPlayer=nullptr,
                     uint64_t worldKey=0,ULONGLONG now=GetTickCount64()) {
         attemptedFan_=false;
+        coverage_.beginFrame(enabled);
         wakeMotion_.frame(enabled?waterPlayer:nullptr,enabled?worldKey:0,now);
         const bool recordMotion=enabled&&detailedRefinement;
         native_refinement::request(this,recordMotion);
@@ -450,8 +456,9 @@ class SfxFX {
         draws_ = 0;
     }
     size_t bytes() const {
-        return background_.p ? size_t(width_) * height_ * 4 : 0;
+        return coverage_.bytes() + (background_.p ? size_t(width_) * height_ * 4 : 0);
     }
+    IDirect3DTexture9 *coverage() { return coverage_.resolve(); }
     void observe() {
         if (camera_)
             return;
@@ -499,9 +506,11 @@ class SfxFX {
         return snapshot_;
     }
     bool begin(const Settings &s, bool waterVisible, bool canSnapshot = true,ParticleDraw draw={},
-               CharacterLight *light=nullptr, bool allowFan=false) {
+               CharacterLight *light=nullptr, bool allowFan=false,
+               IDirect3DSurface9 *worldTarget=nullptr,const DrawCall *submit=nullptr) {
         FENB_TRAIL_SCOPE(Start);
-        if ((!s.sfx && !(s.waterActive() && s.wakeStrength() > 0 && waterVisible)) || !camera_ || active_ || captured_)
+        const bool protect=worldTarget && submit && canSnapshot && s.enabled && s.postEnabled();
+        if ((!protect && !s.sfx && !(s.waterActive() && s.wakeStrength() > 0 && waterVisible)) || !camera_ || active_ || captured_)
             return false;
         const performance::EffectReads::Input inputState(device_);
         DWORD fvf = 0, z = 0, write = 0, blend = 0, src = 0, dst = 0, lit = 0, test = 0, stage1 = 0,
@@ -519,7 +528,7 @@ class SfxFX {
         auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
         const unsigned material=classify(texture);
         unsigned kind=material == 9 ? 1 : material == 10 ? 8 : material;
-        if(!kind||(!s.sfx&&kind!=3))return false;
+        if(!protect && (!kind||(!s.sfx&&kind!=3)))return false;
         inputState.GetRenderState(D3DRS_ZENABLE, &z);
         inputState.GetRenderState(D3DRS_SRCBLEND, &src);
         inputState.GetRenderState(D3DRS_DESTBLEND, &dst);
@@ -594,8 +603,14 @@ class SfxFX {
                     operations[5] == D3DTA_DIFFUSE);
         if (kind == 3 && !wake)
             kind = 1;
-        if (!wake && !s.sfx)
+        // A new skill can have uncatalogued art. Only accept the native
+        // depth-tested additive world pipeline, never generic alpha geometry.
+        const bool particle=protect && !wake && z && (kind==1 || kind==2 || (!kind && dst==D3DBLEND_ONE));
+        if (!kind || (!wake && !s.sfx && !particle)) {
+            if (particle && coverage_.available(worldTarget))
+                coverage_.replay(worldTarget,*submit);
             return false;
+        }
         const bool softWake = wake && s.waterV2 && !s.iceWater;
         if (wake && (s.wakeStrength() <= 0 || (!snapshot_ && !canSnapshot) || (!snapshotWorld() && !softWake)))
             return false;
@@ -610,10 +625,11 @@ class SfxFX {
         inputState.GetRenderState(D3DRS_RANGEFOGENABLE, &range);
         float layout[] = {fvf & D3DFVF_DIFFUSE ? 1.f : 0.f, transform ? 1.f : 0.f, range ? 1.f : 0.f, 0};
         float c[11][4]{};
-        c[0][0] = s.sfxIntensity;
-        c[0][1] = s.sfxGlow;
-        c[0][2] = s.sfxSaturation;
-        c[0][3] = s.sfxSoftness;
+        const bool nativeParticle=particle && !s.sfx;
+        c[0][0] = nativeParticle ? 1.f : s.sfxIntensity;
+        c[0][1] = nativeParticle ? 0.f : s.sfxGlow;
+        c[0][2] = nativeParticle ? 1.f : s.sfxSaturation;
+        c[0][3] = nativeParticle ? 0.f : s.sfxSoftness;
         c[1][0] = float(operations[0]);
         c[1][1] = float(operations[1]);
         c[1][2] = float(operations[2]);
@@ -699,7 +715,7 @@ class SfxFX {
         }
         auto &shader=softWake ? wakePS_ : refinement ? refinementPS_ : aura ? auraPS_ : ps_;
         const DWORD *code=softWake ? ShaderWakePS : refinement ? ShaderRefinementPS : aura ? ShaderAuraPS : ShaderSfxPS;
-        if (!shader.p && FAILED(device_->CreatePixelShader(code,shader.out()))) return false;
+        if (!nativeParticle && !shader.p && FAILED(device_->CreatePixelShader(code,shader.out()))) return false;
         if (!saveState(wake)) return false;
         if (softWake) {
             wakeContact_=wakeMotion_.sample(world,scale);
@@ -711,8 +727,25 @@ class SfxFX {
             spray_=canSnapshot;
         }
         performance::EffectReads::invalidate();
+        const bool capture=particle && coverage_.available(worldTarget);
+        const bool parallel=capture && (coveragePS_.p ||
+            SUCCEEDED(device_->CreatePixelShader(ShaderSfxCoveragePS,coveragePS_.out()))) && coverage_.bind();
+        if (nativeParticle && !parallel) {
+            // No bindings have changed. Leave the fixed-function draw intact.
+            active_=false;
+            if (capture) coverage_.replay(worldTarget,*submit);
+            return false;
+        }
+        if (capture) {
+            // Post now restores the original highlights. Ease positive boosts
+            // near unity to avoid applying the old compensation twice.
+            for (int i : {0,2}) {
+                const float extra=std::max(0.f,c[0][i]-1.f);
+                c[0][i]-=extra*std::max(0.f,1.f-extra);
+            }
+        }
         device_->SetVertexShader(vertexShader);
-        device_->SetPixelShader(shader);
+        device_->SetPixelShader(parallel ? coveragePS_.p : shader.p);
 #ifdef FENB_ENGINE_OPTIMIZATIONS
         compactState_=!wake && performance::engineEnabled();
 #endif
@@ -731,8 +764,10 @@ class SfxFX {
         }
         device_->SetPixelShaderConstantF(0, c[0], 11);
         if(!compactState_ || savedFog_)device_->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        for(int i=0;i<2;++i)if(!compactState_ || savedFilters_[i]!=D3DTEXF_LINEAR)
-            device_->SetSamplerState(0,filters_[i],D3DTEXF_LINEAR);
+        if (!nativeParticle)
+            for(int i=0;i<2;++i)if(!compactState_ || savedFilters_[i]!=D3DTEXF_LINEAR)
+                device_->SetSamplerState(0,filters_[i],D3DTEXF_LINEAR);
+        if (capture && !parallel) coverage_.replay(worldTarget,*submit);
         if (wake) {
             device_->SetTexture(1, background_);
             device_->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
@@ -742,7 +777,8 @@ class SfxFX {
             device_->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         }
 #if defined(FENB_ENGINE_OPTIMIZATIONS) && !defined(FENB_DIAGNOSTICS)
-        if (allowFan && compactState_ && fvf==0x102 && !draw.data && !draw.buffered.indexed &&
+        // A replay needs begin() for every fan. Only MRT follows a whole run.
+        if (allowFan && (!capture || parallel) && compactState_ && fvf==0x102 && !draw.data && !draw.buffered.indexed &&
             !draw.buffered.first && draw.type==D3DPT_TRIANGLEFAN && draw.primitives==2 &&
             material!=3 && kind!=5 &&
             (!native_refinement::current || material==1 || material==2)) {
@@ -853,6 +889,7 @@ class SfxFX {
         if(captured_)trailLift_=std::min(.4f,height*.48f);
     }
     void end(bool up = false, bool indexed = false) {
+        coverage_.unbind();
         if(batchTrail_){
             flushTrails();
             if(betweenTrails_){trailArt_.out();trailLift_=0;}

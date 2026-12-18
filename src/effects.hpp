@@ -9,11 +9,12 @@ class Effects {
         invalidate();
     }
     bool prepare(IDirect3DSurface9 *backbuffer, const Settings &settings);
-    void draw(IDirect3DSurface9 *backbuffer, const Settings &settings, IDirect3DTexture9 *grassMask=nullptr);
+    void draw(IDirect3DSurface9 *backbuffer, const Settings &settings, IDirect3DTexture9 *grassMask=nullptr,
+              IDirect3DTexture9 *particles=nullptr);
     void invalidate();
     void idle(const Settings &);
     size_t bytes() const {
-        return bytes_ + frostBytes_ + scene_.bytes();
+        return bytes_ + frostBytes_ + scene_.bytes() + (resolved_.p ? size_t(width_)*height_*4 : 0);
     }
     SceneFX &sceneFX() {
         return scene_;
@@ -34,6 +35,9 @@ class Effects {
     IDirect3DPixelShader9 *bright_ = nullptr;
     IDirect3DPixelShader9 *blur_ = nullptr;
     IDirect3DPixelShader9 *composite_ = nullptr;
+    Com<IDirect3DPixelShader9> particleResolve_;
+    Com<IDirect3DTexture9> resolved_;
+    Com<IDirect3DSurface9> resolvedSurface_;
     UINT width_ = 0, height_ = 0, bw_ = 0, bh_ = 0;
     int scale_ = 0;
     size_t bytes_ = 0;

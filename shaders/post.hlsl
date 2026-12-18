@@ -11,6 +11,25 @@ float4 Automatic : register(c5);
 sampler2D FrostArt : register(s4);
 float4 Frost : register(c6); // enabled, aspect, width, height
 
+// Scene is the graded/antialiased world, Glow is particle-only RGB and
+// Exposure is the unfiltered scene including the same visible particles.
+float ParticlePeak(float3 c) { return max(max(c.r,c.g),c.b); }
+float4 ParticleResolve(float2 uv:TEXCOORD0):COLOR0 {
+    float4 base=tex2D(Scene,uv);
+    float3 light=tex2D(Glow,uv).rgb;
+    float3 original=tex2D(Exposure,uv).rgb;
+    // Follow the current world color even when later opaque draws hid a particle.
+    float strength=ParticlePeak(min(light,original));
+    float delta=ParticlePeak(abs(original-base.rgb));
+    float weight=smoothstep(.001,.12,strength)*(.90+.08*smoothstep(.02,.16,delta));
+    float edge=max(ParticlePeak(abs(ddx(light))),ParticlePeak(abs(ddy(light))));
+    weight=lerp(weight,.96,smoothstep(.015,.14,edge)*smoothstep(.004,.07,strength));
+    float3 over=max(0,original-.9);
+    float3 soft=min(.9,original)+.1*over/(.1+over);
+    float3 color=lerp(original,soft,.22*smoothstep(.6,1.1,strength));
+    return float4(lerp(base.rgb,color,weight),base.a);
+}
+
 // Recover one bit per read-only Z comparison. The color target retains the
 // previous prefix when the comparison fails. Prefixes use exact binary fractions.
 float4 DepthControl : register(c7); // next bit, 2^-precision, sample count

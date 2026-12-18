@@ -17,10 +17,10 @@ int main(int argc, char** argv) {
     auto fail=[&](int status){fclose(output);DeleteFileA(temporary.c_str());return status;};
     fprintf(output, "#pragma once\n#include <windows.h>\n");
     const char* entries[] = {"Bright", "Blur", "Composite", "DepthStep", "DepthSample",
-                             "DepthPackedStep", "DepthUnpack"};
+                             "DepthPackedStep", "DepthUnpack", "ParticleResolve"};
     const char* sceneEntries[]={"SceneAO","SceneRays","SceneComposite","Luminance","Reduce","Adapt","SkyVS","SkyPS","SkyCyclePS","TerrainCloudPS","TerrainCloudCoveragePS","FlarePS","EmitterVS","EmitterPS","EmitterSum","EmitterLighting","FXAA","SkyMean","SceneRaySource","SceneDoF","SurfaceVS","SurfaceMaskPS","MirrorPlanePS","MirrorVS","MirrorPS","RiverLevelVS","RiverLevelPS","RiverBlockPS","RiverPlanePS","RiverMirrorVS","RiverLayerVS","RiverMirrorPS","SurfaceReflectionPS","SurfaceResolvePS","PuddleRipplePS"};
     const char* smaaEntries[]={"SMAAEdges","SMAAWeights","SMAABlend"};
-    const char* sfxEntries[]={"SfxVS","SfxPS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS","SpriteVS","SpritePS","WakeVS","WakePS"};
+    const char* sfxEntries[]={"SfxVS","SfxPS","SfxCoveragePS","AuraPS","RefinementPS","RefinementDiscardPS","RefinementCloudPS","SpriteVS","SpritePS","WakeVS","WakePS"};
     const char* waterEntries[]={"WaterV2PS","OceanPS"};
     const char* shadowEntries[]={"ShadowRigidVS","ShadowSkinVS","ShadowCastPS","ShadowVisibilityPS","ShadowContactPS","ShadowResolvePS"};
     const bool shadow=argc==4 && !strcmp(argv[3],"shadow");

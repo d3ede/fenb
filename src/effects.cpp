@@ -52,6 +52,9 @@ void Effects::releaseTargets() {
     Drop(bright_);
     Drop(blur_);
     Drop(composite_);
+    particleResolve_.out();
+    resolvedSurface_.out();
+    resolved_.out();
     width_ = height_ = bw_ = bh_ = 0;
     bytes_ = 0;
     frost_.out();frostBytes_=0;frostAttempted_=false;
@@ -132,7 +135,8 @@ void Effects::pass(IDirect3DSurface9 *target, UINT w, UINT h, IDirect3DPixelShad
                   {float(w) - .5f, float(h) - .5f, 0, 1, 1, 1}};
     device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(Vertex));
 }
-void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTexture9 *grassMask) {
+void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTexture9 *grassMask,
+                   IDirect3DTexture9 *particles) {
     device_->SetVertexShader(nullptr);
     device_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
     device_->SetRenderState(D3DRS_ZENABLE, FALSE);
@@ -207,14 +211,36 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
     // Blur overwrites c4 with bloom-sized offsets. Sharpening always uses scene pixels.
     float sceneStep[4] = {1.f / width_, 1.f / height_, 0, 0};
     device_->SetPixelShaderConstantF(4, sceneStep, 1);
+    // Leave the backbuffer untouched until the last pass. Only allocate
+    // another full-size target for frames that actually have particles.
+    const bool protect=particles &&
+        (particleResolve_.p || SUCCEEDED(device_->CreatePixelShader(ShaderParticleResolve,particleResolve_.out()))) &&
+        (resolvedSurface_.p || makeTexture(width_,height_,resolved_.out(),resolvedSurface_.out()));
+    auto *finalSurface=protect ? resolvedSurface_.p : backbuffer;
+    auto *finalImage=resolved_.p;
+    bool refreshOriginal=s.dof && s.dofRadius>0;
     if ((s.fxaa || s.smaa) && scene_.postSurface()) {
-        // Grade/bloom first. Reuse the full-resolution target that is no longer an input.
         auto *graded = processed == frame_ ? scene_.postTexture() : frame_;
         auto *gradedSurface = processed == frame_ ? scene_.postSurface() : frameSurface_;
         pass(gradedSurface, width_, height_, composite_, processed, bloom_[0]);
-        scene_.antialias(graded, backbuffer, s);
+        refreshOriginal |= graded==frame_;
+        if (!scene_.antialias(graded, finalSurface, s) && protect) {
+            device_->StretchRect(gradedSurface,nullptr,backbuffer,nullptr,D3DTEXF_NONE);
+            finalImage=nullptr;
+        }
     } else
-        pass(backbuffer, width_, height_, composite_, processed, bloom_[0]);
+        pass(finalSurface, width_, height_, composite_, processed, bloom_[0]);
+    if (protect && finalImage) {
+        // DoF and the AA input can borrow frame_. Recover the original only
+        // after their final read, including the MSAA color resolve.
+        for (DWORD i=0;i<3;++i) device_->SetTexture(i,nullptr);
+        if (!refreshOriginal || SUCCEEDED(device_->StretchRect(backbuffer,nullptr,frameSurface_,nullptr,D3DTEXF_NONE))) {
+            device_->SetTexture(2,frame_);
+            pass(backbuffer,width_,height_,particleResolve_,finalImage,particles);
+        } else {
+            device_->StretchRect(finalSurface,nullptr,backbuffer,nullptr,D3DTEXF_NONE);
+        }
+    }
     for (DWORD i = 0; i < 8; ++i)
         device_->SetTexture(i, nullptr);
 }

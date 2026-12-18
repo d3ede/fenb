@@ -68,6 +68,63 @@ bool Screenshot(IDirect3DDevice9* dev,IDirect3DSurface9* source,const wchar_t* p
     {Gdiplus::Bitmap image(d.Width,d.Height,lock.Pitch,PixelFormat32bppRGB,(BYTE*)lock.pBits);ok=image.Save(path,&png,nullptr)==Gdiplus::Ok;}
     Gdiplus::GdiplusShutdown(token);copy->UnlockRect();return ok;
 }
+// Deliberately desaturate the world. The ring and spark should retain
+// their colors even with optional styling disabled and no catalog entry.
+bool ParticleFrame(IDirect3DDevice9 *d, bool visible) {
+    Com<IDirect3DTexture9> art;
+    if (FAILED(d->CreateTexture(128,128,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,art.out(),nullptr))) return false;
+    D3DLOCKED_RECT lock{};
+    if (FAILED(art->LockRect(0,&lock,nullptr,0))) return false;
+    for (int y=0;y<128;++y) for (int x=0;x<128;++x) {
+        float u=x-63.5f,v=y-63.5f,r=std::hypot(u,v);
+        float ring=std::exp(-std::pow((r-44)*.35f,2.f));
+        float spark=std::exp(-r*.08f)*std::exp(-std::min(std::abs(u),std::abs(v))*.25f);
+        DWORD shade=DWORD(255*std::max(ring,spark));
+        reinterpret_cast<DWORD*>(static_cast<BYTE*>(lock.pBits)+lock.Pitch*y)[x]=0xff000000|shade*0x010101;
+    }
+    art->UnlockRect(0);
+    if (FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff1a3456,1,0)) ||
+        FAILED(d->BeginScene())) return false;
+    D3DMATRIX id{};
+    id._11=id._22=id._33=id._44=1;
+    auto p=id;p._34=1;p._43=-.1f;p._44=0;
+    d->SetTransform(D3DTS_WORLD,&id);d->SetTransform(D3DTS_VIEW,&id);d->SetTransform(D3DTS_PROJECTION,&p);
+    d->SetRenderState(D3DRS_ZENABLE,TRUE);d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+    d->SetRenderState(D3DRS_LIGHTING,FALSE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+    d->SetTexture(0,nullptr);
+    d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE);
+    struct V {float x,y,z;DWORD color;};
+    V marker[]={{3,3,1,0xffffffff},{4,3,1,0xffffffff},{3,4,1,0xffffffff}};
+    bool ok=SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,marker,sizeof(V)));
+    if (visible) {
+        d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+        d->SetTexture(0,art);
+        d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+        d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+        d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
+        d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+        d->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+        struct Q {float x,y,z;DWORD color;float u,v;};
+        for (int i=0;i<2;++i) {
+            const float x=i-.5f;
+            DWORD c=i?0xff1040ff:0xffff7508;
+            Q q[]={{x-.5f,.8f,1,c,0,0},{x+.5f,.8f,1,c,1,0},{x-.5f,-.8f,1,c,0,1},{x+.5f,-.8f,1,c,1,1}};
+            ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Q)));
+        }
+    }
+    d->SetTexture(0,nullptr);
+    d->SetRenderState(D3DRS_ZENABLE,FALSE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
+    d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+    d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
+    struct H {float x,y,z,w;DWORD c;};
+    H hud[]={{4,4,0,1,0xff22cc77},{40,4,0,1,0xff22cc77},{4,16,0,1,0xff22cc77},{40,16,0,1,0xff22cc77}};
+    ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,hud,sizeof(H)));
+    return SUCCEEDED(d->EndScene()) && ok;
+}
 // Close layers of armor against a cyan aura. Keep the receiver uniform so
 // any dark bands between the overlapping edges come from scene processing.
 bool OcclusionFrame(IDirect3DDevice9 *d) {
@@ -271,9 +328,14 @@ int main(int argc,char** argv) {
     bool interactive=argc>1 && strcmp(argv[1],"--preview")==0;
     bool aaTest=argc>1 && strcmp(argv[1],"--aa-test")==0;
     bool aoTest=argc>1 && strcmp(argv[1],"--ao-test")==0;
+    bool particleTest=argc>1 && strcmp(argv[1],"--particle-test")==0;
     auto dir=Directory(); auto config=dir+L"FENB.ini";
     Settings saved;saved.load(config);
     Settings test; test.openOnStart=!aaTest && !aoTest;test.exposure=.12f;
+    if(particleTest){
+        test.openOnStart=test.bloom=test.preciseWaterDepth=test.water=false;
+        test.saturation=0;test.smaa=true;
+    }
     if(aoTest){
         test.bloom=test.color=false;
         test.preciseWaterDepth=false; // Exercise the non-NVAPI D16 path.
@@ -302,11 +364,28 @@ int main(int argc,char** argv) {
     pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.BackBufferWidth=1160;pp.BackBufferHeight=800;pp.BackBufferCount=1;
     pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     pp.EnableAutoDepthStencil=TRUE;pp.AutoDepthStencilFormat=D3DFMT_D16;
-    if(aoTest){pp.BackBufferWidth=640;pp.BackBufferHeight=400;}
+    if(aoTest||particleTest){pp.BackBufferWidth=640;pp.BackBufferHeight=400;}
     Com<IDirect3DDevice9> dev;
     HRESULT hr=d3d->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,dev.out());
     if(FAILED(hr))hr=d3d->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,dev.out());
     if(!Check(SUCCEEDED(hr),"create DX9 device"))return 4;
+    if(particleTest){
+        Com<IDirect3DSurface9> back;
+        Check(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out())) &&
+              ParticleFrame(dev,true),"draw additive particles before HUD");
+        if(back.p){
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-particles.png"),"save particle preview");
+            auto gray=[](DWORD c){return c && (c>>16)==(c&255) && ((c>>8)&255)==(c&255);};
+            const DWORD hot=Sample(dev,back,270,200),cold=Sample(dev,back,590,200);
+            Check((hot>>16)>(hot&255)+100 && (cold&255)>(cold>>16)+100,"retain gold and blue through grading and SMAA");
+            Check(gray(Sample(dev,back,320,200)),"keep world grading outside particles");
+            Check(Sample(dev,back,10,10)==0x22cc77,"keep HUD outside particle resolve");
+            Check(ParticleFrame(dev,false) && gray(Sample(dev,back,270,200)),"clear particle coverage on a new world");
+        }
+        Drop(back.p);Drop(dev.p);saved.save(config);
+        return failures?1:0;
+    }
     if(aoTest){
         D3DADAPTER_IDENTIFIER9 adapter{};
         d3d->GetAdapterIdentifier(0,0,&adapter);

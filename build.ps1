@@ -329,6 +329,8 @@ if ($Tests) {
     if ($LASTEXITCODE) { throw 'Live MSAA recovery tests failed' }
     & (Join-Path $outputDirectory 'FENB-preview.exe') '--ao-test'
     if ($LASTEXITCODE) { throw 'Close-range occlusion tests failed' }
+    & (Join-Path $outputDirectory 'FENB-preview.exe') '--particle-test'
+    if ($LASTEXITCODE) { throw 'Adaptive particle tests failed' }
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/hud_test.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-o' "$outputDirectory/hud-test.exe"
     if($LASTEXITCODE){throw 'HUD test build failed'}
     & (Join-Path $outputDirectory 'hud-test.exe')

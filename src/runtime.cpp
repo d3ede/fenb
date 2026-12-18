@@ -361,7 +361,7 @@ void Runtime::resetFrame(bool backbufferClear) {
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
     season_->beginFrame(effectsEnabled && settings.flarisSummer && flaris_);
-    sfx_->beginFrame(settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare,
+    sfx_->beginFrame(effectsEnabled && settings.trackParticles(),
                      settings.sfx&&settings.sfxSmoothAura&&settings.sfxAura>0,
                      coastalWater && hasPlayer ? player : nullptr, coastalWater ? worldKey : 0);
     const bool skateEffects=effectsEnabled&&settings.sfx;
@@ -484,14 +484,15 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ == 0x112 || drawFVF_ == 0x212) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_)
         effects_->sceneFX().captureScenery(settings, particle.buffered, drawFVF_);
-    if (!lost_ && settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_ &&
+    if (!lost_ && settings.enabled && settings.trackParticles() && !compare && !vertexShaderActive_ &&
         fvfKnown_ && (drawFVF_ == 0x102 || drawFVF_ == 0x142) &&
         sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_) {
         CharacterLight light;
         if (sfx_->begin(settings, waterDraws > 0, !hudStarted_,hudStarted_?ParticleDraw{}:particle,
                         hudStarted_ || !effects_->sceneFX().localLights(settings) ? nullptr : &light,
                         fastFrame_ && canStreamParticleFan() && sawWorld_ && !hudStarted_ &&
-                        shaderKnown_ && !(flaris_ && settings.flarisSummer)) && light.power > 0)
+                        shaderKnown_ && !(flaris_ && settings.flarisSummer),
+                        sawWorld_ && !hudStarted_ ? sceneBackbuffer_ : nullptr,&draw) && light.power > 0)
             effects_->sceneFX().addCharacterLight(light);
         if(sfx_->skipNativeDraw()&&sawWorld_&&settings.hasGroundVegetation()) {
             // Armor mist is translucent and is submitted when its native
@@ -682,12 +683,12 @@ bool Runtime::directMesh(SurfaceDraw geometry, bool &prop) {
         if (FAILED(device_->GetTransform(D3DTS_WORLD,&model)) || FAILED(device_->GetTransform(D3DTS_VIEW,&view)) ||
             !scene.outsideSurface(settings,geometry,model,view)) return false;
     }
-    if (settings.sfx || settings.waterActive()) sfx_->observe();
+    if (settings.trackParticles()) sfx_->observe();
     return true;
 #endif
 }
 HRESULT Runtime::drawProp(SurfaceDraw g) {
-    if (settings.sfx || settings.waterActive()) sfx_->observe();
+    if (settings.trackParticles()) sfx_->observe();
     // directMesh excludes shadow capture, mirrors and emitters. Only skip
     // this particular color pass. Other cameras still see the same object.
     if (performance::rejectRigid(device_,g)) return D3D_OK;
@@ -746,7 +747,7 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
             finishWorld();
             return;
         }
-        if (settings.enabled && (settings.sfx || (settings.waterActive() && settings.wakeStrength() > 0)) && !compare && !vertexShaderActive_)
+        if (settings.enabled && settings.trackParticles() && !compare && !vertexShaderActive_)
             sfx_->observe();
         if (settings.enabled && !compare && !vertexShaderActive_)
             effects_->sceneFX().observe(settings);
@@ -812,7 +813,7 @@ void Runtime::finishWorld() {
     if (prepared) {
         state.isolateTargets();
         device_->SetRenderTarget(0, sceneBackbuffer_);
-        effects_->draw(sceneBackbuffer_, settings, grass_->coverage());
+        effects_->draw(sceneBackbuffer_, settings, grass_->coverage(),sfx_->coverage());
     }
     if (ownScene)
         device_->EndScene();
@@ -927,7 +928,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
     state.isolateTargets();
     device_->SetRenderTarget(0, backbuffer);
     if (prepared)
-        effects_->draw(backbuffer, settings);
+        effects_->draw(backbuffer, settings,nullptr,sfx_->coverage());
     if (panel) {
         ContextScope scope(context_);
         ImGui_ImplDX9_NewFrame();

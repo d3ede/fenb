@@ -50,6 +50,9 @@ struct Settings {
         return frostVignette || bloom || color || ssao || sunRays || fog || dof || adaptation || (allowLocal && localLighting) || fxaa ||
                smaa || shadowsActive() || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);
     }
+    bool trackParticles() const {
+        return sfx || postEnabled() || (waterActive() && wakeStrength()>0);
+    }
     void resetSceneSection(int group);
     bool openOnStart = false;
     bool preciseWaterDepth = true;

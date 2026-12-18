@@ -52,9 +52,10 @@ struct MistStateSnapshot {
             SUCCEEDED(d->GetVertexShaderConstantF(0,vs[0],13))&&SUCCEEDED(d->GetPixelShaderConstantF(0,ps[0],11));
     }
 };
-std::vector<DWORD> Read(IDirect3DDevice9 *d) {
+std::vector<DWORD> Read(IDirect3DDevice9 *d,IDirect3DTexture9 *coverage=nullptr) {
     Com<IDirect3DSurface9> target, resolved, read;
-    d->GetRenderTarget(0, target.out());
+    if (coverage) coverage->GetSurfaceLevel(0,target.out());
+    else d->GetRenderTarget(0, target.out());
     D3DSURFACE_DESC desc{};
     target->GetDesc(&desc);
     if (desc.MultiSampleType != D3DMULTISAMPLE_NONE) {
@@ -234,6 +235,63 @@ int main(int argc, char **argv) {
         }
     };
     CharacterLight sampled;
+    {
+        Com<IDirect3DSurface9> mainTarget;
+        CHECK(SUCCEEDED(d->GetRenderTarget(0,mainTarget.out())));
+        auto submit=[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V));};
+        DrawCall call(submit);
+        const auto original=settings;
+        occlude=true;
+        for (bool style : {false,true}) {
+            settings.sfx=style;
+            sfx.beginFrame(true);
+            background();
+            setup();
+            d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+            sfx.observe();
+            d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+            d->SetRenderState(D3DRS_COLORWRITEENABLE1,5);
+            MistStateSnapshot before{},after{};
+            CHECK(SUCCEEDED(d->BeginScene()) && before.read(d));
+            const bool replaced=sfx.begin(settings,false,true,{},nullptr,false,mainTarget,&call);
+            CHECK(!style || replaced);
+            CHECK(SUCCEEDED(submit()));
+            sfx.end(true);
+            CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+            DWORD writes=0;
+            CHECK(SUCCEEDED(d->GetRenderState(D3DRS_COLORWRITEENABLE1,&writes)) && writes==5);
+            Com<IDirect3DSurface9> other;
+            CHECK(FAILED(d->GetRenderTarget(1,other.out())) && !other.p);
+            CHECK(SUCCEEDED(d->EndScene()));
+            auto *light=sfx.coverage();
+            CHECK(light);
+            const auto pixels=Read(d,light);
+            CHECK(pixels.size()==W*H);
+            const auto scene=Read(d);
+            CHECK(scene.size()==pixels.size());
+            unsigned visible=0;
+            for (UINT y=0;y<H;++y) for (UINT x=0;x<W;++x) {
+                if (!(pixels[y*W+x]&0xffffff)) continue;
+                CHECK(x>=W/2);
+                ++visible;
+            }
+            CHECK(visible>100);
+            sfx.beginFrame(true);
+            CHECK(!sfx.coverage());
+            if (!style) {
+                background();
+                setup();
+                CHECK(SUCCEEDED(d->BeginScene()) && SUCCEEDED(submit()) && SUCCEEDED(d->EndScene()));
+                CHECK(!Difference(scene,Read(d),1));
+            }
+        }
+        d->SetRenderState(D3DRS_COLORWRITEENABLE1,15);
+        sfx.invalidate();
+        CHECK(!sfx.bytes());
+        settings=original;
+        occlude=false;
+        puts("Particle coverage: native and styled depth, state restoration and frame lifetime PASS");
+    }
     auto render = [&](bool enhance, bool canSnapshot = true) {
         sfx.beginFrame(settings.sfx);
         background();

@@ -56,17 +56,17 @@ float4 ReconstructArt(float2 uv,float2 low,float2 high) {
   sum+=tex2Dlod(Art,float4(clamp(float2(x[i],y[j]),low,high),0,0))*wx[i]*wy[j];
  return saturate(sum);
 }
-float4 SfxPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0,float2 pixel:VPOS):COLOR0 {
+float4 ParticleColor(float2 uv,float fogDepth,float4 color,float2 pixel,bool worldParticle) {
  float2 low=Bounds.xy+Texel.xy*.5,high=max(low,Bounds.zw-Texel.xy*.5);
  float2 materialUV=uv;
- bool curtain=Texel.z==5;
+ bool curtain=!worldParticle && Texel.z==5;
  bool styled=Style.x!=1 || Style.y>0 || Style.z!=1 || Style.w>0;
  if(curtain && Style.y>0) {
   float flow=sin(uv.y*4.4+Screen.w*.13+sin(uv.x*8));
   materialUV=clamp(uv+float2(flow*.012,sin(uv.x*5+Screen.w*.09)*.004)*Style.y,low,high);
  }
  float4 original=Native(tex2D(Art,materialUV),color);
- if(Texel.z==3 && Screen.z>.5) {
+ if(!worldParticle && Texel.z==3 && Screen.z>.5) {
   float2 screenUV=(pixel+.5)*Screen.xy;
   float signal=dot(original.rgb,float3(.2126,.7152,.0722))*original.a;
   float2 gradient=float2(ddx(signal),ddy(signal));
@@ -117,6 +117,13 @@ float4 SfxPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0,fl
  }
  original.rgb=lerp(FogColor.rgb,original.rgb,visibility);
  return original;
+}
+float4 SfxPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0,float2 pixel:VPOS):COLOR0 {
+ return ParticleColor(uv,fogDepth,color,pixel,false);
+}
+void SfxCoveragePS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0,float2 pixel:VPOS,
+                   out float4 scene:COLOR0,out float4 coverage:COLOR1) {
+ scene=coverage=ParticleColor(uv,fogDepth,color,pixel,true);
 }
 // Energy-weighted filtering avoids opaque RGB leaking out of transparent source texels.
 float4 RefinementSample(float2 uv,float2 dx,float2 dy,float2 low,float2 high) {
