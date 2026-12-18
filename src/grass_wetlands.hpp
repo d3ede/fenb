@@ -8,25 +8,27 @@
 // grass to draw. Read the small patch table independently of draw order.
 namespace wetlands {
 constexpr int TileSize=512, PatchSize=32, CellSize=8, Side=2*TileSize/CellSize;
+inline float patchRoll(int i,int j) {
+    unsigned v=unsigned(i)*0x9e3779b9u+unsigned(j)*0x85ebca6bu;
+    v=(v^(v>>16))*0x7feb352du;
+    return float((v^(v>>15))&65535)/65535.f;
+}
 // Sample in world space so the clearings keep their shape at any density.
 inline float patchNoise(float x,float z) {
     const int ix=int(std::floor(x)),iz=int(std::floor(z));
-    auto corner=[](int i,int j){
-        unsigned v=unsigned(i)*0x9e3779b9u+unsigned(j)*0x85ebca6bu;
-        v=(v^(v>>16))*0x7feb352du;
-        return float((v^(v>>15))&65535)/65535.f;
-    };
     auto smooth=[](float f){return f*f*(3-2*f);};
     const float u=smooth(x-ix),v=smooth(z-iz);
-    return std::lerp(std::lerp(corner(ix,iz),corner(ix+1,iz),u),
-                     std::lerp(corner(ix,iz+1),corner(ix+1,iz+1),u),v);
+    return std::lerp(std::lerp(patchRoll(ix,iz),patchRoll(ix+1,iz),u),
+                     std::lerp(patchRoll(ix,iz+1),patchRoll(ix+1,iz+1),u),v);
 }
 inline bool grows(float x,float z) {
     // Long broken ribbons with smaller lobes and sparse outliers at the edges.
     const float large=patchNoise(.127f*x+.083f*z,.172f*x-.294f*z);
     const float small=patchNoise(.51f*x,.51f*z);
-    const float edge=patchNoise(2.31f*x,2.31f*z);
-    return .63f*large+.37f*small+.20f*(edge-.5f)>.536f;
+    // Sample a separate roll per candidate. Thin the densest stands and
+    // leave scattered tufts in clearings without overriding the soil mask.
+    const float chance=std::clamp(.53f+1.55f*(large-.5f)+1.05f*(small-.5f),.08f,.88f);
+    return patchRoll(int(std::floor(8*x)),int(std::floor(8*z)))<chance;
 }
 // Supported v3 landscapes with four world units per grid interval. Never
 // guess a world from overlapping coordinates or apply Madrigal plants elsewhere.

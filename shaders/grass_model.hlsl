@@ -109,6 +109,8 @@ Output GrassModelVS(Input i){
     float3 lighting=Ambient.rgb+SunColor.rgb*light;
     lighting/=max(1,max(lighting.r,max(lighting.g,lighting.b)));
     lighting*=lerp(.96,1.04,r3)*lerp(1-Look.w*.22,1.04,t);
+    // Surface.a is ground luminance with or without packed terrain tint.
+    if(GroundControl.z>0)lighting*=lerp(.82,1.08,smoothstep(.15,.56,abs(surface.a)));
     o.position=mul(float4(p,1),ViewProjection);o.color=float4(lighting,FogFactor(p));
     o.groundUV=.5+(p.xz-Map.xy)*float2(1,-1)/(2*Map.z);
     // OBJ V is bottom-up; convert the convention only, without repacking UVs.
@@ -123,7 +125,11 @@ float4 GrassModelPS(Output i,float2 pixel:VPOS,out float4 mask:COLOR1):COLOR0 {
     // Compensate filtered edges without brightening opaque blades.
     if(GroundControl.z>0){
         float3 leaf=saturate(art.rgb/max(.66,art.a));
-        art.rgb=lerp(leaf,dot(leaf,float3(.21,.72,.07)),.13)*float3(.78,.89,1);
+        // Match the lighter yellow-green tips of the meadow atlas while
+        // retaining the darker painted bases and veins of the wetland leaf.
+        float tip=smoothstep(.04,.90,1-i.uv.y);
+        float3 tint=lerp(float3(.98,.98,1),float3(1.15,1.04,1),tip);
+        art.rgb=saturate(lerp(leaf,dot(leaf,float3(.21,.72,.07)),.23)*tint);
     }
     // Mip alpha represents fractional coverage. Keep the opaque core, but
     // let filtered edges cross the old half-alpha threshold continuously.

@@ -133,7 +133,8 @@ int main(int argc,char **argv){
         west.plants.front().y=60;
         field.build(tiles,0,0);
         CHECK(!field.marsh&&pixel(516,80)==0x340000);
-        // A bank should have both contiguous cover and open patches.
+        // Most 3x3 neighbourhoods should mix grass and open ground.
+        // Keep some intact stands and clearings on both banks.
         for(const auto &[cx,cz]:{std::pair{6420,6424},std::pair{3306,3874}}){
             int bare=0,dense=0;
             for(int z=-24;z<24;++z)for(int x=-24;x<24;++x){
@@ -143,7 +144,8 @@ int main(int argc,char **argv){
                 bare+=occupied==0;
                 dense+=occupied==9;
             }
-            CHECK(bare>100&&dense>100);
+            constexpr int limit=48*48/8;
+            CHECK(bare>100&&bare<limit&&dense>100&&dense<limit);
         }
     }
     bool msaa=false,mixed=false,understoryOnly=false;const char *assets=nullptr,*proxy=nullptr;

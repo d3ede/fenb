@@ -60,13 +60,16 @@ Compile the supplied PNG with `tools/tree-texturec.cpp` in `alpha` mode to
 The original desktop `Obj_MaCoPrGr3.o3d` mesh stays in the client. Each
 connected tuft samples the terrain at its own base. Both grass styles use
 this model on eligible banks and keep their usual geometry elsewhere.
-World-space noise breaks the cover into irregular strips and clearings.
+World-space noise varies the probability of growth across each bank.
 Each tuft varies independently in width and height around its own root.
+Marsh leaves follow local ground brightness even with terrain tint off.
 
 On supported maps, the local v3 landscape files provide the water height for each
 32-unit patch before foliage can trigger an early grass draw. Roots below
 the plane are excluded, including when WaterFX is off. Madrigal marsh candidates
-require native wetland plants near a broad pool, terrain within 3.5 units
-of its level and the existing grass coverage and slope checks. Missing or
+require native wetland plants near a broad pool and the existing grass
+coverage and slope checks. The two grasses mix over the bank edges and
+between 1 and 5.25 height units above the water. Only species selection
+uses the scattered boundary. Water exclusion stays exact. Missing or
 unsupported landscape files leave the normal draw-time water checks in
 place. If the mesh cannot load, ordinary grass keeps the water exclusion.

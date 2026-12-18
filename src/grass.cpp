@@ -347,7 +347,9 @@ bool GrassFX::prepareMarsh(){
             const auto &[p,normal,uv]=mesh.vertices[i];
             // Spread the roots more than the leaves. Shrinking the entire
             // patch uniformly would keep the six tufts in one dense clump.
-            constexpr float spread=.59f,width=.47f,height=.41f;
+            // The tallest source vertex is at 1.221. Keep it inside the
+            // shared 0.885 model height used for overhead clearance.
+            constexpr float spread=.96f,width=.82f,height=.72f;
             x/=n;z/=n;
             const float rootX=x*spread,rootZ=(z-1)*spread;
             vertices.push_back({rootX+(p[0]-x)*width,p[1]*height,rootZ+(p[2]-z)*width,
@@ -365,8 +367,9 @@ bool GrassFX::prepareMarsh(){
             {reinterpret_cast<const BYTE *>(MarshArt),sizeof(MarshArt)},marshArt_))return false;
         b.vertices=UINT(vertices.size());b.triangles=UINT(mesh.indices.size()/3);
     }
-    const float spacing=std::max(.69f*frame_.grassWidth/.03f/std::sqrt(frame_.grassDensity),
-                                 frame_.grassDistance*.015f);
+    // Keep individual tufts readable even in the continuous parts of a bank.
+    const float spacing=std::max(1.38f*frame_.grassWidth/.03f/std::sqrt(frame_.grassDensity),
+                                 frame_.grassDistance*.030f);
     if(b.count&&b.spacing==spacing&&b.outer==frame_.grassDistance)return true;
     b.spacing=spacing;b.outer=frame_.grassDistance;
     const int cells=int(std::ceil(b.outer/spacing))+2;
@@ -1114,7 +1117,8 @@ void GrassFX::draw(const Settings &s,bool ownScene,bool final){
                 // Include random root jitter, the rotated model or spreading
                 // blades, and maximum wind displacement, even on steep slopes.
                 const float padding=(simple||marsh) ?
-                    (marsh?.80f:.26f)*b.spacing+2.86f*frame_.grassWidth/.03f+.68f*frame_.grassHeight*frame_.grassWind :
+                    (marsh?.80f:.26f)*b.spacing+2.86f*frame_.grassWidth/.03f+
+                    (marsh?.86f:.68f)*frame_.grassHeight*frame_.grassWind :
                     2.85f*b.spacing/b.factor+frame_.grassHeight*(2.1f+1.9f*frame_.grassWind)+
                     2*frame_.grassWidth*std::max(1.f,(b.outer+std::hypot(eye_[0]-center_[0],eye_[2]-center_[2]))/40);
                 void *data=nullptr;
