@@ -492,7 +492,8 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
                         hudStarted_ || !effects_->sceneFX().localLights(settings) ? nullptr : &light,
                         fastFrame_ && canStreamParticleFan() && sawWorld_ && !hudStarted_ &&
                         shaderKnown_ && !(flaris_ && settings.flarisSummer),
-                        sawWorld_ && !hudStarted_ ? sceneBackbuffer_ : nullptr,&draw) && light.power > 0)
+                        sawWorld_ && !hudStarted_ ? sceneBackbuffer_ : nullptr,&draw,
+                        effects_->sceneFX().trailDaylight()) && light.power > 0)
             effects_->sceneFX().addCharacterLight(light);
         if(sfx_->skipNativeDraw()&&sawWorld_&&settings.hasGroundVegetation()) {
             // Armor mist is translucent and is submitted when its native

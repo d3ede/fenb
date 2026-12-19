@@ -297,6 +297,7 @@ class SceneFX {
     unsigned lights_ = 0, exposureIndex_ = 0, balanceIndex_ = 0;
     ULONGLONG exposureTime_ = 0, balanceTime_ = 0;
     bool camera_ = false, sunValid_ = false, depthReady_ = false;
+    float trailDaylight_ = 0;
     bool skyApplied_ = false, sunOnScreen_ = false;
     float skyMinutes_ = -1, skyCycleBlend_ = 0, cloudPhase_ = 0;
     Com<IDirect3DTexture9> cirrus_;
@@ -381,6 +382,7 @@ class SceneFX {
     bool localLights(const Settings &s) const { return s.localLighting && s.localStrength > 0 && lampWeight_ > 0; }
     void captureEmitter(const Settings &, DrawCall, UINT primitives = 0);
     bool observedCamera() const { return camera_; }
+    float trailDaylight() const { return camera_ ? trailDaylight_ : 0.f; }
     bool needsSurfaceLayer() const { return surfaceCaptured_; }
     bool outsideSurface(const Settings &, SurfaceDraw, const D3DMATRIX &, const D3DMATRIX &) const;
     void captureSurface(const Settings &, DrawCall, SurfaceDraw = {});

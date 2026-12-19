@@ -8,7 +8,7 @@ inline LRESULT CALLBACK RefinementPreviewWindow(HWND window, UINT message, WPARA
     if (message == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(window, message, w, l);
 }
-inline int RefinementPreview(bool capture,bool fast=false,bool jump=false) {
+inline int RefinementPreview(bool capture,bool fast=false,bool jump=false,bool daylight=false) {
     constexpr UINT width = 900, height = 600;
     WNDCLASSW wc{};
     wc.lpfnWndProc = RefinementPreviewWindow;
@@ -102,7 +102,8 @@ inline int RefinementPreview(bool capture,bool fast=false,bool jump=false) {
         if (!IsWindow(window)) break;
         float time = capture ? 1.f : float(GetTickCount64() - start) * .001f;
         effects.beginFrame(true);
-        device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, jump?0xff514437:0xff24382e, 1, 0);
+        device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
+                      daylight?0xffbb955a:jump?0xff514437:0xff24382e, 1, 0);
         device->SetVertexShader(nullptr); device->SetPixelShader(nullptr);
         device->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
         device->SetTransform(D3DTS_VIEW, &view); device->SetTransform(D3DTS_PROJECTION, &projection);
@@ -150,7 +151,8 @@ inline int RefinementPreview(bool capture,bool fast=false,bool jump=false) {
                              {-.045f,-.16f,0,color,0,1},{.045f,-.16f,0,color,1,1}};
             ParticleDraw geometry{D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)};
             if(side){geometry={D3DPT_TRIANGLEFAN,2,nullptr,0,nullptr,D3DFMT_UNKNOWN,0,0,{D3DPT_TRIANGLEFAN,0,2}};device->SetRenderState(D3DRS_TEXTUREFACTOR,color);}
-            bool styled = effects.begin(settings, false,true,side?geometry:ParticleDraw{});
+            bool styled = effects.begin(settings,false,true,(side||daylight)?geometry:ParticleDraw{},
+                                        nullptr,false,nullptr,nullptr,daylight&&side?1.f:0.f);
             if(!effects.skipNativeDraw()){
                 if(side)device->DrawPrimitive(D3DPT_TRIANGLEFAN,0,2);
                 else device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
@@ -168,7 +170,7 @@ inline int RefinementPreview(bool capture,bool fast=false,bool jump=false) {
                 FAILED(device->GetRenderTargetData(target, read))) return 6;
             D3DLOCKED_RECT lock{};
             if (FAILED(read->LockRect(&lock, nullptr, D3DLOCK_READONLY))) return 6;
-            const wchar_t *path=jump?L"build/refinement-jump-preview.bmp":
+            const wchar_t *path=daylight?L"build/refinement-day-preview.bmp":jump?L"build/refinement-jump-preview.bmp":
                 fast?L"build/refinement-speed-preview.bmp":L"build/refinement-preview.bmp";
             FILE *file = _wfopen(path,L"wb");
             if (!file) { read->UnlockRect(); return 6; }

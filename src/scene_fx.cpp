@@ -307,7 +307,8 @@ size_t SceneFX::bytes() const {
 }
 void SceneFX::observe(const Settings &s) {
     if (camera_ || (!s.ssao && !s.sunRays && !s.fog && !s.dof && !localLights(s) && !s.lightingBalance &&
-                    s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2 && !s.shadowsActive()))
+                    s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2 &&
+                    !s.shadowsActive() && !(s.sfx && s.sfxSmoothAura && s.sfxAura > 0)))
         return;
     DWORD z = 0;
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &z);
@@ -382,6 +383,10 @@ void SceneFX::observe(const Settings &s) {
     BOOL on = FALSE;
     sunValid_ = SUCCEEDED(device_->GetLight(0, &sun_)) && SUCCEEDED(device_->GetLightEnable(0, &on)) && on &&
                 sun_.Type == D3DLIGHT_DIRECTIONAL;
+    // Keep evening mist additive. Use the same light sample across all
+    // particles in a frame, including deferred batches and fan reuse.
+    const float t = sunValid_ ? std::clamp((LightLuminance(sun_.Diffuse) - .30f) / .42f, 0.f, 1.f) : 0.f;
+    trailDaylight_ = t*t*(3.f-2.f*t);
     DWORD ambient = 0;
     device_->GetRenderState(D3DRS_AMBIENT, &ambient);
     const float *sunColor = &sun_.Diffuse.r;

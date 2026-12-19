@@ -31,6 +31,23 @@ for(const name of ['fire','blue','green','ground','yellow'])
  arcane.add('fly_weapon_two_fx_'+name+'_color_sec.dds');
 const identities=new Map();
 const {gear,other,entries}=elementalLayers(path.join(root,'SFX'));
+// These layers use the normal particle shader but need the same grading
+// and antialiasing as the rest of the world. Do not recolor their emitters.
+const graded=new Set([
+ // Both sparkle layers belong to dropped items, regardless of item model.
+ 'sfx_genitemshine01-1','sfx_genitemshine01-2',
+ 'sfx_block01','sfx_block02','sfx_block03',
+ 'sfx_hitcritical01-1','sfx_hitcritical01-2','sfx_hitcritical01-3',
+ 'sfx_sklbillgvurtialbold12','sfx_sklvagovercutter01-4'
+].map(name=>name+'.dds'));
+// Only an unambiguous layer can identify the rest of a model. The regular
+// hand glow also borrows three textures from unrelated spells.
+const gradedModels=new Set(['sfx_gendmgmelee01-2.dds','sfx_sklblddblarmpen01.dds',
+ 'obj_genlight01_balck.dds','obj_genlight01_balck02.dds']);
+for(const color of ['black','gold','green','purple','red','white'])
+ gradedModels.add('sfx_skljstsupescape01_'+color+'.dds');
+const hand=new Set(['obj_genlight01.dds','sfx_npcranmagicblue01-1.dds','sfx_skljstsupescape01.dds']);
+const grading=new Map();
 // A single upload can have multiple names. Any use outside weapon effects
 // keeps that upload eligible for skill processing, including decoded copies.
 const shared=new Set();
@@ -47,6 +64,9 @@ for(const item of JSON.parse(fs.readFileSync(new URL('./sfx-materials.json',impo
  const tag=kind>=7?kind+', 0x'+glow(b,item.file).toString(16):kind;
  function identify(hash) {
   identities.set(hash,tag);
+  if(gradedModels.has(name))grading.set(hash,'SfxGradedModel');
+  else if(graded.has(name))grading.set(hash,'SfxGradedLayer');
+  else if(hand.has(name))grading.set(hash,'SfxHandLayer');
   if(other.has(name))shared.add(hash);
   if(gear.has(name)&&!entries.has(hash))entries.set(hash,false);
  }
@@ -64,7 +84,19 @@ for(const [hash,mixed] of entries) {
  const tag=identities.get(hash);
  if(tag===1||tag===2||tag===undefined)identities.set(hash,'SfxWeaponLayer | '+(tag??0));
 }
-let out='#pragma once\ninline constexpr unsigned SfxWeaponLayer = 0x100u;\nstruct SfxIdentity { unsigned char hash[32]; unsigned kind; unsigned glow=0; };\ninline constexpr SfxIdentity SfxIdentities[] = {\n';
+for(const [hash,flag] of grading) {
+ const tag=identities.get(hash);
+ if(tag!==1)throw Error('Unexpected particle shader for '+hash);
+ identities.set(hash,flag+' | '+tag);
+}
+let out=`#pragma once
+inline constexpr unsigned SfxWeaponLayer = 0x100u;
+inline constexpr unsigned SfxGradedLayer = 0x200u;
+inline constexpr unsigned SfxGradedModel = 0x400u;
+inline constexpr unsigned SfxHandLayer = 0x800u;
+struct SfxIdentity { unsigned char hash[32]; unsigned kind; unsigned glow=0; };
+inline constexpr SfxIdentity SfxIdentities[] = {
+`;
 for(const [hash,kind] of [...identities].sort((a,b)=>a[0].localeCompare(b[0])))
  out+='{ {'+hash.match(/../g).map(x=>'0x'+x).join(',')+'}, '+kind+' },\n';
 fs.writeFileSync('src/generated/sfx_catalog.hpp',out+'};\n');

@@ -3173,6 +3173,9 @@ int main(int argc, char **argv) {
     auto dayLeaves = Read(d);
     CHECK(materialFrame(false, true, true));
     CHECK(dayLeaves == Read(d));
+    CHECK(fx.sceneFX().trailDaylight()==1.f);
+    CHECK(materialFrame(false, true, false));
+    CHECK(fx.sceneFX().trailDaylight()==0.f);
     // The exact lens-flare material becomes a smooth halo while preserving native fade/state.
     DWORD flareTag = 8;
     emitter->SetPrivateData(EmitterTag, &flareTag, 4, 0);

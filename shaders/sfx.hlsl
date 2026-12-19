@@ -23,7 +23,7 @@ float4 Texel : register(c6); // texel xy, kind, crowding/age attenuation
 float4 Screen : register(c7); // inverse viewport / refinement RGB, snapshot valid, wake strength / curtain time / refinement phase
 float4 FogColor : register(c8);
 float4 Fog : register(c9);
-float4 FogExtra : register(c10); // fog density, aura strength, custom refinement color enabled
+float4 FogExtra : register(c10); // fog density, aura strength, custom color enabled, trail daylight
 float3 RefinementColor(float3 rgb) {
  return FogExtra.z>.5?Screen.xyz*max(rgb.r,max(rgb.g,rgb.b)):rgb;
 }
@@ -242,6 +242,14 @@ float4 RefinementCloudPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 col
   if(Fog.y>2.5)visibility=saturate((Fog.w-fogDepth)/max(.001,Fog.w-Fog.z));
   else if(Fog.y>1.5)visibility=exp(-pow(FogExtra.x*fogDepth,2));
   else visibility=exp(-FogExtra.x*fogDepth);
+ }
+ // Additive mist loses its hue on bright ground. In daylight use a
+ // premultiplied contribution with bounded background attenuation.
+ // Both terms fade with the trail, its source color and scene fog.
+ if(FogExtra.w>0) {
+  float3 light=rgb*opacity*visibility;
+  float amount=FogExtra.w*saturate(max(light.r,max(light.g,light.b)));
+  return float4(light*(1+.22*FogExtra.w),.78*amount);
  }
  if(AlphaStage.z<.5)rgb*=opacity;
  return float4(rgb*visibility,opacity);

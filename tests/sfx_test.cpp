@@ -258,7 +258,8 @@ int main(int argc, char **argv) {
             // styling. Neither an MRT nor an MSAA replay should cover gear.
             settings.sfxIntensity=1.2f;
             settings.sfxSaturation=1.12f;
-            for (DWORD layer : {9u,10u,SfxWeaponLayer|1u,SfxWeaponLayer|2u,SfxWeaponLayer}) {
+            for (DWORD layer : {9u,10u,SfxWeaponLayer|1u,SfxWeaponLayer|2u,SfxWeaponLayer,
+                                SfxGradedLayer|1u,SfxGradedModel|1u}) {
                 CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&layer,sizeof(layer),0)));
                 std::vector<DWORD> expected;
                 for (bool adaptive : {false,true}) {
@@ -301,8 +302,20 @@ int main(int argc, char **argv) {
                 CHECK(!sfx.coverage());
             }
             {
+                native_refinement::Scope scope(&weapon);
+                CHECK(layerDraw(SfxGradedModel|1u)==0 && layerDraw(1)==0);
+                CHECK(!sfx.coverage());
+            }
+            {
                 native_refinement::Scope scope(&spell);
-                CHECK(layerDraw(1)==0);
+                DWORD hand=SfxHandLayer|1u;
+                CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&hand,sizeof(hand),0)));
+                ParticleDraw fan{D3DPT_TRIANGLEFAN,2,quad,sizeof(V)};
+                sfx.begin(settings,false,true,fan,nullptr,false,mainTarget,&call);
+                CHECK(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLEFAN,2,quad,sizeof(V))));
+                sfx.end(true);
+                CHECK(!sfx.coverage());
+                CHECK(layerDraw(hand)==0); // A spell reuses the art as a strip.
             }
             CHECK(SUCCEEDED(d->EndScene()) && sfx.coverage());
             CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&tag,sizeof(tag),0)));
@@ -831,9 +844,12 @@ int main(int argc, char **argv) {
         texture->UnlockRect(0);tag=7;texture->SetPrivateData(SfxTag,&tag,4,0);
         auto saved=settings;settings=Settings{};settings.sfx=true;settings.sceneQuality=true;
         flatBackground=true;
+        bool sand=false;
+        float daylight=0;
         auto clouds=[&](bool continuous,float amount,float phase=17,bool buffered=false,bool separateModels=false,
                         unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false,bool reuse=false,bool batch=false)->int {
             sfx.beginFrame(true);background();setup();
+            if(sand)d->Clear(0,nullptr,D3DCLEAR_TARGET,0xffbb955a,1,0);
             Com<IDirect3DVertexBuffer9> fan;
             if(buffered){
                 CHECK(SUCCEEDED(d->CreateVertexBuffer(80,D3DUSAGE_WRITEONLY,0x102,D3DPOOL_SYSTEMMEM,fan.out(),nullptr)));
@@ -873,7 +889,8 @@ int main(int argc, char **argv) {
                         }
                         sfx.end();
                     }
-                    CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{},nullptr,reuse));
+                    CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{},nullptr,reuse,
+                                    nullptr,nullptr,daylight));
                     if(continuous&&settings.sfxSmoothAura)CHECK(SfxFXFixture::captured(sfx,d));
                     if(grassHeight>0)sfx.grassClearance(grassHeight);
                     if(!sfx.skipNativeDraw()){
@@ -908,6 +925,19 @@ int main(int argc, char **argv) {
         };
         CHECK(clouds(false,1)==0);const auto strips=Read(d);
         CHECK(clouds(true,1)==0);const auto mist=Read(d);
+        sand=true;
+        CHECK(clouds(true,1)==0);const auto washed=Read(d);
+        daylight=1;
+        CHECK(clouds(true,1)==0);const auto sunlit=Read(d);
+        auto blueContrast=[](DWORD c){return int(c&255)-int((c>>16)&255);};
+        unsigned readable=0;
+        for(size_t i=0;i<sunlit.size();++i)
+            readable+=blueContrast(sunlit[i])>blueContrast(washed[i])+10;
+        CHECK(readable>50);
+        CHECK(clouds(true,0)==0);
+        for(DWORD pixel:Read(d))CHECK((pixel&0xffffff)==0xbb955a);
+        daylight=0;
+        sand=false;
         CHECK(clouds(true,1,17,true)==0);CHECK(Difference(mist,Read(d),1)==0);
         settings.sceneQuality=false;CHECK(clouds(true,1,17,true)==0);CHECK(Difference(mist,Read(d),1)==0);
         settings.sfxSmoothAura=false;CHECK(clouds(true,1,17,true)==0);CHECK(Difference(mist,Read(d))>100);

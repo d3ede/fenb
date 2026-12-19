@@ -19,14 +19,26 @@ float4 ParticleResolve(float2 uv:TEXCOORD0):COLOR0 {
     float3 light=tex2D(Glow,uv).rgb;
     float3 original=tex2D(Exposure,uv).rgb;
     // Follow the current world color even when later opaque draws hid a particle.
-    float strength=ParticlePeak(min(light,original));
+    float3 visible=min(light,original);
+    float strength=ParticlePeak(visible);
+    float3 background=original-visible;
     float delta=ParticlePeak(abs(original-base.rgb));
-    float weight=smoothstep(.001,.12,strength)*(.90+.08*smoothstep(.02,.16,delta));
+    // Recover faint colored edges when grading or DoF suppressed their
+    // strongest channel. A dark scene with intact detail needs no boost.
+    float lost=ParticlePeak(max(0,original-base.rgb)*visible)/max(strength,.001);
+    float recovery=smoothstep(.025,.20,lost);
+    float weight=smoothstep(.001,lerp(.12,.075,recovery),strength)*(.90+.08*smoothstep(.02,.16,delta));
     float edge=max(ParticlePeak(abs(ddx(light))),ParticlePeak(abs(ddy(light))));
     weight=lerp(weight,.96,smoothstep(.015,.14,edge)*smoothstep(.004,.07,strength));
-    float3 over=max(0,original-.9);
-    float3 soft=min(.9,original)+.1*over/(.1+over);
-    float3 color=lerp(original,soft,.22*smoothstep(.6,1.1,strength));
+    // On bright backgrounds, additive blending can push a colored stroke
+    // to white. Reduce only the competing background channels. Limit the
+    // change by visible energy so the fading fringe cannot form a dark rim.
+    float wash=smoothstep(.18,.68,ParticlePeak(background))*smoothstep(.06,.46,strength);
+    float3 hue=visible/max(strength,.001);
+    float3 color=original-min(.60*strength,.55*wash*background*(1-hue));
+    float3 over=max(0,color-.88);
+    float3 soft=min(.88,color)+.12*over/(.12+over);
+    color=lerp(color,soft,max(.18*smoothstep(.6,1.1,strength),wash*.75));
     return float4(lerp(base.rgb,color,weight),base.a);
 }
 

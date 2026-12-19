@@ -71,7 +71,7 @@ bool Screenshot(IDirect3DDevice9* dev,IDirect3DSurface9* source,const wchar_t* p
 }
 // Deliberately desaturate the world. The ring and spark should retain
 // their colors even with optional styling disabled and no catalog entry.
-bool ParticleFrame(IDirect3DDevice9 *d, bool visible) {
+bool ParticleFrame(IDirect3DDevice9 *d, bool visible, DWORD background=0xff1a3456) {
     Com<IDirect3DTexture9> art;
     if (FAILED(d->CreateTexture(128,128,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,art.out(),nullptr))) return false;
     D3DLOCKED_RECT lock{};
@@ -84,7 +84,7 @@ bool ParticleFrame(IDirect3DDevice9 *d, bool visible) {
         reinterpret_cast<DWORD*>(static_cast<BYTE*>(lock.pBits)+lock.Pitch*y)[x]=0xff000000|shade*0x010101;
     }
     art->UnlockRect(0);
-    if (FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff1a3456,1,0)) ||
+    if (FAILED(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,background,1,0)) ||
         FAILED(d->BeginScene())) return false;
     D3DMATRIX id{};
     id._11=id._22=id._33=id._44=1;
@@ -330,6 +330,8 @@ int main(int argc,char** argv) {
         return skate_preview::run(!strcmp(argv[1],"--skate-capture"),Wnd,Screenshot);
     if(argc>1 && (!strcmp(argv[1],"--refinement-preview") || !strcmp(argv[1],"--refinement-capture")))
         return RefinementPreview(!strcmp(argv[1],"--refinement-capture"));
+    if(argc>1 && !strcmp(argv[1],"--refinement-day-capture"))
+        return RefinementPreview(true,false,false,true);
     if(argc>1 && (!strcmp(argv[1],"--refinement-speed-preview") || !strcmp(argv[1],"--refinement-speed-capture")))
         return RefinementPreview(!strcmp(argv[1],"--refinement-speed-capture"),true);
     if(argc>1 && (!strcmp(argv[1],"--refinement-jump-preview") || !strcmp(argv[1],"--refinement-jump-capture")))
@@ -392,6 +394,13 @@ int main(int argc,char** argv) {
             Check(gray(world),"keep world grading outside particles");
             Check(gray(gear) && (gear&255)>(world&255)+40,"keep elemental weapon glow in the graded world beside skills");
             Check(Sample(dev,back,10,10)==0x22cc77,"keep HUD outside particle resolve");
+            Check(ParticleFrame(dev,true,0xffdbbd94),"draw additive particles on bright sand");
+            const DWORD blue=Sample(dev,back,590,200);
+            Check((blue&255)>(blue>>16)+65,"keep a blue stroke distinct on bright sand");
+            Check(gray(Sample(dev,back,320,156)) && Sample(dev,back,10,10)==0x22cc77,
+                  "leave equipment and HUD outside daylight correction");
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-particles-day.png"),"save daylight particle preview");
             Check(ParticleFrame(dev,false) && gray(Sample(dev,back,270,200)),"clear particle coverage on a new world");
         }
         Drop(back.p);Drop(dev.p);saved.save(config);

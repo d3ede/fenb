@@ -16,7 +16,7 @@ struct Context {
     void (*finish)(void *) = nullptr;
     float origin[3]{};
     bool hasOrigin = false;
-    bool elementalWeapon = false;
+    bool worldGraded = false;
 #ifdef FENB_FRAME_LAB
     unsigned labSerial=++native_refinement::labSerial;
 #endif
