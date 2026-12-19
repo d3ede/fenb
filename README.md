@@ -17,13 +17,57 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 [![DirectX 9](https://img.shields.io/badge/DirectX-9-7954B4?labelColor=17172D)](https://github.com/d3ede/fenb/releases)
 [![MIT License](https://img.shields.io/badge/license-MIT-7954B4?labelColor=17172D)](LICENSE)
 
-**[Releases](https://github.com/d3ede/fenb/releases)** · [Effects](#effects-in-action) · [Comparisons](#in-game-comparisons) · [Installation](#installation) · [Hotkeys](#hotkeys) · [Report an issue](https://github.com/d3ede/fenb/issues)
+**[Releases](https://github.com/d3ede/fenb/releases)** · [Comparisons](#in-game-comparisons) · [Features](#what-fenb-offers) · [Installation](#installation) · [Hotkeys](#hotkeys) · [Report an issue](https://github.com/d3ede/fenb/issues)
 
 **New in 2.1a** · WaterFX 2.0, dynamic sun and moon shadows, a redesigned SkyFX day/night cycle and four hardware profiles. [Release notes](docs/releases/2.1a.md).
 
 </div>
 
 ---
+
+## In-game comparisons
+
+**Original above, FENB below.** Captured with [FlyCam](docs/FLYCAM.md). Click any comparison to see it at full resolution.
+
+<details open>
+<summary><strong>Lagoon at sunset</strong></summary>
+
+[![Sunset over a palm-lined lagoon: original above, FENB below](assets/screenshots/06-sunset-lagoon-pair.png)](assets/screenshots/06-sunset-lagoon-pair.png)
+
+</details>
+
+<details>
+<summary><strong>View 7 more comparisons</strong></summary>
+
+**Palm oasis**
+
+[![Palm trees reflected in an oasis: original above, FENB below](assets/screenshots/04-palm-oasis-pair.png)](assets/screenshots/04-palm-oasis-pair.png)
+
+**Sandstorm**
+
+[![Blowing sand between desert boulders: original above, FENB below](assets/screenshots/05-sandstorm-pair.png)](assets/screenshots/05-sandstorm-pair.png)
+
+**Village at night**
+
+[![Lamplight and grass outside the village houses: original above, FENB below](assets/screenshots/07-village-at-night-pair.png)](assets/screenshots/07-village-at-night-pair.png)
+
+**Town square**
+
+[![Streetlights and players in the town square: original above, FENB below](assets/screenshots/08-town-square-pair.png)](assets/screenshots/08-town-square-pair.png)
+
+**Red-roofed tower**
+
+[![Long shadows on the paving in front of a red-roofed tower: original above, FENB below](assets/screenshots/09-red-roofed-tower-pair.png)](assets/screenshots/09-red-roofed-tower-pair.png)
+
+**Autumn marsh**
+
+[![Autumn trees and tall grass at the water's edge: original above, FENB below](assets/screenshots/10-autumn-marsh-pair.png)](assets/screenshots/10-autumn-marsh-pair.png)
+
+**Coastal arch**
+
+[![Rock arch and islands reflected in pink light: original above, FENB below](assets/screenshots/11-coastal-arch-pair.png)](assets/screenshots/11-coastal-arch-pair.png)
+
+</details>
 
 ## What FENB offers
 
@@ -53,133 +97,6 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 | **Profiles** | Four built-in profiles. Both high-end variants use WaterFX 2.0, ShadowFX and surface reflections. Mid-range reduces grass density, drawing distances and reflection resolution. Low-end uses FXAA and lighter water, with dense grass, SSAO and ShadowFX disabled. All four keep the lightning trail and native skate particles. Armor and weapon colors stay native unless customized manually. |
 | **In-game controls** | Grouped navigation and a dedicated settings pane in English, Russian, Spanish and Brazilian Portuguese. Inactive effect names stay readable, with status indicators, individual switches, numeric inputs and parameter resets. Small windows use a section dropdown. Tahoma typography, muted violet accents and the optional compact cursor are retained. FPS unlock and background activity stay together in the footer and remain independent between running clients. Processing preserves the game HUD. |
 | **Automatic updates** | Optional background downloads through flyff-modloader f2. The loader applies updates on the next launch and restores the previous DLL if the new one fails to load. FENB 2.1a adds the new keys to the existing INI when it starts. |
-
-## Effects in action
-
-In-game captures cropped to focus on each effect, without the HUD or minimap. Colors are unchanged from the captures. Click an image for the full-size crop.
-
-<details>
-<summary><strong>Color & weather — desaturated snowfall</strong></summary>
-
-Reduced saturation and the snow weather override give the town a monochrome winter look.
-
-![Town with reduced saturation and snow weather](assets/screenshots/effects/color-weather.png)
-
-</details>
-
-<details open>
-<summary><strong>Local lighting — off / on</strong></summary>
-
-The same lamppost with local lighting disabled and enabled. Look at the warm light on the benches and paving around its base.
-
-| Off | On |
-| :---: | :---: |
-| ![Local lighting off: dim benches and paving beneath the lamppost](assets/screenshots/effects/local-lighting-off.png) | ![Local lighting on: warm illumination on the benches and paving](assets/screenshots/effects/local-lighting-on.png) |
-
-</details>
-
-<details open>
-<summary><strong>Water reflections — three modes</strong></summary>
-
-The same stretch of river with **Sky Only**, **SSR Performance** and **SSR Quality**. Compare the bridge and tree reflections; screen-space reflections depend on visible scene content.
-
-| Sky Only | SSR Performance | SSR Quality |
-| :---: | :---: | :---: |
-| ![Sky Only: sky reflected in the river without screen-space scenery reflections](assets/screenshots/effects/reflection-sky-only.png) | ![SSR Performance: bridge and tree reflections in the river](assets/screenshots/effects/reflection-performance.png) | ![SSR Quality: bridge and tree reflections using the higher-quality mode](assets/screenshots/effects/reflection-quality.png) |
-
-</details>
-
-<details>
-<summary><strong>Water appearance — different settings</strong></summary>
-
-Three water configurations in the same scene, showing different surface color and reflection balance.
-
-| Variation 1 | Variation 2 | Variation 3 |
-| :---: | :---: | :---: |
-| ![Water variation 1: a brighter teal surface with scenery reflections](assets/screenshots/effects/water-variation-01.png) | ![Water variation 2: a bluer surface with scenery reflections](assets/screenshots/effects/water-variation-02.png) | ![Water variation 3: a darker blue surface with scenery reflections](assets/screenshots/effects/water-variation-03.png) |
-
-</details>
-
-## In-game comparisons
-
-**Original above, FENB below.** Each pair shows the same view without the game interface. Moving objects may differ between shots. Comparisons 04–11 use full-resolution captures from [FlyCam](docs/FLYCAM.md).
-
-<details>
-<summary><strong>01 — River</strong></summary>
-
-![River: original above, FENB below](assets/screenshots/01-riverbank-pair.png)
-
-</details>
-
-<details>
-<summary><strong>02 — Lake</strong></summary>
-
-![Lake: original above, FENB below](assets/screenshots/02-lake-pair.png)
-
-</details>
-
-<details>
-<summary><strong>03 — Town</strong></summary>
-
-![Town: original above, FENB below](assets/screenshots/03-town-pair.png)
-
-</details>
-
-<details>
-<summary><strong>04 — Palm oasis</strong></summary>
-
-![Palm trees reflected in an oasis: original above, FENB below](assets/screenshots/04-palm-oasis-pair.png)
-
-</details>
-
-<details>
-<summary><strong>05 — Sandstorm</strong></summary>
-
-![Blowing sand between desert boulders: original above, FENB below](assets/screenshots/05-sandstorm-pair.png)
-
-</details>
-
-<details open>
-<summary><strong>06 — Lagoon at sunset</strong></summary>
-
-![Sunset over a palm-lined lagoon: original above, FENB below](assets/screenshots/06-sunset-lagoon-pair.png)
-
-</details>
-
-<details>
-<summary><strong>07 — Village at night</strong></summary>
-
-![Lamplight and grass outside the village houses: original above, FENB below](assets/screenshots/07-village-at-night-pair.png)
-
-</details>
-
-<details>
-<summary><strong>08 — Town square</strong></summary>
-
-![Streetlights and players in the town square: original above, FENB below](assets/screenshots/08-town-square-pair.png)
-
-</details>
-
-<details>
-<summary><strong>09 — Red-roofed tower</strong></summary>
-
-![Long shadows on the paving in front of a red-roofed tower: original above, FENB below](assets/screenshots/09-red-roofed-tower-pair.png)
-
-</details>
-
-<details>
-<summary><strong>10 — Autumn marsh</strong></summary>
-
-![Autumn trees and tall grass at the water's edge: original above, FENB below](assets/screenshots/10-autumn-marsh-pair.png)
-
-</details>
-
-<details>
-<summary><strong>11 — Coastal arch</strong></summary>
-
-![Rock arch and islands reflected in pink light: original above, FENB below](assets/screenshots/11-coastal-arch-pair.png)
-
-</details>
 
 ## Installation
 
