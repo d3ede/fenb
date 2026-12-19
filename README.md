@@ -102,7 +102,7 @@ Three water configurations in the same scene, showing different surface color an
 
 ## In-game comparisons
 
-**Original above, FENB below.** Each pair uses the same crop, with the game interface removed. Captures were taken moments apart, so animated objects may differ.
+**Original above, FENB below.** Each pair shows the same view without the game interface. Moving objects may differ between shots. Comparisons 04–11 use full-resolution captures from [FlyCam](docs/FLYCAM.md).
 
 <details>
 <summary><strong>01 — River</strong></summary>
@@ -118,10 +118,66 @@ Three water configurations in the same scene, showing different surface color an
 
 </details>
 
-<details open>
+<details>
 <summary><strong>03 — Town</strong></summary>
 
 ![Town: original above, FENB below](assets/screenshots/03-town-pair.png)
+
+</details>
+
+<details>
+<summary><strong>04 — Palm oasis</strong></summary>
+
+![Palm trees reflected in an oasis: original above, FENB below](assets/screenshots/04-palm-oasis-pair.png)
+
+</details>
+
+<details>
+<summary><strong>05 — Sandstorm</strong></summary>
+
+![Blowing sand between desert boulders: original above, FENB below](assets/screenshots/05-sandstorm-pair.png)
+
+</details>
+
+<details open>
+<summary><strong>06 — Lagoon at sunset</strong></summary>
+
+![Sunset over a palm-lined lagoon: original above, FENB below](assets/screenshots/06-sunset-lagoon-pair.png)
+
+</details>
+
+<details>
+<summary><strong>07 — Village at night</strong></summary>
+
+![Lamplight and grass outside the village houses: original above, FENB below](assets/screenshots/07-village-at-night-pair.png)
+
+</details>
+
+<details>
+<summary><strong>08 — Town square</strong></summary>
+
+![Streetlights and players in the town square: original above, FENB below](assets/screenshots/08-town-square-pair.png)
+
+</details>
+
+<details>
+<summary><strong>09 — Red-roofed tower</strong></summary>
+
+![Long shadows on the paving in front of a red-roofed tower: original above, FENB below](assets/screenshots/09-red-roofed-tower-pair.png)
+
+</details>
+
+<details>
+<summary><strong>10 — Autumn marsh</strong></summary>
+
+![Autumn trees and tall grass at the water's edge: original above, FENB below](assets/screenshots/10-autumn-marsh-pair.png)
+
+</details>
+
+<details>
+<summary><strong>11 — Coastal arch</strong></summary>
+
+![Rock arch and islands reflected in pink light: original above, FENB below](assets/screenshots/11-coastal-arch-pair.png)
 
 </details>
 
