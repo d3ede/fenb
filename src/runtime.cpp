@@ -340,7 +340,7 @@ void Runtime::afterPresent(HRESULT result) {
     }
 }
 void Runtime::resetFrame(bool backbufferClear) {
-    fall_ = {};
+    desertHaze_ = false;
     const bool effectsEnabled = settings.enabled && !compare;
     const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
     const bool groundCoverEnabled = grassEnabled || (effectsEnabled && settings.snowDrifts);
@@ -357,8 +357,12 @@ void Runtime::resetFrame(bool backbufferClear) {
                               settings.surfaceStrength > 0;
     const bool coastalWater = effectsEnabled && settings.waterV2 && !settings.iceWater;
     const bool hasPlayer = (groundCoverEnabled || winterEnabled || flarisTreeStyle || planarPaving || coastalWater ||
-                            (effectsEnabled && settings.localLighting)) &&
+                            (effectsEnabled && (settings.localLighting || settings.replaces(Settings::Weather::Sand)))) &&
                            environment_.playerPosition(player, &worldKey);
+    // Madrigal terrain cells containing Bahara dunes. Location alone is not a weather signal.
+    baharaRegion_ = hasPlayer && uint32_t(worldKey) == 1 &&
+                    player[0] >= 9*512 && player[0] < 13*512 && player[2] >= 16*512 &&
+                    player[2] < (player[0] < 10*512 ? 18 : 19)*512;
     flaris_ = hasPlayer && TreeFX::inFlaris(worldKey, player[0], player[2]);
     trees_->beginFrame(!compare && TreeFX::enabled(settings, flaris_));
     season_->beginFrame(effectsEnabled && settings.flarisSummer && flaris_);
@@ -396,23 +400,34 @@ void Runtime::resetFrame(bool backbufferClear) {
     effectsSeen_ = settings.enabled;
     invalidateDrawState();
 }
-// Only replace actual submissions. A weather option alone never starts a storm.
-bool Runtime::replaceWeatherDraw() {
-    bool sand = settings.weatherSand && (drawFVF_ == 0x142 || drawFVF_ == 0x102);
-    if (!fall_.texture && !sand) return false;
+// Bahara usually renders its dust as terrain fog without a dedicated sand sprite.
+// Check the native terrain pass before material shaders change its render states.
+void Runtime::observeDesertHaze() {
+    if (desertHaze_ || !settings.replaces(Settings::Weather::Sand)) return;
+    DWORD fog = 0, color = 0;
+    if (FAILED(device_->GetRenderState(D3DRS_FOGENABLE, &fog)) || !fog ||
+        FAILED(device_->GetRenderState(D3DRS_FOGCOLOR, &color))) return;
+    const int r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
+    if (!(r > g && g > b && r - b >= 12)) return;
+    if (!baharaRegion_) {
+        // Also recognize the exact dune layers when player coordinates are unavailable.
+        Com<IDirect3DBaseTexture9> base;
+        if (FAILED(device_->GetTexture(0, base.out())) || !base.p || base->GetType() != D3DRTYPE_TEXTURE ||
+            !materials_->baharaSand(static_cast<IDirect3DTexture9 *>(base.p))) return;
+    }
+    desertHaze_ = true;
+    effects_->sceneFX().replaceWeather(settings, Settings::Weather::Sand, 1.f);
+}
+bool Runtime::replaceSandDraw() {
+    if (drawFVF_ != 0x142 && drawFVF_ != 0x102) return false;
     DWORD blend = 0, write = TRUE;
-    if (sand)
-        sand = SUCCEEDED(device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend)) && blend &&
-               SUCCEEDED(device_->GetRenderState(D3DRS_ZWRITEENABLE, &write)) && !write;
-    if (!fall_.texture && !sand) return false;
+    if (FAILED(device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend)) || !blend ||
+        FAILED(device_->GetRenderState(D3DRS_ZWRITEENABLE, &write)) || write) return false;
     Com<IDirect3DBaseTexture9> base;
     if (FAILED(device_->GetTexture(0, base.out())) || !base.p || base->GetType() != D3DRTYPE_TEXTURE)
         return false;
-    auto *texture = static_cast<IDirect3DTexture9 *>(base.p);
-    auto &scene = effects_->sceneFX();
-    if (texture == fall_.texture)
-        return scene.replaceWeather(settings, fall_.mode, fall_.intensity);
-    return sand && sfx_->sandTexture(texture) && scene.replaceWeather(settings, Settings::Weather::Sand, 1.f);
+    return sfx_->sandTexture(static_cast<IDirect3DTexture9 *>(base.p)) &&
+           effects_->sceneFX().replaceWeather(settings, Settings::Weather::Sand, 1.f);
 }
 bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle) {
     if (effects_->sceneFX().skyCovered()) return true;
@@ -433,9 +448,9 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundCover()&&!compare&&
        sceneBackbuffer_&&drawTarget_==sceneBackbuffer_)
         grass_->beforeTranslucency(settings,!inScene_);
-    if (!lost_ && sawWorld_ && !hudStarted_ && !compare && settings.weatherEnabled() &&
+    if (!lost_ && sawWorld_ && !hudStarted_ && !compare && settings.replaces(Settings::Weather::Sand) &&
         !vertexShaderActive_ && fvfKnown_ && (drawFVF_ & D3DFVF_POSITION_MASK) == D3DFVF_XYZ &&
-        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ && particle.primitives && replaceWeatherDraw()) {
+        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ && particle.primitives && replaceSandDraw()) {
         // Skipping a UP draw must still clear its bindings.
         if (particle.data) device_->SetStreamSource(0, nullptr, 0, 0);
         if (particle.indices) device_->SetIndices(nullptr);
@@ -702,7 +717,7 @@ bool Runtime::directMesh(SurfaceDraw geometry, bool &prop) {
     if (prop) return true;
     if (settings.materials || (flaris_ && (settings.winterGround || settings.winterProps))) {
         if (!read(MaterialTag,material)) return false;
-        if (flaris_ && (material>>8) && (settings.winterGround || settings.winterProps)) return false;
+        if (flaris_ && ((material>>8)&255) && (settings.winterGround || settings.winterProps)) return false;
     }
     const bool layer=scene.needsSurfaceLayer() && (settings.surfaceReflections || settings.puddles);
     const bool relief=settings.materials && settings.materialStrength>0 && (material&255);
@@ -711,6 +726,7 @@ bool Runtime::directMesh(SurfaceDraw geometry, bool &prop) {
         if (FAILED(device_->GetTransform(D3DTS_WORLD,&model)) || FAILED(device_->GetTransform(D3DTS_VIEW,&view)) ||
             !scene.outsideSurface(settings,geometry,model,view)) return false;
     }
+    observeDesertHaze();
     if (settings.trackParticles()) sfx_->observe();
     return true;
 #endif
@@ -777,8 +793,16 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
         }
         if (settings.enabled && settings.trackParticles() && !compare && !vertexShaderActive_)
             sfx_->observe();
-        if (settings.enabled && !compare && !vertexShaderActive_)
-            effects_->sceneFX().observe(settings);
+        auto &scene = effects_->sceneFX();
+        if (settings.enabled && !compare && !vertexShaderActive_ && !scene.observedCamera()) {
+            scene.observe(settings);
+            if (scene.observedCamera() && settings.weatherFX && (settings.weatherRain || settings.weatherSnow)) {
+                const auto fall = environment_.precipitation(settings, scene.weatherReady());
+                scene.replaceWeather(settings, fall.mode, fall.intensity);
+            }
+        }
+        if (!compare && !vertexShaderActive_ && drawFVF_ == 0x212 && scene.observedCamera())
+            observeDesertHaze();
         DWORD position = drawFVF_ & D3DFVF_POSITION_MASK;
         if (!sawWorld_ && (vertexShaderActive_ || position == D3DFVF_XYZ ||
                           (position >= D3DFVF_XYZB1 && position <= D3DFVF_XYZB5))) {
@@ -791,8 +815,6 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
                 SUCCEEDED(device_->GetTransform(D3DTS_PROJECTION, &projection)) &&
                 std::abs(projection._34 - 1) < .001f && std::abs(projection._44) < .001f) {
                 sawWorld_ = true;
-                if (!compare && settings.weatherEnabled() && (settings.weatherRain || settings.weatherSnow))
-                    fall_ = environment_.precipitation(settings);
             }
         }
         return;

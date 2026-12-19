@@ -38,9 +38,7 @@ struct Binding {
         return application && entry && render && clock && sky && weatherOption && player && initFall;
     }
 };
-// Borrowed only for identity checks during the current world draw.
 struct Precipitation {
-    IDirect3DTexture9 *texture = nullptr;
     Settings::Weather mode = Settings::Weather::None;
     float intensity = 0;
 };
@@ -62,6 +60,8 @@ class FrameScope {
   public:
     FrameScope(const Binding &, FrameState &, const Settings &, ULONGLONG now);
     ~FrameScope();
+    Precipitation precipitation(const Settings &, bool ready);
+    bool hidingRain() const { return hiddenCount_ && fall_.mode == Settings::Weather::Rain; }
     FrameScope(const FrameScope &) = delete;
     FrameScope &operator=(const FrameScope &) = delete;
 
@@ -71,6 +71,8 @@ class FrameScope {
     FrameState &state_;
     std::array<int, 5> clock_{};
     bool time_ = false, weather_ = false;
+    Precipitation fall_{};
+    int hiddenCount_ = 0;
     int mode_ = 0, count_ = 0, option_ = 0;
     IDirect3DTexture9 *texture_ = nullptr;
 };
@@ -84,7 +86,7 @@ class Environment {
     void reset();
     float minutes(const Settings &) const;
     float skyMinutes(const Settings &) const;
-    environment_detail::Precipitation precipitation(const Settings &) const;
+    environment_detail::Precipitation precipitation(const Settings &, bool ready) const;
     float rainIntensity(const Settings &) const;
     bool playerPosition(float (&position)[3],uint64_t *worldKey=nullptr) const;
 };

@@ -104,12 +104,13 @@ class MaterialFX {
         while(lo<hi){size_t mid=(lo+hi)/2;if(memcmp(MaterialIdentities[mid].hash,digest,32)<0)lo=mid+1;else hi=mid;}
         if(lo<std::size(MaterialIdentities)&&!memcmp(MaterialIdentities[lo].hash,digest,32)){
             const auto &identity=MaterialIdentities[lo];
-            kind=identity.kind|(unsigned(identity.winter)<<8);
+            kind=identity.kind|(unsigned(identity.winter)<<8)|(identity.bahara ? BaharaSand : 0);
         }
         texture->SetPrivateData(MaterialTag,&kind,sizeof(kind),0);
         return kind;
     }
 public:
+    bool baharaSand(IDirect3DTexture9 *texture) { return (classify(texture)&BaharaSand)!=0; }
     explicit MaterialFX(IDirect3DDevice9 *d):device_(d){}
     ~MaterialFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
     void invalidate(){end();ps_.out();barkPs_.out();snowPs_.out();winterPs_.out();detail_.out();detailFailed_=false;}
@@ -125,7 +126,7 @@ public:
         auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
         const unsigned material=classify(texture);
         const unsigned kind=std::min(material&255,7u);
-        const auto winter=WinterSurface(material>>8);
+        const auto winter=WinterSurface((material>>8)&255);
         const bool floor=winter==WinterSurface::Ground||winter==WinterSurface::Paving;
         const bool snow=winterEnabled&&winter>WinterSurface::None&&winter<=WinterSurface::Hedge&&
                         (floor?s.winterGround:s.winterProps);

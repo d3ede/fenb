@@ -169,14 +169,28 @@ int main() {
         CHECK(!memcmp(&clock, &savedClock, sizeof(clock)) && !initializations && !option);
     }
     s.weatherFX = true;
-    CHECK(!CurrentFall(binding, s).texture);
+    CHECK(CurrentFall(binding, s).mode == Settings::Weather::None);
     option = 1;
-    CHECK(CurrentFall(binding, s).mode == Settings::Weather::Snow && CurrentFall(binding, s).texture == gameTexture);
+    CHECK(CurrentFall(binding, s).mode == Settings::Weather::Snow);
+    // Native precipitation can be submitted without the sky's texture at stage zero.
+    texture = nullptr;
+    for (auto type : {Settings::Weather::Rain, Settings::Weather::Snow}) {
+        mode = type == Settings::Weather::Rain ? 2 : 3;
+        {
+            FrameScope scope(binding, frame, s, 1100);
+            CHECK(scope.precipitation(s, false).mode == type && count == 400);
+            CHECK(scope.precipitation(s, true).mode == type && count == 0);
+            CHECK(scope.precipitation(s, true).intensity == 1 && count == 0);
+            CHECK(scope.hidingRain() == (type == Settings::Weather::Rain));
+        }
+        CHECK(count == 400 && !texture && option);
+    }
+    texture = gameTexture;
     s.weatherSnow = false;
-    CHECK(!CurrentFall(binding, s).texture);
+    CHECK(CurrentFall(binding, s).mode == Settings::Weather::None);
     s.weatherSnow = true;
     count = 0;
-    CHECK(!CurrentFall(binding, s).texture);
+    CHECK(CurrentFall(binding, s).mode == Settings::Weather::None);
     count = 400;
     option = 0;
     s.timeOverride = s.weatherOverride = true;
@@ -189,7 +203,7 @@ int main() {
         CHECK(initialized && initializations == 1 && mode == 2 && count == 100 && option == 1);
         CHECK(texture && texture != gameTexture);
         const auto fall = CurrentFall(binding, s);
-        CHECK(fall.texture == texture && fall.mode == Settings::Weather::Rain && fall.intensity == .25f);
+        CHECK(fall.mode == Settings::Weather::Rain && fall.intensity == .25f);
     }
     CHECK(!memcmp(&clock, &savedClock, sizeof(clock)));
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c) && !option);
@@ -206,6 +220,8 @@ int main() {
         FrameScope scope(binding, frame, s, 2032);
         CHECK(clock.hour == 6 && clock.minute == 30 && mode == 3 && count == 300);
         CHECK(initializations == 2);
+        const auto snow = scope.precipitation(s, true);
+        CHECK(snow.mode == Settings::Weather::Snow && snow.intensity == .75f && count == 0);
     }
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c));
     // A failed native asset load must leave the game visible, with its original texture alive.
@@ -214,6 +230,8 @@ int main() {
     {
         FrameScope scope(binding, frame, s, 2040);
         CHECK(mode == 3 && count == 400 && texture == gameTexture && !option);
+        const auto rain = scope.precipitation(s, true);
+        CHECK(rain.mode == Settings::Weather::Rain && rain.intensity == .75f && count == 0);
     }
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c));
     failTexture = false;
@@ -231,6 +249,8 @@ int main() {
             s.snowOvercast=overcast;
             FrameScope scope(binding,frame,s,2050);
             CHECK(mode==(weather==1?2:3)&&count==100);
+            const auto fall = scope.precipitation(s, true);
+            CHECK(int(fall.mode) == weather && fall.intensity == .25f && count == 0);
         }
     }
     s.enabled = false;

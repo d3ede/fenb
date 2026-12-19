@@ -331,6 +331,7 @@ class SceneFX {
         if (hash_)
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
+    bool weatherReady() const { return weatherReady_; }
     bool weatherSeen() const { return weatherSeen_; }
     bool replaceWeather(const Settings &, Settings::Weather, float intensity);
     void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,

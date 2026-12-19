@@ -48,6 +48,7 @@ struct Shared {
     std::map<const Environment *, Settings> owners;
     bool installed = false;
     bool rendering = false;
+    environment_detail::FrameScope *activeFrame = nullptr;
 };
 Shared &State() {
     static Shared state;
@@ -77,12 +78,14 @@ HRESULT __fastcall RenderHook(void *application, void *) {
             // Snapshot settings: the panel can edit them during this very Render call.
             const auto settings = state.owners.begin()->second;
             scope.emplace(state.binding, state.frame, settings, GetTickCount64());
+            state.activeFrame = &*scope;
         }
     }
     // No environment lock across game code: device recovery can lock Runtime before calling us.
     HRESULT result = original(application);
     if (scope) {
         std::lock_guard lock(state.mutex);
+        state.activeFrame = nullptr;
         scope.reset();
         if (state.owners.empty())
             state.frame.reset();
@@ -204,6 +207,12 @@ environment_detail::FrameScope::FrameScope(const Binding &binding, FrameState &s
         read != sizeof(center) || !std::isfinite(center[0]) || !std::isfinite(center[1]) ||
         !std::isfinite(center[2]))
         return;
+    // World already chose the local precipitation. WeatherFX can draw that selection
+    // even if the native sprite load fails or the renderer supplies no texture.
+    const auto selected = s.weatherType == 1 ? Settings::Weather::Rain :
+                          s.weatherType == 2 ? Settings::Weather::Snow : Settings::Weather::None;
+    if (s.replaces(selected))
+        fall_ = {selected, std::clamp(s.weatherIntensity / 100.f, 0.f, 1.f)};
     // Never change COM ownership or game particle history outside the render scope.
     mode_ = Field<int>(b_.sky, Mode);
     count_ = Field<int>(b_.sky, Count);
@@ -265,6 +274,7 @@ void environment_detail::FrameScope::restoreWeather() {
     }
 }
 environment_detail::FrameScope::~FrameScope() {
+    if (hiddenCount_) Field<int>(b_.sky, Count) = hiddenCount_;
     restoreWeather();
     if (time_)
         memcpy(&b_.clock->fixed, clock_.data(), sizeof(clock_));
@@ -287,7 +297,9 @@ void Environment::update(const Settings &settings, bool compare) {
     // The native clock is a separate control, including in engine builds and comparison mode.
     Settings effective = settings;
     effective.weatherOverride = effective.weatherOverride && settings.enabled && !compare;
-    if (effective.timeOverride || effective.weatherOverride) {
+    effective.weatherFX = effective.weatherFX && !compare;
+    if (effective.timeOverride || effective.weatherOverride ||
+        effective.replaces(Settings::Weather::Rain) || effective.replaces(Settings::Weather::Snow)) {
         s.owners[this] = effective;
         if (!s.installed) {
             fallback = s.binding.render;
@@ -310,22 +322,34 @@ environment_detail::Precipitation environment_detail::CurrentFall(const Binding 
         return {};
     int mode = Field<int>(b.sky, Mode), count = Field<int>(b.sky, Count);
     auto type = mode == 2 ? Settings::Weather::Rain : mode == 3 ? Settings::Weather::Snow : Settings::Weather::None;
-    auto *texture = Field<IDirect3DTexture9 *>(b.sky, Texture);
-    if (!texture || count <= 0 || !s.replaces(type))
+    if (count <= 0 || !s.replaces(type))
         return {};
     float amount = s.weatherOverride && s.weatherType == int(type) ? s.weatherIntensity / 100.f : count / 400.f;
-    return {texture, type, std::clamp(amount, 0.f, 1.f)};
+    return {type, std::clamp(amount, 0.f, 1.f)};
 }
-environment_detail::Precipitation Environment::precipitation(const Settings &settings) const {
+environment_detail::Precipitation environment_detail::FrameScope::precipitation(const Settings &s, bool ready) {
+    // The client can draw precipitation without binding the sky's texture. Suppress only
+    // the native particles for this Render call, once the depth pass is operational.
+    if (fall_.mode == Settings::Weather::None && !s.weatherOverride) fall_ = CurrentFall(b_, s);
+    if (!s.replaces(fall_.mode) || !(fall_.intensity > 0)) return {};
+    if (ready && !hiddenCount_ && Field<int>(b_.sky, Count) > 0) {
+        hiddenCount_ = Field<int>(b_.sky, Count);
+        Field<int>(b_.sky, Count) = 0;
+    }
+    return fall_;
+}
+environment_detail::Precipitation Environment::precipitation(const Settings &settings, bool ready) const {
     auto &s = State();
     std::lock_guard lock(s.mutex);
-    return environment_detail::CurrentFall(s.binding, settings);
+    if (!s.activeFrame || s.owners.empty() || s.owners.begin()->first != this) return {};
+    return s.activeFrame->precipitation(settings, ready);
 }
 float Environment::rainIntensity(const Settings &settings) const {
     if (settings.weatherOverride)
         return settings.weatherType == 1 ? std::clamp(settings.weatherIntensity/100.f,0.f,1.f) : 0.f;
     auto &s = State();
     std::lock_guard lock(s.mutex);
+    if (s.activeFrame && s.activeFrame->hidingRain()) return 1.f;
     return s.binding && *s.binding.player && *s.binding.weatherOption &&
            Field<int>(s.binding.sky,Mode) == 2 && Field<int>(s.binding.sky,Count) > 0 ? 1.f : 0.f;
 }

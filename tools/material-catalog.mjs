@@ -23,6 +23,10 @@ for (const item of [...materials, ...winter]) {
   const field = item.winter ? 'winter' : 'kind', value = item[field];
   add(item.decodedHash, field, value);
   if (item.uploadHash) add(item.uploadHash, field, value);
+  if (/^World\/Texture\/Bahara_Sand01_0[123]\.dds$/i.test(item.file)) {
+    identities.get(item.decodedHash).bahara = true;
+    if (item.uploadHash) identities.get(item.uploadHash).bahara = true;
+  }
   if (!root) continue;
   const b = fs.readFileSync(path.join(root, item.file));
   if (hash(b) !== item.sourceHash) throw Error('Changed source asset: ' + item.file);
@@ -35,8 +39,8 @@ for (const item of [...materials, ...winter]) {
       throw Error('Changed upload identity: ' + item.file);
   }
 }
-let out = '#pragma once\nstruct MaterialIdentity { unsigned char hash[32]; unsigned kind; WinterSurface winter; };\ninline constexpr MaterialIdentity MaterialIdentities[] = {\n';
-for (const [digest, {kind, winter}] of [...identities].sort((a,b) => a[0].localeCompare(b[0])))
-  out += '{{' + digest.match(/../g).map(v => '0x'+v).join(',') + '},' + kind + ',WinterSurface::' + winter + '},\n';
+let out = '#pragma once\nstruct MaterialIdentity { unsigned char hash[32]; unsigned kind; WinterSurface winter; bool bahara = false; };\ninline constexpr MaterialIdentity MaterialIdentities[] = {\n';
+for (const [digest, {kind, winter, bahara}] of [...identities].sort((a,b) => a[0].localeCompare(b[0])))
+  out += '{{' + digest.match(/../g).map(v => '0x'+v).join(',') + '},' + kind + ',WinterSurface::' + winter + (bahara ? ',true' : '') + '},\n';
 fs.writeFileSync('src/generated/material_catalog.hpp', out + '};\n');
 console.log('Generated ' + identities.size + ' exact material identities');

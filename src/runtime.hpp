@@ -254,8 +254,9 @@ class Runtime {
     std::unique_ptr<skate_particles::Renderer> skateParticles_;
     FpsLimiter fpsLimiter_;
     Environment environment_;
-    environment_detail::Precipitation fall_;
-    bool replaceWeatherDraw();
+    bool desertHaze_ = false, baharaRegion_ = false;
+    void observeDesertHaze();
+    bool replaceSandDraw();
     Optimization optimization_;
     PresentationReload presentation_;
 #ifdef FENB_DIAGNOSTICS

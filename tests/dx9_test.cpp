@@ -16,6 +16,7 @@
 namespace {
 int failures=0;
 bool previewSand=false;
+DWORD previewTerrain=0, previewFog=0;
 bool Check(bool ok,const char* name) { printf("%s: %s\n",ok?"PASS":"FAIL",name); if(!ok)++failures; return ok; }
 LRESULT CALLBACK Wnd(HWND h,UINT m,WPARAM w,LPARAM l) {
     if(m==WM_CLOSE){DestroyWindow(h);return 0;}
@@ -99,6 +100,20 @@ bool ParticleFrame(IDirect3DDevice9 *d, bool visible, DWORD background=0xff1a345
     struct V {float x,y,z;DWORD color;};
     V marker[]={{3,3,1,0xffffffff},{4,3,1,0xffffffff},{3,4,1,0xffffffff}};
     bool ok=SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,marker,sizeof(V)));
+    if (previewTerrain) {
+        // Terrain fog only, with no tagged sand emitter in the scene.
+        struct Ground {float x,y,z,nx,ny,nz,u,v,s,t;};
+        Ground ground[]={{3,3,1},{4,3,1},{3,4,1}};
+        ok &= SUCCEEDED(art->SetPrivateData(MaterialTag,&previewTerrain,sizeof(previewTerrain),0));
+        d->SetTexture(0,art);
+        d->SetFVF(0x212);
+        d->SetRenderState(D3DRS_FOGENABLE,previewFog!=0);
+        d->SetRenderState(D3DRS_FOGVERTEXMODE,D3DFOG_LINEAR);
+        d->SetRenderState(D3DRS_FOGCOLOR,previewFog);
+        ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,ground,sizeof(Ground)));
+        d->SetRenderState(D3DRS_FOGENABLE,FALSE);
+        d->SetRenderState(D3DRS_FOGVERTEXMODE,D3DFOG_NONE);
+    }
     if (visible) {
         d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
         d->SetTexture(0,art);
@@ -410,6 +425,24 @@ int main(int argc,char** argv) {
             previewSand=false;
             Check(ParticleFrame(dev,true) && Sample(dev,back,125,344)==0x1a3456,
                   "leave other particles and clear skies alone");
+            previewTerrain=4;
+            previewFog=0xffdabf9e;
+            Check(ParticleFrame(dev,true) && Sample(dev,back,125,344)==0x1a3456,
+                  "ignore warm fog over ordinary beach sand");
+            previewTerrain=4|BaharaSand;
+            previewFog=0;
+            Check(ParticleFrame(dev,true) && Sample(dev,back,125,344)==0x1a3456,
+                  "do not start a storm from terrain alone");
+            previewFog=0xffaaccdd;
+            Check(ParticleFrame(dev,true) && Sample(dev,back,125,344)==0x1a3456,
+                  "ignore cool fog over dunes");
+            previewFog=0xffdabf9e;
+            Check(ParticleFrame(dev,true) && ParticleFrame(dev,true),"draw desert haze without a sprite");
+            sky=Sample(dev,back,125,344);
+            Check((sky>>16)>(sky&255) && Sample(dev,back,10,10)==0x22cc77,
+                  "replace Bahara haze and preserve HUD");
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-haze.png"),"save haze preview");
         }
         Drop(back.p);Drop(dev.p);saved.save(config);
         return failures?1:0;
