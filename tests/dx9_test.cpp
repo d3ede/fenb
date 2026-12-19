@@ -7,6 +7,7 @@
 #include "refinement_preview.hpp"
 #include "skate_preview.hpp"
 #include "particle_buffer.hpp"
+#include "scene_tags.hpp"
 #include "gdiplus_compat.hpp"
 #include <cstdio>
 #include <cstring>
@@ -113,6 +114,14 @@ bool ParticleFrame(IDirect3DDevice9 *d, bool visible) {
             Q q[]={{x-.5f,.8f,1,c,0,0},{x+.5f,.8f,1,c,1,0},{x-.5f,-.8f,1,c,0,1},{x+.5f,-.8f,1,c,1,1}};
             ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Q)));
         }
+        // Same geometry and blend as the skills, but the center ring is an
+        // elemental weapon ribbon. It must keep the world's normal grading.
+        DWORD ribbon=9;
+        ok &= SUCCEEDED(art->SetPrivateData(SfxTag,&ribbon,sizeof(ribbon),0));
+        const DWORD cyan=0xff12ecff;
+        Q gear[]={{-.2f,.32f,1,cyan,0,0},{.2f,.32f,1,cyan,1,0},
+                  {-.2f,-.32f,1,cyan,0,1},{.2f,-.32f,1,cyan,1,1}};
+        ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,gear,sizeof(Q)));
     }
     d->SetTexture(0,nullptr);
     d->SetRenderState(D3DRS_ZENABLE,FALSE);
@@ -379,7 +388,9 @@ int main(int argc,char** argv) {
             auto gray=[](DWORD c){return c && (c>>16)==(c&255) && ((c>>8)&255)==(c&255);};
             const DWORD hot=Sample(dev,back,270,200),cold=Sample(dev,back,590,200);
             Check((hot>>16)>(hot&255)+100 && (cold&255)>(cold>>16)+100,"retain gold and blue through grading and SMAA");
-            Check(gray(Sample(dev,back,320,200)),"keep world grading outside particles");
+            const DWORD gear=Sample(dev,back,320,156),world=Sample(dev,back,320,80);
+            Check(gray(world),"keep world grading outside particles");
+            Check(gray(gear) && (gear&255)>(world&255)+40,"keep elemental weapon glow in the graded world beside skills");
             Check(Sample(dev,back,10,10)==0x22cc77,"keep HUD outside particle resolve");
             Check(ParticleFrame(dev,false) && gray(Sample(dev,back,270,200)),"clear particle coverage on a new world");
         }

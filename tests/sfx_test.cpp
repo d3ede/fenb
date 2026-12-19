@@ -1,4 +1,5 @@
 #include "sfx.hpp"
+#include "generated/flycam_effects.hpp"
 #include <cstdio>
 #include <array>
 #include <cwchar>
@@ -114,6 +115,15 @@ unsigned Difference(const std::vector<DWORD> &a, const std::vector<DWORD> &b, in
 } // namespace
 int main(int argc, char **argv) {
     const bool benchmark = argc > 1 && !strcmp(argv[1], "--benchmark");
+    // The camera catalog covers all compressed weapon layers, including
+    // marks that have no particle shader entry of their own.
+    for (const auto &layer : FlyCamEffects) {
+        const auto *entry=std::lower_bound(std::begin(SfxIdentities),std::end(SfxIdentities),layer.hash,
+            [](const SfxIdentity &s,const BYTE *hash){return memcmp(s.hash,hash,32)<0;});
+        CHECK(entry!=std::end(SfxIdentities) && !memcmp(entry->hash,layer.hash,32));
+        if (layer.shared) CHECK(!(entry->kind & SfxWeaponLayer));
+        else CHECK((entry->kind & SfxWeaponLayer) || (entry->kind>=8 && entry->kind<=10));
+    }
     WNDCLASSW wc{};
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -244,6 +254,58 @@ int main(int argc, char **argv) {
         occlude=true;
         for (bool style : {false,true}) {
             settings.sfx=style;
+            // Compare with the original equipment path, including non-neutral
+            // styling. Neither an MRT nor an MSAA replay should cover gear.
+            settings.sfxIntensity=1.2f;
+            settings.sfxSaturation=1.12f;
+            for (DWORD layer : {9u,10u,SfxWeaponLayer|1u,SfxWeaponLayer|2u,SfxWeaponLayer}) {
+                CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&layer,sizeof(layer),0)));
+                std::vector<DWORD> expected;
+                for (bool adaptive : {false,true}) {
+                    sfx.beginFrame(true);
+                    background();
+                    setup();
+                    d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+                    sfx.observe();
+                    d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+                    CHECK(SUCCEEDED(d->BeginScene()));
+                    CHECK(sfx.begin(settings,false,true,{},nullptr,false,adaptive?mainTarget.p:nullptr,&call)
+                          == (style && layer!=SfxWeaponLayer));
+                    CHECK(SUCCEEDED(submit()));
+                    sfx.end(true);
+                    CHECK(SUCCEEDED(d->EndScene()) && !sfx.coverage());
+                    if (!adaptive) expected=Read(d);
+                    else CHECK(Difference(expected,Read(d),0)==0);
+                }
+            }
+            // A mixed weapon shares some layers with skills. Confirm the
+            // weapon inside one render scope and reuse the art in a new one.
+            sfx.beginFrame(true);
+            background();
+            setup();
+            d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+            sfx.observe();
+            d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+            CHECK(SUCCEEDED(d->BeginScene()));
+            int weapon=0,spell=0;
+            auto layerDraw=[&](DWORD layer) {
+                CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&layer,sizeof(layer),0)));
+                sfx.begin(settings,false,true,{},nullptr,false,mainTarget,&call);
+                CHECK(SUCCEEDED(submit()));
+                sfx.end(true);
+                return 0;
+            };
+            {
+                native_refinement::Scope scope(&weapon);
+                CHECK(layerDraw(SfxWeaponLayer|2u)==0 && layerDraw(1)==0);
+                CHECK(!sfx.coverage());
+            }
+            {
+                native_refinement::Scope scope(&spell);
+                CHECK(layerDraw(1)==0);
+            }
+            CHECK(SUCCEEDED(d->EndScene()) && sfx.coverage());
+            CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&tag,sizeof(tag),0)));
             sfx.beginFrame(true);
             background();
             setup();
@@ -290,7 +352,7 @@ int main(int argc, char **argv) {
         CHECK(!sfx.bytes());
         settings=original;
         occlude=false;
-        puts("Particle coverage: native and styled depth, state restoration and frame lifetime PASS");
+        puts("Particle coverage: elemental weapon parity, native and styled depth, state restoration and frame lifetime PASS");
     }
     auto render = [&](bool enhance, bool canSnapshot = true) {
         sfx.beginFrame(settings.sfx);

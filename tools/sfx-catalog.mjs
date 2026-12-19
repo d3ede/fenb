@@ -1,5 +1,6 @@
 // Exact material identities only; no client textures or geometry are embedded.
 import fs from 'node:fs';import crypto from 'node:crypto';import path from 'node:path';
+import {elementalLayers} from './elemental-layers.mjs';
 const root=process.argv[2];if(!root)throw Error('Usage: node tools/sfx-catalog.mjs <client directory>');
 // Bright BC1 endpoints give a stable hue across the animated glow frames.
 // Store only a tint and the upper-tier tag, never the source pixels.
@@ -29,6 +30,10 @@ const arcane = new Set([
 for(const name of ['fire','blue','green','ground','yellow'])
  arcane.add('fly_weapon_two_fx_'+name+'_color_sec.dds');
 const identities=new Map();
+const {gear,other,entries}=elementalLayers(path.join(root,'SFX'));
+// A single upload can have multiple names. Any use outside weapon effects
+// keeps that upload eligible for skill processing, including decoded copies.
+const shared=new Set();
 for(const item of JSON.parse(fs.readFileSync(new URL('./sfx-materials.json',import.meta.url),'utf8'))) {
  // Only the neutral refinement layers take the weapon color override.
  // Colored weapon auras (10) keep the aura shader, ribbons (9) the particle shader.
@@ -40,14 +45,26 @@ for(const item of JSON.parse(fs.readFileSync(new URL('./sfx-materials.json',impo
  const b=fs.readFileSync(path.join(root,item.file));
  if(crypto.createHash('sha256').update(b).digest('hex')!==item.rawHash)throw Error('Changed source asset: '+item.file);
  const tag=kind>=7?kind+', 0x'+glow(b,item.file).toString(16):kind;
- identities.set(item.sha256,tag);
+ function identify(hash) {
+  identities.set(hash,tag);
+  if(other.has(name))shared.add(hash);
+  if(gear.has(name)&&!entries.has(hash))entries.set(hash,false);
+ }
+ identify(item.sha256);
  if(b.toString('ascii',0,4)==='DDS '){
   const w=b.readUInt32LE(16),h=b.readUInt32LE(12),four=b.toString('ascii',84,88);
   const count=four==='DXT1'?Math.ceil(w/4)*Math.ceil(h/4)*8:/DXT[35]/.test(four)?Math.ceil(w/4)*Math.ceil(h/4)*16:w*h*b.readUInt32LE(88)/8;
-  if(count>0&&128+count<=b.length)identities.set(crypto.createHash('sha256').update(b.subarray(128,128+count)).digest('hex'),tag);
+  if(count>0&&128+count<=b.length)identify(crypto.createHash('sha256').update(b.subarray(128,128+count)).digest('hex'));
  }
 }
-let out='#pragma once\nstruct SfxIdentity { unsigned char hash[32]; unsigned kind; unsigned glow=0; };\ninline constexpr SfxIdentity SfxIdentities[] = {\n';
+// Keep the ordinary shader and light classification. Some exclusive marks
+// have no styling entry and must stay native even on the additive fallback.
+for(const [hash,mixed] of entries) {
+ if(mixed||shared.has(hash))continue;
+ const tag=identities.get(hash);
+ if(tag===1||tag===2||tag===undefined)identities.set(hash,'SfxWeaponLayer | '+(tag??0));
+}
+let out='#pragma once\ninline constexpr unsigned SfxWeaponLayer = 0x100u;\nstruct SfxIdentity { unsigned char hash[32]; unsigned kind; unsigned glow=0; };\ninline constexpr SfxIdentity SfxIdentities[] = {\n';
 for(const [hash,kind] of [...identities].sort((a,b)=>a[0].localeCompare(b[0])))
  out+='{ {'+hash.match(/../g).map(x=>'0x'+x).join(',')+'}, '+kind+' },\n';
 fs.writeFileSync('src/generated/sfx_catalog.hpp',out+'};\n');

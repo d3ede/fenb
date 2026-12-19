@@ -244,6 +244,7 @@ class SfxFX {
         float c[11][4];
         unsigned material;
         bool lights;
+        bool dedicated, weaponLayer;
         IDirect3DTexture9 *texture=nullptr; // bound at stage 0 until the next proxy boundary
     } fan_{};
     Com<IDirect3DVertexBuffer9> savedFan_, gpuFan_;
@@ -526,9 +527,18 @@ class SfxFX {
         Com<IDirect3DBaseTexture9> base;
         if(FAILED(device_->GetTexture(0,base.out()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE)return false;
         auto *texture=static_cast<IDirect3DTexture9 *>(base.p);
-        const unsigned material=classify(texture);
+        const unsigned tagged=classify(texture);
+        const unsigned material=tagged & ~SfxWeaponLayer;
+        // Elemental ribbons (9) borrow shader 1, as do several weapon-only
+        // layers. Keep their normal world grading and original style gains.
+        const bool dedicated=(tagged & SfxWeaponLayer) || material==9;
+        // Mixed elements can also emit ordinary skill art. Only carry this
+        // decision through the current model, never to the next spell.
+        auto *model=native_refinement::current;
+        if (model && dedicated) model->elementalWeapon=true;
+        const bool weaponLayer=dedicated || (model && model->elementalWeapon);
         unsigned kind=material == 9 ? 1 : material == 10 ? 8 : material;
-        if(!protect && (!kind||(!s.sfx&&kind!=3)))return false;
+        if((!protect || weaponLayer) && (!kind||(!s.sfx&&kind!=3)))return false;
         inputState.GetRenderState(D3DRS_ZENABLE, &z);
         inputState.GetRenderState(D3DRS_SRCBLEND, &src);
         inputState.GetRenderState(D3DRS_DESTBLEND, &dst);
@@ -605,7 +615,8 @@ class SfxFX {
             kind = 1;
         // A new skill can have uncatalogued art. Only accept the native
         // depth-tested additive world pipeline, never generic alpha geometry.
-        const bool particle=protect && !wake && z && (kind==1 || kind==2 || (!kind && dst==D3DBLEND_ONE));
+        const bool particle=protect && !weaponLayer && !wake && z &&
+                            (kind==1 || kind==2 || (!kind && dst==D3DBLEND_ONE));
         if (!kind || (!wake && !s.sfx && !particle)) {
             if (particle && coverage_.available(worldTarget))
                 coverage_.replay(worldTarget,*submit);
@@ -787,6 +798,8 @@ class SfxFX {
             if (!light || (SUCCEEDED(texture->GetPrivateData(EmitterTag,&tag,&size)) && size==sizeof(tag) && !(tag&1))) {
                 fan_.view=view;
                 fan_.projection=projection;
+                fan_.dedicated=dedicated;
+                fan_.weaponLayer=weaponLayer;
                 if (refinement && savedFan_.p && operations[0]==D3DTOP_SELECTARG1 &&
                     operations[1]==D3DTA_TEXTURE && operations[3]==D3DTOP_MODULATE &&
                     operations[4]==D3DTA_TEXTURE && operations[5]==D3DTA_TFACTOR)
@@ -831,7 +844,15 @@ class SfxFX {
             if(betweenTrails_){
                 if(!context->model || context->consumer || context->finish || trailContext_)return false;
             }else if(trailContext_!=context)return false;
-        } else if (native_refinement::current && fan_.material!=1 && fan_.material!=2) return false;
+        } else {
+            auto *model=native_refinement::current;
+            if (model && fan_.material!=1 && fan_.material!=2) return false;
+            // A new model must classify its own first weapon layer even
+            // when the previous model left the same texture bound.
+            if (fan_.dedicated) {
+                if (model) model->elementalWeapon=true;
+            } else if (fan_.weaponLayer != (model && model->elementalWeapon)) return false;
+        }
         D3DMATRIX world{};
         DWORD factor=0;
         if (matrix) world=*matrix;
