@@ -19,6 +19,7 @@ struct Runtime {
     bool suspended=false,wheelZoom=false,ending=false,recenter=false,hardwareCursor=false;
     unsigned cursorHides=0,elementFrames=0;
     bool panel=false,panelChord=false;
+    bool screenshotRequested=false;
     bool syncPanel();
     void hideCursor();
     void releaseInput();

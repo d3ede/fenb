@@ -17,8 +17,11 @@ Start in the world with the character idle and the game window focused.
 | V | Toggle cinematic easing for movement and rotation |
 | H | Toggle a clean frame, including the FlyCam indicator |
 | J | Toggle the local character and recognized linked effects |
+| F2 | Save a PNG screenshot to the game's `Capture` folder with a `FlyCam_` filename |
 
 Hold the same modifier for the wheel and the middle-click reset. Ctrl only controls descent. Pause and Print Screen remain available to system screenshot tools. The white indicator appears briefly after a change. A filled circle marks an active toggle. Switching windows, minimizing the game or resetting the graphics device pauses movement. Focus the game again to resume at the same angle with the same settings. Changing player or world ends the flight.
+
+F2 works during flight while the game has focus and the FENB panel is closed. It saves the full-resolution frame before the FlyCam indicator is drawn. H determines whether the game HUD appears in the image. Files use names such as `FlyCam_20261217_223000_123_000.png`; existing screenshots are never replaced. The folder is resolved beside the game executable, independently of the launcher's working directory. Holding F2 saves one image per press.
 
 Shift + Enter opens the FENB panel during flight. While it is open the pointer controls the panel and the camera stays still. Closing it resumes flight at the same angle.
 

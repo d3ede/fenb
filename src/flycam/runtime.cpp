@@ -1,5 +1,6 @@
 #include "client.hpp"
 #include "proxy.hpp"
+#include "screenshot.hpp"
 #include <cstdio>
 
 using namespace flycam;
@@ -52,6 +53,7 @@ bool Runtime::syncPanel() {
     flight.direction=0;flight.repeat=0;flight.velocity={};
     flight.aim=flight.yaw;flight.tilt=flight.pitch;
     if(open) {
+        screenshotRequested=false;
         while(cursorHides){ShowCursor(TRUE);--cursorHides;}
         if(!GetCursor())SetCursor(arrow?arrow:LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
     }
@@ -87,6 +89,7 @@ void Runtime::releaseInput() {
     syncCleanFrame();
 }
 void Runtime::suspend() {
+    screenshotRequested=false;
     if(!active||ending||suspended)return;
     // Keep the pose and clean frame for screenshot tools. Never move or
     // hide the pointer in the window which took focus.
@@ -102,6 +105,7 @@ void Runtime::resume() {
     syncCleanFrame();
 }
 void Runtime::beforeReset() {
+    screenshotRequested=false;
     if(ending){stop();return;}
     suspend();
     elementFrames=0;
@@ -109,6 +113,7 @@ void Runtime::beforeReset() {
     changedProjection=world=hud=false;
 }
 void Runtime::requestStop() {
+    screenshotRequested=false;
     if(!active || ending)return;
     // Activation changes can re-enter a draw, a Reset or Present. Never
     // release COM objects or touch client camera data from that callback.
@@ -192,6 +197,7 @@ LRESULT CALLBACK Runtime::input(HWND w,UINT msg,WPARAM key,LPARAM data,UINT_PTR 
         if(key<256)r.held[key]=press;
         if(first) {
             switch(key) {
+            case VK_F2: r.screenshotRequested=true;return 0;
             case 'H':
                 f.clean=!f.clean;
                 r.syncCleanFrame();r.validCapture=false;
@@ -282,6 +288,15 @@ void Runtime::present(IDirect3DSwapChain9 *chain) {
     if(flight.tick(dt,held['D']-held['A'],held[VK_SPACE]-descend,held['W']-held['S'],
                    held[VK_SHIFT],held['X']-held['Z']))show();
     restore();
+    if(screenshotRequested) {
+        screenshotRequested=false;
+        try {
+            std::wstring path;
+            if(!screenshot::save(device,screenshot::directory(),path))OutputDebugStringW(L"FlyCam screenshot failed");
+        } catch(...) {OutputDebugStringW(L"FlyCam screenshot failed");}
+        last=Clock::now();
+        recenter=true;
+    }
     if(!flight.clean&&now<until)drawText();
     world=hud=validCapture=false;
 }

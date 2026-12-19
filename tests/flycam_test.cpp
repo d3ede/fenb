@@ -1,6 +1,8 @@
 #include "flycam/client.hpp"
 #include "proxy.hpp"
 #include "scene_tags.hpp"
+#include "flycam/screenshot.hpp"
+#include <wincodec.h>
 #include <cassert>
 #include <cstdio>
 
@@ -252,6 +254,51 @@ static void splitWorld(IDirect3DDevice9 *d,Runtime *r) {
     d->SetTransform(D3DTS_WORLD,&identity);
     puts("PASS clean frame retains late world geometry, hides labels and excludes UI previews");
 }
+static void screenshots(IDirect3DDevice9 *device) {
+    // Exercise the alternate COM apartment used by some game overlays.
+    const HRESULT apartment=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    assert(SUCCEEDED(apartment));
+    const auto gameFolder=screenshot::directory();
+    wchar_t cwd[32768]{},temp[32768]{};
+    assert(GetCurrentDirectoryW(DWORD(std::size(cwd)),cwd));
+    assert(GetTempPathW(DWORD(std::size(temp)),temp)&&SetCurrentDirectoryW(temp));
+    assert(screenshot::directory()==gameFolder&&gameFolder.ends_with(L"\\Capture"));
+    assert(SetCurrentDirectoryW(cwd));
+    const std::wstring folder=L"build/flycam-f2-tests";
+    const D3DRECT top{0,0,800,300},bottom{0,300,800,600};
+    assert(SUCCEEDED(device->Clear(1,&top,D3DCLEAR_TARGET,0xff123456,1,0)));
+    assert(SUCCEEDED(device->Clear(1,&bottom,D3DCLEAR_TARGET,0xffedcba9,1,0)));
+    std::wstring first,second,failed;
+    assert(screenshot::save(device,folder,first));
+    assert(screenshot::save(device,folder,second));
+    assert(first!=second && first.find(L"\\FlyCam_")!=std::wstring::npos && first.ends_with(L".png"));
+    assert(!screenshot::save(device,first,failed)&&failed.empty());
+    assert(!screenshot::save(nullptr,folder,failed)&&failed.empty());
+    assert(sample(device,nullptr)==0x123456);
+    {
+        Com<IWICImagingFactory> factory;
+        Com<IWICBitmapDecoder> decoder;
+        Com<IWICBitmapFrameDecode> frame;
+        Com<IWICFormatConverter> convert;
+        assert(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.out()))));
+        assert(SUCCEEDED(factory->CreateDecoderFromFilename(first.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnLoad,decoder.out())));
+        GUID container{};assert(SUCCEEDED(decoder->GetContainerFormat(&container))&&container==GUID_ContainerFormatPng);
+        assert(SUCCEEDED(decoder->GetFrame(0,frame.out())));
+        UINT width=0,height=0;assert(SUCCEEDED(frame->GetSize(&width,&height))&&width==800&&height==600);
+        assert(SUCCEEDED(factory->CreateFormatConverter(convert.out())));
+        assert(SUCCEEDED(convert->Initialize(frame,GUID_WICPixelFormat24bppBGR,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)));
+        for(int y:{0,299,300,599}) {
+            WICRect rect{0,y,800,1};BYTE row[2400]{};
+            assert(SUCCEEDED(convert->CopyPixels(&rect,sizeof(row),sizeof(row),row)));
+            const DWORD expected=y<300?0x123456:0xedcba9;
+            for(int x=0;x<800;++x)assert((DWORD(row[x*3])|(DWORD(row[x*3+1])<<8)|(DWORD(row[x*3+2])<<16))==expected);
+        }
+    }
+    assert(DeleteFileW(first.c_str())&&DeleteFileW(second.c_str()));
+    assert(RemoveDirectoryW(folder.c_str()));
+    CoUninitialize();
+    puts("PASS FlyCam PNG, dimensions, RGB, row order, unique names, write failure, COM apartment and unchanged backbuffer");
+}
 static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     HWND w=CreateWindowW(L"STATIC",L"FlyCam",WS_OVERLAPPEDWINDOW,0,0,800,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     assert(w);
@@ -308,6 +355,11 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     RemovePropW(w,L"Flyff.PanelInput.v1");
     assert(!r->syncPanel()&&r->recenter);r->recenter=false;
     key(WM_KEYDOWN,'V');key(WM_KEYDOWN,'V',1<<30);assert(r->flight.smooth);
+    key(WM_KEYDOWN,VK_F2);assert(r->screenshotRequested);
+    r->screenshotRequested=false;
+    key(WM_KEYDOWN,VK_F2,1<<30);key(WM_KEYUP,VK_F2);assert(!r->screenshotRequested);
+    key(WM_KEYDOWN,VK_F2);assert(r->screenshotRequested);
+    r->suspend();assert(!r->screenshotRequested);r->resume();key(WM_KEYUP,VK_F2);
     key(WM_KEYDOWN,'J');assert(r->flight.invisible);
     key(WM_KEYDOWN,'H');assert(r->flight.clean);
     key(WM_KEYDOWN,VK_CONTROL);key(WM_MOUSEWHEEL,MAKEWPARAM(0,120));
@@ -468,9 +520,11 @@ static void graphics(bool ex,HMODULE fenb,bool msaa=false) {
     assert(sample(d,nullptr)==color);
     key(WM_KEYDOWN,'H');assert(!GetPropW(w,L"Flyff.CleanFrame.v1"));r->flight.nativeFov=60;r->show();r->drawText();
     assert(sample(d,ex?"build/flycam/ex.bgra":"build/flycam/base.bgra")==color);
+    screenshots(d);
     key(WM_KEYDOWN,'W');
+    key(WM_KEYDOWN,VK_F2);assert(r->screenshotRequested);
     key(WM_SYSKEYDOWN,'C',1<<29);
-    assert(r->ending&&r->swallowC);r->present(nullptr);assert(!r->active);
+    assert(r->ending&&r->swallowC&&!r->screenshotRequested);r->present(nullptr);assert(!r->active);
     key(WM_SYSKEYDOWN,'C',(1<<29)|(1<<30));assert(!r->active);
     key(WM_SYSKEYUP,'C');assert(!r->swallowC);
     key(WM_KEYUP,'W');assert(!r->held['W']);

@@ -7,8 +7,8 @@ node tools/generate-proxies.mjs (Join-Path $tool.FullName 'include/d3d9.h') --fl
 if($LASTEXITCODE){throw 'FlyCam proxy generation failed'}
 New-Item -ItemType Directory -Force dist/flycam/mods | Out-Null
 $options=@('-std=c++20','-O2','-static','-Wall','-Wextra','-Isrc','-DFLYCAM_MODULE','-DFENB_CLANG_ASM_BLOCKS','-fms-extensions','-fasm-blocks')
-$sources=@('src/proxy.cpp','src/flycam/runtime.cpp','src/flycam/display.cpp','build/flycam/proxies.cpp')
-$libs=@('-ld3d9','-ldxguid','-lcomctl32','-lgdi32','-lbcrypt')
+$sources=@('src/proxy.cpp','src/flycam/runtime.cpp','src/flycam/display.cpp','src/flycam/screenshot.cpp','build/flycam/proxies.cpp')
+$libs=@('-ld3d9','-ldxguid','-lcomctl32','-lgdi32','-lbcrypt','-lole32','-lwindowscodecs')
 $binary='dist/flycam/mods/flycam.dll'
 & $cxx @options -shared @sources @libs '-Wl,--kill-at,--exclude-all-symbols' build/flycam/flycam.def -o $binary
 if($LASTEXITCODE){throw 'FlyCam build failed'}
