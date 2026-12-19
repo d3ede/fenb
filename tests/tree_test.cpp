@@ -18,6 +18,12 @@ int main(int argc,char**argv){
         return asset.kind == VegetationKind::Bark && asset.format == D3DFMT_DXT1;
     });
     CHECK(firstBark != std::end(TreeAssets));
+    const auto &bark=TreeTextures[firstBark->slot];
+    const auto barkData=bark.unpack();
+    CHECK(barkData);
+    auto truncated=bark;
+    truncated.packedSize/=2;
+    CHECK(!truncated.unpack());
     Com<IDirect3DTexture9> original,second;
     CHECK(SUCCEEDED(d->CreateTexture(firstBark->width,firstBark->height,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,original.out(),nullptr)));
     CHECK(SUCCEEDED(d->CreateTexture(firstBark->width,firstBark->height,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,second.out(),nullptr)));
@@ -33,7 +39,7 @@ int main(int argc,char**argv){
         for(const auto &asset:SummerAssets) {
             auto path=fixture/asset.file;std::filesystem::create_directories(path.parent_path());
             FILE *file=_wfopen(path.c_str(),L"wb");CHECK(file);
-            CHECK(fwrite(header,1,128,file)==128);CHECK(fwrite(TreeTextureData+firstBark->offset,1,firstBark->size,file)==firstBark->size);fclose(file);
+            CHECK(fwrite(header,1,128,file)==128);CHECK(fwrite(barkData.get(),1,bark.size,file)==bark.size);fclose(file);
         }
         SeasonFX season(d,fixture.wstring());
         Settings summer;summer.flarisSummer=true;
@@ -46,7 +52,7 @@ int main(int argc,char**argv){
             DWORD grass=0,size=4;CHECK(SUCCEEDED(summerTexture->GetPrivateData(GrassTag,&grass,&size))&&grass==SummerAssets[index].kind);
             season.end();d->GetTexture(0,summerTexture.out());CHECK(summerTexture.p==original.p);
         }
-        CHECK(season.bytes()==firstBark->size*std::size(SummerAssets));
+        CHECK(season.bytes()==bark.size*std::size(SummerAssets));
         summer.enabled=false;CHECK(!season.begin(summer,true));summer.enabled=true;
         summer.flarisSummer=false;CHECK(!season.begin(summer,true));
         season.invalidate();CHECK(!season.bytes());
@@ -89,11 +95,11 @@ int main(int argc,char**argv){
     unsigned id=unsigned(firstBark-TreeAssets)+1;
     original->SetPrivateData(TreeTag,&id,sizeof(id),0);second->SetPrivateData(TreeTag,&id,sizeof(id),0);
     CHECK(trees.begin(settings));Com<IDirect3DBaseTexture9> replacement;CHECK(SUCCEEDED(d->GetTexture(0,replacement.out())));
-    CHECK(replacement.p&&replacement.p!=original.p);CHECK(trees.bytes()==firstBark->size);
+    CHECK(replacement.p&&replacement.p!=original.p);CHECK(trees.bytes()==bark.size);
     auto*tex=static_cast<IDirect3DTexture9*>(replacement.p);D3DSURFACE_DESC desc{};tex->GetLevelDesc(0,&desc);
     CHECK(desc.Width==firstBark->width&&desc.Height==firstBark->height&&desc.Format==D3DFORMAT(firstBark->format));
     CHECK(tex->GetLevelCount()==firstBark->levels);CHECK(SUCCEEDED(tex->LockRect(0,&lock,nullptr,D3DLOCK_READONLY)));
-    CHECK(!memcmp(lock.pBits,TreeTextureData+firstBark->offset,std::max(1u,(firstBark->width+3)/4)*8));tex->UnlockRect(0);
+    CHECK(!memcmp(lock.pBits,barkData.get(),std::max(1u,(firstBark->width+3)/4)*8));tex->UnlockRect(0);
     CHECK(!trees.begin(settings));trees.end();Com<IDirect3DBaseTexture9> restored;d->GetTexture(0,restored.out());CHECK(restored.p==original.p);
     DWORD sampler=0;d->GetSamplerState(0,D3DSAMP_MINFILTER,&sampler);CHECK(sampler==D3DTEXF_POINT);
     d->GetSamplerState(0,D3DSAMP_ADDRESSU,&sampler);CHECK(sampler==D3DTADDRESS_CLAMP);
@@ -109,10 +115,40 @@ int main(int argc,char**argv){
     d->SetTexture(0,original);
     settings.treeFoliage = true;
     settings.treeAlternativeStyle=true;
+    trees.invalidate();
+    trees.preload(settings);
+    CHECK(!trees.bytes());
+    std::array<IDirect3DBaseTexture9 *,std::size(TreeTextures)> uploaded{};
     for(unsigned i=0;i<std::size(TreeAssets);i++){
-        id=i+1;original->SetPrivateData(TreeTag,&id,sizeof(id),0);CHECK(trees.begin(settings,true));trees.end();
+        id=i+1;original->SetPrivateData(TreeTag,&id,sizeof(id),0);CHECK(trees.begin(settings,true));
+        CHECK(SUCCEEDED(d->GetTexture(0,restored.out())) && restored.p!=original.p);
+        auto &slot=uploaded[TreeAssets[i].slot];
+        CHECK(!slot || slot==restored.p);
+        if(!slot){
+            const auto &asset=TreeAssets[i];
+            const auto &stream=TreeTextures[asset.slot];
+            const auto pixels=stream.unpack();
+            auto *texture=static_cast<IDirect3DTexture9 *>(restored.p);
+            CHECK(pixels && texture->GetLevelCount()==asset.levels);
+            unsigned offset=0;
+            for(unsigned level=0;level<asset.levels;++level){
+                const unsigned rows=std::max(1u,(asset.height>>level)/4);
+                const unsigned pitch=std::max(1u,(asset.width>>level)/4)*(asset.format==D3DFMT_DXT1?8:16);
+                CHECK(offset+rows*pitch<=stream.size);
+                CHECK(SUCCEEDED(texture->LockRect(level,&lock,nullptr,D3DLOCK_READONLY)));
+                for(unsigned row=0;row<rows;++row){
+                    CHECK(!memcmp(static_cast<BYTE *>(lock.pBits)+row*lock.Pitch,pixels.get()+offset,pitch));
+                    offset+=pitch;
+                }
+                CHECK(SUCCEEDED(texture->UnlockRect(level)));
+            }
+            CHECK(offset==stream.size);
+        }
+        slot=restored.p;
+        trees.end();
     }
-    size_t total=0;for(const auto&a:TreeAssets)total+=a.size;CHECK(trees.bytes()==total);
+    CHECK(std::size(TreeTextures)==112 && std::size(TreeAssets)==130);
+    size_t total=0;for(const auto&a:TreeTextures)total+=a.size;CHECK(trees.bytes()==total);
     trees.beginFrame(false);CHECK(!trees.bytes());
     // Shared native textures pick two stable replacements without changing the source tag.
     settings.treeAlternativeStyle=true;
@@ -206,6 +242,9 @@ int main(int argc,char**argv){
     trees.beginFrame(false);
     settings.treeBark = settings.treeFoliage = true;
     CHECK(std::size(TreeStyles) == 95);
+    D3DMATRIX identity{};
+    identity._11=identity._22=identity._33=identity._44=1;
+    CHECK(SUCCEEDED(d->SetTransform(D3DTS_WORLD,&identity)));
     for (const auto &style : TreeStyles) {
         id = style.source + 1;
         CHECK(SUCCEEDED(original->SetPrivateData(TreeTag, &id, sizeof(id), 0)));
@@ -219,19 +258,26 @@ int main(int argc,char**argv){
         trees.end();
         settings.treeAlternativeStyle = false;
         const bool restricted = TreeAssets[style.source].flarisOnly;
+        const auto first = std::find_if(std::begin(TreeStyles), std::end(TreeStyles),
+            [&](const TreeStyle &s){return s.source==style.source;});
+        const auto matches = [&](unsigned replacement) {
+            return restored.p != original.p && (restored.p==normal.p) ==
+                   (TreeAssets[style.source].slot==TreeAssets[replacement].slot);
+        };
         CHECK(trees.begin(settings, false, target) == !restricted);
-        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && (restricted ? restored.p == original.p : restored.p != normal.p));
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && (restricted ? restored.p == original.p : matches(style.replacement)));
         trees.end();
         CHECK(trees.begin(settings, true, neighbor));
-        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p != normal.p);
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && matches(first->replacement));
         trees.end();
         CHECK(trees.begin(settings, true, target));
-        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && restored.p != normal.p);
+        CHECK(SUCCEEDED(d->GetTexture(0, restored.out())) && matches(style.replacement));
         auto *styled = static_cast<IDirect3DTexture9 *>(restored.p);
         const auto &asset = TreeAssets[style.replacement];
         CHECK(SUCCEEDED(styled->LockRect(0, &lock, nullptr, D3DLOCK_READONLY)));
         const unsigned bytesPerBlock = asset.format == D3DFMT_DXT1 ? 8 : 16;
-        CHECK(!memcmp(lock.pBits, TreeTextureData + asset.offset, asset.width / 4 * bytesPerBlock));
+        const auto expected = TreeTextures[asset.slot].unpack();
+        CHECK(expected && !memcmp(lock.pBits, expected.get(), asset.width / 4 * bytesPerBlock));
         styled->UnlockRect(0);
         const bool foliage = asset.kind == VegetationKind::Foliage;
         CHECK(trees.nativeFoliage() == (foliage ? original.p : nullptr));

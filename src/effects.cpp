@@ -96,7 +96,7 @@ bool Effects::prepare(IDirect3DSurface9 *backbuffer, const Settings &settings) {
     if(!settings.frostVignette){frost_.out();frostBytes_=0;frostAttempted_=false;}
     else if(!frostAttempted_){
         frostAttempted_=true;
-        if(understory::UploadTexture(device_,IceTextureData,frost_))frostBytes_=sizeof(IceTextureData)-128;
+        if(understory::UploadTexture(device_,IceArt[0],frost_))frostBytes_=IceArt[0].size-128;
     }
     // Driver color/depth resolves can use internal draws too. Isolate them from
     // the host's occlusion sample mask and clipping before taking snapshots.

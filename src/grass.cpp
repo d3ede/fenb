@@ -78,10 +78,10 @@ GrassFX::~GrassFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);
 size_t GrassFX::bytes() const {
     size_t plants=plantCellCount_*sizeof(Cell);
     if(wetlands_.texture.p)plants+=wetlands::Side*wetlands::Side*4;
-    if(marshArt_.p)plants+=sizeof(MarshArt)+marsh_.vertices*sizeof(grass_model::Vertex)+
+    if(marshArt_.p)plants+=MarshArt[0].size+marsh_.vertices*sizeof(grass_model::Vertex)+
         marsh_.triangles*3*sizeof(WORD)+marsh_.count*sizeof(Root);
     for (const auto &plant:plants_) plants+=plant.bytes;
-    if(bushVarietyTextures_.back().p)plants+=sizeof(bush_art::Textures);
+    if(bushVarietyTextures_.back().p)for(const auto &art:bush_art::Textures)plants+=art.size;
     const size_t snow=(snow_.vertices+snow_.count)*sizeof(Cell)+snow_.triangles*3*sizeof(WORD);
     const auto maskBytes=coverage_.p ? size_t(coverageDesc_.Width)*coverageDesc_.Height*4*
         (1+unsigned(coverageDesc_.MultiSampleType)) : 0;
@@ -224,9 +224,7 @@ void GrassFX::prepareBushVarieties(IDirect3DTexture9 *baseArt) {
     static_assert(std::size(bush_art::Textures)==understory::BushTextureCount);
     decltype(bushVarietyTextures_) staged;
     for(size_t i=0;i<staged.size();++i){
-        const auto &dds=bush_art::Textures[i];
-        const std::span<const BYTE> bytes(reinterpret_cast<const BYTE *>(dds),sizeof(dds));
-        if(!understory::UploadTexture(device_,bytes,staged[i]))return;
+        if(!understory::UploadTexture(device_,bush_art::Textures[i],staged[i]))return;
     }
     for(size_t i=0;i<staged.size();++i)std::swap(staged[i].p,bushVarietyTextures_[i].p);
 }
@@ -309,10 +307,12 @@ bool GrassFX::createLeafArt(){
         Com<IDirect3DTexture9> source,target;
         if(FAILED(device_->CreateTexture(grass_card::Width,grass_card::Height,grass_card::Levels,0,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,source.out(),nullptr))||
            FAILED(device_->CreateTexture(grass_card::Width,grass_card::Height,grass_card::Levels,0,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,target.out(),nullptr)))return false;
-        unsigned offset=material*grass_card::TextureBytes;
+        const auto pixels=grass_card::Data[material].unpack();
+        if(!pixels)return false;
+        unsigned offset=0;
         for(unsigned level=0,w=grass_card::Width,h=grass_card::Height;level<grass_card::Levels;w=std::max(1u,w/2),h=std::max(1u,h/2),++level){
             D3DLOCKED_RECT lock{};if(FAILED(source->LockRect(level,&lock,nullptr,0)))return false;
-            for(unsigned y=0;y<h;++y)memcpy(static_cast<BYTE *>(lock.pBits)+y*lock.Pitch,grass_card::Data+offset+y*w*4,w*4);
+            for(unsigned y=0;y<h;++y)memcpy(static_cast<BYTE *>(lock.pBits)+y*lock.Pitch,pixels.get()+offset+y*w*4,w*4);
             if(FAILED(source->UnlockRect(level)))return false;offset+=w*h*4;
         }
         if(FAILED(device_->UpdateTexture(source,target)))return false;
@@ -363,8 +363,7 @@ bool GrassFX::prepareMarsh(){
         memcpy(out,vertices.data(),vb);
         if(FAILED(b.mesh->Unlock())||FAILED(b.indices->Lock(0,0,&out,0)))return false;
         memcpy(out,mesh.indices.data(),ib);
-        if(FAILED(b.indices->Unlock())||!understory::UploadTexture(device_,
-            {reinterpret_cast<const BYTE *>(MarshArt),sizeof(MarshArt)},marshArt_))return false;
+        if(FAILED(b.indices->Unlock())||!understory::UploadTexture(device_,MarshArt[0],marshArt_))return false;
         b.vertices=UINT(vertices.size());b.triangles=UINT(mesh.indices.size()/3);
     }
     // Keep individual tufts readable even in the continuous parts of a bank.

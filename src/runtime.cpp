@@ -68,6 +68,7 @@ Runtime::Runtime(IDirect3DDevice9 *device)
     configPath = ModuleDirectory() + L"FENB.ini";
     Settings::upgradeConfig(configPath);
     settings.load(configPath);
+    trees_->preload(settings);
     applyEngineSwitch();
     grass_->beginFrame(settings.enabled&&settings.hasGroundCover());
     recognizeProfile();

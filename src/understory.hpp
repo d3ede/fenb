@@ -1,5 +1,6 @@
 #pragma once
 #include "settings.hpp"
+#include "packed_texture.hpp"
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -214,6 +215,12 @@ inline bool UploadTexture(IDirect3DDevice9 *device, std::span<const BYTE> bytes,
     if (!r.complete() || FAILED(device->UpdateTexture(source, target))) return false;
     std::swap(texture.p, target.p);
     return true;
+}
+
+inline bool UploadTexture(IDirect3DDevice9 *device, const PackedTexture &art,
+                          Com<IDirect3DTexture9> &texture) {
+    const auto bytes = art.unpack();
+    return bytes && UploadTexture(device, std::span<const BYTE>(bytes.get(), art.size), texture);
 }
 
 }

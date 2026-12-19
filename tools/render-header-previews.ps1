@@ -5,7 +5,7 @@ $toolchain = Get-ChildItem -LiteralPath '.tools' -Directory -Filter 'llvm-mingw-
 if (-not $toolchain) { throw 'Portable LLVM-MinGW toolchain not found' }
 $compiler = Join-Path $toolchain.FullName 'bin/i686-w64-mingw32-clang++.exe'
 $imgui = 'vendor/imgui-1.92.9b'
-$sources = @('tests/ui_test.cpp', 'src/settings.cpp', 'src/runtime.cpp', 'src/effects.cpp',
+$sources = @('tests/ui_test.cpp', 'src/settings.cpp', 'src/runtime.cpp', 'src/packed_texture.cpp', 'src/effects.cpp',
     'src/water.cpp', 'src/scene_fx.cpp', 'src/fps_limiter.cpp', 'src/ui.cpp',
     "$imgui/imgui.cpp", "$imgui/imgui_draw.cpp", "$imgui/imgui_tables.cpp",
     "$imgui/imgui_widgets.cpp", "$imgui/backends/imgui_impl_win32.cpp", "$imgui/backends/imgui_impl_dx9.cpp")

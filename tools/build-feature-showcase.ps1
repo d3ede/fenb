@@ -25,11 +25,11 @@ if (-not $ReuseRaw) {
     $cxx = Join-Path $toolchain.FullName 'bin/i686-w64-mingw32-clang++.exe'
     $null = New-Item -ItemType Directory -Force -Path 'build', $outputRoot
     & $cxx '-std=c++20' '-O2' '-static' '-municode' '-Isrc' '-include' 'tools/feature-showcase-clock.hpp' 'tools/render-feature-showcase.cpp' `
-        'src/grass.cpp' 'src/effects.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-lgdiplus' '-lgdi32' `
+        'src/grass.cpp' 'src/packed_texture.cpp' 'src/effects.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-lgdiplus' '-lgdi32' `
         '-o' 'build/feature-showcase.exe'
     if ($LASTEXITCODE) { throw 'Feature showcase compilation failed.' }
     $sourceFiles = @('tools/render-feature-showcase.cpp', 'tools/feature-showcase-clock.hpp', 'src/version.hpp',
-        'src/grass.cpp', 'src/effects.cpp', 'src/scene_fx.cpp', 'src/material.hpp', 'src/trees.hpp', 'src/sfx.hpp',
+        'src/grass.cpp', 'src/packed_texture.cpp', 'src/effects.cpp', 'src/scene_fx.cpp', 'src/material.hpp', 'src/trees.hpp', 'src/sfx.hpp',
         'src/refinement_trail.hpp', 'src/actor_visibility.hpp', 'src/puddles.hpp', 'src/settings.hpp', 'src/scene_settings.inc',
         'src/generated/trees.hpp', 'src/generated/material_ps.hpp', 'src/generated/material_bark_ps.hpp', 'src/generated/material_snow_ps.hpp',
         'src/generated/grass_capture_vs.hpp', 'src/generated/grass_capture_ps.hpp',

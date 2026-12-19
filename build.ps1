@@ -120,8 +120,10 @@ if($LASTEXITCODE){throw 'SnowDriftVS compilation failed'}
 if($LASTEXITCODE){throw 'SnowDriftPS compilation failed'}
 & './build/shaderc.exe' 'shaders/snow_pressure.hlsl' 'src/generated/snow_pressure_ps.hpp' 'SnowPressurePS' 'ps_3_0'
 if($LASTEXITCODE){throw 'SnowPressurePS compilation failed'}
+& $cxx '-std=c++20' '-O2' '-ffunction-sections' '-c' 'src/packed_texture.cpp' '-o' 'build/packed_texture.o'
+if($LASTEXITCODE){throw 'Texture decoder build failed'}
 $imgui='vendor/imgui-1.92.9b'
-$sources=@('src/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/settings.cpp','src/runtime.cpp','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
+$sources=@('src/exports.cpp','src/proxy.cpp','src/generated/proxies.cpp','src/settings.cpp','src/runtime.cpp','build/packed_texture.o','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
     "$imgui/imgui.cpp","$imgui/imgui_draw.cpp","$imgui/imgui_tables.cpp","$imgui/imgui_widgets.cpp","$imgui/backends/imgui_impl_win32.cpp","$imgui/backends/imgui_impl_dx9.cpp")
 $options=@('-std=c++20','-Os','-static','-shared','-fno-rtti','-ffunction-sections','-fdata-sections','-DIMGUI_DISABLE_DEMO_WINDOWS','-DIMGUI_DISABLE_DEBUG_TOOLS','-DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD','-DIMGUI_USE_BGRA_PACKED_COLOR',"-I$imgui",'-Isrc','-Wall','-Wextra','-Wno-unused-parameter')
 $options+=$nativeAsmOptions
@@ -147,7 +149,7 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'Mod layout test failed'}
     & './tests/mod_update_policy_test.ps1'
     if($LASTEXITCODE){throw 'Modloader updater policy test failed'}
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/tree_test.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/tree-test.exe'
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/tree_test.cpp' 'build/packed_texture.o' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/tree-test.exe'
     if($LASTEXITCODE){throw 'Tree replacement test build failed'}
     & './build/tree-test.exe'
     if($LASTEXITCODE){throw 'Tree replacement tests failed'}
@@ -222,7 +224,7 @@ if ($Tests) {
         & './build/native-binding-test.exe' $NativePresentationTestImage '--presentation'
         if($LASTEXITCODE){throw 'Presentation binding tests failed'}
     }
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/grass_test.cpp' 'src/grass.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-lgdiplus' '-o' 'build/grass-test.exe'
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/grass_test.cpp' 'build/packed_texture.o' 'src/grass.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-lgdiplus' '-o' 'build/grass-test.exe'
     if($LASTEXITCODE){throw 'Grass test build failed'}
     & './build/grass-test.exe'
     if($LASTEXITCODE){throw 'Grass tests failed'}
@@ -268,13 +270,13 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'Shared depth test build failed'}
     & '.\build\depth-copy-test.exe'
     if($LASTEXITCODE){throw 'Shared depth tests failed'}
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/water_test.cpp' 'src/water.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/water-test.exe'
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/water_test.cpp' 'build/packed_texture.o' 'src/water.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/water-test.exe'
     if($LASTEXITCODE){throw 'Water test build failed'}
     & '.\build\water-test.exe'
     if($LASTEXITCODE){throw 'Water material tests failed'}
     & '.\build\water-test.exe' '--msaa'
     if($LASTEXITCODE){throw 'MSAA water material tests failed'}
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/water_scene_test.cpp' 'src/water.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/water-scene-test.exe'
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/water_scene_test.cpp' 'build/packed_texture.o' 'src/water.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/water-scene-test.exe'
     if($LASTEXITCODE){throw 'Water scene test build failed'}
     & '.\build\water-scene-test.exe'
     if($LASTEXITCODE){throw 'Water scene test failed'}
@@ -284,7 +286,7 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'D24 water scene test failed'}
     & '.\build\water-scene-test.exe' '--depth24' '--msaa'
     if($LASTEXITCODE){throw 'D24 MSAA water scene test failed'}
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/scene_fx_test.cpp' 'src/effects.cpp' 'src/scene_fx.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/scene-fx-test.exe'
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/scene_fx_test.cpp' 'build/packed_texture.o' 'src/effects.cpp' 'src/scene_fx.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/scene-fx-test.exe'
     if($LASTEXITCODE){throw 'Scene FX test build failed'}
     & '.\build\scene-fx-test.exe'
     if($LASTEXITCODE){throw 'Scene FX tests failed'}
@@ -298,7 +300,7 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'D16 MSAA surface reflection tests failed'}
     & './build/scene-fx-test.exe' '--absolute-world' '--msaa'
     if($LASTEXITCODE){throw 'Native-resolution absolute-world reflection tests failed'}
-    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/sharpening_test.cpp' 'src/effects.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/sharpening-test.exe'
+    & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/sharpening_test.cpp' 'build/packed_texture.o' 'src/effects.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/sharpening-test.exe'
     if($LASTEXITCODE){throw 'Sharpening test build failed'}
     & './build/sharpening-test.exe'
     if($LASTEXITCODE){throw 'Sharpening tests failed'}
@@ -340,7 +342,7 @@ if ($Tests) {
     & (Join-Path $outputDirectory 'hud-test.exe')
     if($LASTEXITCODE){throw 'HUD preservation test failed'}
     if($Diagnostics){
-        & $cxx '-std=c++20' '-O2' '-static' '-Isrc' '-DFENB_DIAGNOSTICS' 'tests/water_capture_test.cpp' 'src/pipeline_probe.cpp' 'src/water.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/water-capture-test.exe'
+        & $cxx '-std=c++20' '-O2' '-static' '-Isrc' '-DFENB_DIAGNOSTICS' 'tests/water_capture_test.cpp' 'build/packed_texture.o' 'src/pipeline_probe.cpp' 'src/water.cpp' 'src/scene_fx.cpp' '-ld3d9' '-ldxguid' '-lbcrypt' '-o' 'build/water-capture-test.exe'
         if($LASTEXITCODE){throw 'Water replay capture test build failed'}
         & '.\build\water-capture-test.exe'
         if($LASTEXITCODE){throw 'Water replay capture test failed'}
@@ -350,7 +352,7 @@ if ($Tests) {
         if($LASTEXITCODE){throw 'Probe test failed'}
     }
     $runtimeOptions=@($options | Where-Object { $_ -ne '-shared' }) + @('-lwinmm','-DFENB_UPDATER_OFFLINE_TESTS')
-    $runtimeSources=@('tests/runtime_test.cpp','src/settings.cpp','src/runtime.cpp','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
+    $runtimeSources=@('tests/runtime_test.cpp','src/settings.cpp','src/runtime.cpp','build/packed_texture.o','src/effects.cpp','src/water.cpp','src/scene_fx.cpp','src/grass.cpp','src/fps_limiter.cpp','src/environment.cpp','src/optimization.cpp','src/ui.cpp','src/updater.cpp',
         "$imgui/imgui.cpp","$imgui/imgui_draw.cpp","$imgui/imgui_tables.cpp","$imgui/imgui_widgets.cpp","$imgui/backends/imgui_impl_win32.cpp","$imgui/backends/imgui_impl_dx9.cpp")
     if($Diagnostics){$runtimeSources+='src/pipeline_probe.cpp'}
     & $cxx @runtimeOptions @runtimeSources '-ld3d9' '-ldxguid' '-lcomctl32' '-ldwmapi' '-lgdi32' '-limm32' '-lbcrypt' '-o' 'build/runtime-test.exe'

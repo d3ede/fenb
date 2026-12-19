@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {packTextures} from './pack-textures.mjs';
 
 const varieties = ['narrow', 'round', 'blossom', 'blue'];
 const size = 128, levels = 8;
@@ -6,9 +7,9 @@ const mipSize = level => Math.max(1, size >> (level + 2)) ** 2 * 16;
 const ddsSize = 128 + Array.from({length: levels}, (_, level) => mipSize(level)).reduce((sum, size) => sum + size, 0);
 const output = process.argv[2] ?? new URL('../src/generated/bush_varieties.hpp', import.meta.url);
 
-let header = '// Generated from the authored DDS textures in assets/undergrowth.\n#pragma once\n#include <cstdint>\n\n';
+let header = '// Generated from the authored DDS textures in assets/undergrowth.\n#pragma once\n#include <packed_texture.hpp>\n\n';
 header += 'namespace bush_art {\n';
-header += `inline constexpr std::uint64_t Textures[${varieties.length}][${ddsSize / 8}] = {\n`;
+const images = [];
 for (const variety of varieties) {
   const file = new URL(`../assets/undergrowth/${variety}.dds`, import.meta.url);
   const dds = fs.readFileSync(file);
@@ -18,16 +19,9 @@ for (const variety of varieties) {
       dds.toString('ascii', 84, 88) !== 'DXT5') {
     throw new Error(`Expected a 128×128 BC3 texture with 8 mips in ${variety}.dds`);
   }
-  header += `{ // ${variety}.dds\n`;
-  for (let offset = 0; offset < dds.length; offset += 64) {
-    const words = [];
-    for (let word = offset; word < Math.min(offset + 64, dds.length); word += 8)
-      words.push('0x' + dds.readBigUInt64LE(word).toString(16).padStart(16, '0') + 'ull');
-    header += words.join(',') + ',\n';
-  }
-  header += '},\n';
+  images.push(dds);
 }
-header += '};\n}\n';
+header += packTextures('Textures', images) + '}\n';
 if (!fs.existsSync(output) || fs.readFileSync(output, 'utf8') !== header)
   fs.writeFileSync(output, header);
 console.log(`Embedded ${varieties.length} authored undergrowth textures.`);

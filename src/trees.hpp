@@ -13,8 +13,9 @@
 // Replaces exactly identified native tree materials.
 class TreeFX {
     IDirect3DDevice9 *device_;
-    std::array<Com<IDirect3DTexture9>,std::size(TreeAssets)> textures_;
-    std::array<bool,std::size(TreeAssets)> failed_{};
+    std::array<Com<IDirect3DTexture9>,std::size(TreeTextures)> textures_;
+    std::array<std::unique_ptr<unsigned char[]>,std::size(TreeTextures)> pending_;
+    std::array<bool,std::size(TreeTextures)> failed_{};
     Com<IDirect3DBaseTexture9> saved_;
     BCRYPT_ALG_HANDLE hash_=nullptr;
     bool active_=false,enabled_=false,foliage_=false;
@@ -63,17 +64,23 @@ class TreeFX {
         }
         texture->SetPrivateData(TreeTag,&id,sizeof(id),0);return id;
     }
-    IDirect3DTexture9 *replacement(unsigned index) {
+    IDirect3DTexture9 *replacement(unsigned asset) {
+        const auto &a=TreeAssets[asset];
+        const unsigned index=a.slot;
         if(textures_[index].p||failed_[index])return textures_[index];
-        const auto &a=TreeAssets[index];Com<IDirect3DTexture9> texture;
+        auto pixels=std::move(pending_[index]);
+        if(!pixels)pixels=TreeTextures[index].unpack();
+        if(!pixels){failed_[index]=true;return nullptr;}
+        Com<IDirect3DTexture9> texture;
         if(FAILED(device_->CreateTexture(a.width,a.height,a.levels,0,D3DFORMAT(a.format),D3DPOOL_MANAGED,texture.out(),nullptr))){failed_[index]=true;return nullptr;}
-        unsigned width=a.width,height=a.height,offset=a.offset;
+        unsigned width=a.width,height=a.height,offset=0;
         for(unsigned level=0;level<a.levels;level++){
             const unsigned rows=std::max(1u,(height+3)/4),bytes=std::max(1u,(width+3)/4)*(a.format==D3DFMT_DXT1?8:16);
             D3DLOCKED_RECT lock{};
             if(FAILED(texture->LockRect(level,&lock,nullptr,0))){failed_[index]=true;return nullptr;}
-            for(unsigned row=0;row<rows;row++)memcpy((BYTE*)lock.pBits+row*lock.Pitch,TreeTextureData+offset+row*bytes,bytes);
-            texture->UnlockRect(level);offset+=rows*bytes;width=std::max(1u,width/2);height=std::max(1u,height/2);
+            for(unsigned row=0;row<rows;row++)memcpy((BYTE*)lock.pBits+row*lock.Pitch,pixels.get()+offset+row*bytes,bytes);
+            if(FAILED(texture->UnlockRect(level))){failed_[index]=true;return nullptr;}
+            offset+=rows*bytes;width=std::max(1u,width/2);height=std::max(1u,height/2);
         }
         textures_[index].p=texture.p;texture.p=nullptr;return textures_[index];
     }
@@ -109,6 +116,16 @@ class TreeFX {
   public:
     explicit TreeFX(IDirect3DDevice9 *device):device_(device){}
     ~TreeFX(){invalidate();if(hash_)BCryptCloseAlgorithmProvider(hash_,0);}
+    // At device creation, move decoding out of the first frame. Upload lazily
+    // and release each staging buffer immediately after its first use.
+    void preload(const Settings &s) {
+        if(!enabled(s,true))return;
+        for(const auto &a:TreeAssets){
+            if(a.kind==VegetationKind::Bark ? !s.treeBark : !(s.treeFoliage||s.treeWinterFoliage))continue;
+            if(!pending_[a.slot]&&!textures_[a.slot].p)pending_[a.slot]=TreeTextures[a.slot].unpack();
+        }
+        enabled_=true;
+    }
     // Camera occlusion fades are translucent world draws. They must test
     // against the scene, but a flat leaf card is not the visible receiver.
     void beginFade(DWORD fvf) {
@@ -183,7 +200,7 @@ class TreeFX {
         endFade();
         if(active_){device_->SetTexture(0,saved_);active_=false;saved_.out();}
     }
-    void invalidate(){end();for(auto&t:textures_)t.out();failed_.fill(false);enabled_=false;}
+    void invalidate(){end();for(auto&t:textures_)t.out();pending_={};failed_.fill(false);enabled_=false;}
     void beginFrame(bool enabled){if(!enabled&&enabled_)invalidate();enabled_=enabled;}
     IDirect3DTexture9 *nativeFoliage() const {
         return active_ && foliage_ ? static_cast<IDirect3DTexture9 *>(saved_.p) : nullptr;
@@ -239,5 +256,5 @@ class TreeFX {
         foliage_=foliage;
         return true;
     }
-    size_t bytes()const{size_t bytes=0;for(size_t i=0;i<textures_.size();i++)if(textures_[i].p)bytes+=TreeAssets[i].size;return bytes;}
+    size_t bytes()const{size_t bytes=0;for(size_t i=0;i<textures_.size();i++)if(textures_[i].p)bytes+=TreeTextures[i].size;return bytes;}
 };

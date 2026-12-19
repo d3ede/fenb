@@ -2588,7 +2588,9 @@ void SceneFX::bindTerrainCloudArt(const Settings &s, IDirect3DTexture9 *source) 
         if (FAILED(device_->CreateTexture(Size, Size, levels, 0, D3DFMT_DXT1, D3DPOOL_MANAGED,
                                           art.out(), nullptr)))
             return;
-        const auto *first = reinterpret_cast<const BYTE *>(Data[index]);
+        const auto pixels = Data[index].unpack();
+        if (!pixels) return;
+        const auto *first = pixels.get();
         const auto *data = first;
         for (UINT level = 0; level < levels; ++level) {
             const UINT rows = std::max(1u, (Size >> level) / 4);

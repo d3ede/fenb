@@ -19,3 +19,6 @@ assets/grass/universe/env_grass.obj -text
 vendor/smaa/SMAA.hlsl whitespace=-blank-at-eol
 vendor/smaa/AreaTex.h whitespace=-blank-at-eol
 vendor/smaa/SearchTex.h whitespace=-blank-at-eol
+
+# Preserve upstream miniz header whitespace.
+vendor/miniz-3.1.0/miniz.h whitespace=-blank-at-eol

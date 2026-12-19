@@ -8,6 +8,7 @@ const output = path.resolve(root, process.argv[2] ?? 'dist');
 const notices = [
   ['FENB', 'LICENSE'],
   ['Dear ImGui', 'vendor/imgui-1.92.9b/LICENSE.txt'],
+  ['miniz', 'vendor/miniz-3.1.0/LICENSE'],
   ['Inter font', 'assets/fonts/OFL.txt'],
   ['SMAA', 'vendor/smaa/LICENSE.txt'],
   ['Bundled game artwork', 'assets/NOTICE.txt'],

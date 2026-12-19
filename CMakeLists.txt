@@ -12,14 +12,14 @@ find_program(FENB_NODE_EXECUTABLE node REQUIRED)
 file(GLOB FENB_TREE_TEXTURES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/trees/*.dds")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/trees.hpp"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-trees.mjs"
-  DEPENDS tools/embed-trees.mjs tools/trees.json ${FENB_TREE_TEXTURES}
+  DEPENDS tools/embed-trees.mjs tools/pack-textures.mjs tools/trees.json ${FENB_TREE_TEXTURES}
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_source_files_properties(src/runtime.cpp PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/trees.hpp")
 set(FENB_TERRAIN_CLOUD_ART "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/terrain_cloud_art.hpp")
 file(GLOB FENB_TERRAIN_CLOUD_TEXTURES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/clouds/*.dds")
 add_custom_command(OUTPUT "${FENB_TERRAIN_CLOUD_ART}"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-cloud-texture.mjs"
-  DEPENDS tools/generate-cloud-texture.mjs ${FENB_TERRAIN_CLOUD_TEXTURES})
+  DEPENDS tools/generate-cloud-texture.mjs tools/pack-textures.mjs ${FENB_TERRAIN_CLOUD_TEXTURES})
 set_source_files_properties(src/scene_fx.cpp PROPERTIES OBJECT_DEPENDS "${FENB_TERRAIN_CLOUD_ART}")
 set(FENB_MATERIAL_CATALOG "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/material_catalog.hpp")
 add_custom_command(OUTPUT "${FENB_MATERIAL_CATALOG}"
@@ -57,7 +57,7 @@ add_custom_command(OUTPUT ${FENB_GRASS_ART}
   COMMAND grass-artc "${CMAKE_CURRENT_SOURCE_DIR}/assets/grass/universe/env_grass-et01.png" "${CMAKE_CURRENT_BINARY_DIR}/grass-winter.dds"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-grass.mjs" "${CMAKE_CURRENT_BINARY_DIR}/grass-card.dds" "${CMAKE_CURRENT_BINARY_DIR}/grass-winter.dds" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_art.hpp"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/import-grass-model.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/assets/grass/universe/env_grass.obj" "${CMAKE_CURRENT_BINARY_DIR}/generated/grass_model.hpp"
-  DEPENDS grass-artc tools/embed-grass.mjs tools/import-grass-model.mjs assets/grass/universe/env_grass.png assets/grass/universe/env_grass-et01.png assets/grass/universe/env_grass.obj
+  DEPENDS grass-artc tools/embed-grass.mjs tools/pack-textures.mjs tools/import-grass-model.mjs assets/grass/universe/env_grass.png assets/grass/universe/env_grass-et01.png assets/grass/universe/env_grass.obj
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
@@ -69,7 +69,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp"
   DEPENDS shaderc shaders/ice_ps.hlsl)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture.hpp"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-ice.mjs"
-  DEPENDS tools/embed-ice.mjs assets/ice/blue-lake.dds
+  DEPENDS tools/embed-ice.mjs tools/pack-textures.mjs assets/ice/blue-lake.dds
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(SOURCE src/water.cpp src/effects.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/ice_texture.hpp")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/summer_catalog.hpp"
@@ -130,6 +130,7 @@ if(FENB_ENGINE_OPTIMIZATIONS)
     DEPENDS tools/submit-proxies.mjs tools/frame-lab/instrument.mjs src/generated/proxies.cpp
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" VERBATIM)
 endif()
+add_library(packed-texture STATIC src/packed_texture.cpp)
 add_library(d3d9 SHARED src/exports.cpp src/proxy.cpp "${FENB_PROXIES}"
   src/settings.cpp src/runtime.cpp src/effects.cpp src/water.cpp src/scene_fx.cpp src/fps_limiter.cpp src/environment.cpp src/ui.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
@@ -161,7 +162,7 @@ add_custom_command(OUTPUT ${FENB_MATERIAL_SHADERS}
 target_sources(d3d9 PRIVATE ${FENB_MATERIAL_SHADERS})
 target_include_directories(d3d9 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src "${IMGUI}")
 target_compile_definitions(d3d9 PRIVATE IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD IMGUI_USE_BGRA_PACKED_COLOR)
-target_link_libraries(d3d9 PRIVATE dxguid comctl32 dwmapi gdi32 imm32 bcrypt winmm)
+target_link_libraries(d3d9 PRIVATE packed-texture dxguid comctl32 dwmapi gdi32 imm32 bcrypt winmm)
 set_target_properties(d3d9 PROPERTIES PREFIX "" OUTPUT_NAME "FENB")
 if(FENB_DIAGNOSTICS)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/probe_depth.hpp"
@@ -248,14 +249,14 @@ set(FENB_BUSH_ART "${CMAKE_CURRENT_BINARY_DIR}/generated/bush_varieties.hpp")
 add_custom_command(OUTPUT "${FENB_BUSH_ART}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-bush-varieties.mjs" "${FENB_BUSH_ART}"
-  DEPENDS tools/embed-bush-varieties.mjs assets/undergrowth/narrow.dds assets/undergrowth/round.dds
+  DEPENDS tools/embed-bush-varieties.mjs tools/pack-textures.mjs assets/undergrowth/narrow.dds assets/undergrowth/round.dds
           assets/undergrowth/blossom.dds assets/undergrowth/blue.dds)
 list(APPEND FENB_GRASS_SHADERS "${FENB_BUSH_ART}")
 set(FENB_MARSH_ART "${CMAKE_CURRENT_BINARY_DIR}/generated/marsh_art.hpp")
 add_custom_command(OUTPUT "${FENB_MARSH_ART}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${FENB_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-marsh.mjs" "${FENB_MARSH_ART}"
-  DEPENDS tools/embed-marsh.mjs assets/grass/universe/obj_macoprgr3-01.dds)
+  DEPENDS tools/embed-marsh.mjs tools/pack-textures.mjs assets/grass/universe/obj_macoprgr3-01.dds)
 list(APPEND FENB_GRASS_SHADERS "${FENB_MARSH_ART}")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/snow_pressure_ps.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
@@ -282,11 +283,11 @@ if(BUILD_TESTING)
   set_tests_properties(grass-model-source PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_executable(tree-test tests/tree_test.cpp "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/trees.hpp")
   target_include_directories(tree-test PRIVATE src)
-  target_link_libraries(tree-test PRIVATE dxguid bcrypt "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
+  target_link_libraries(tree-test PRIVATE packed-texture dxguid bcrypt "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
   add_test(NAME trees COMMAND tree-test)
   add_executable(grass-test tests/grass_test.cpp src/grass.cpp "${FENB_GRASS_CATALOG}" ${FENB_GRASS_SHADERS})
   target_include_directories(grass-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
-  target_link_libraries(grass-test PRIVATE dxguid bcrypt gdiplus "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
+  target_link_libraries(grass-test PRIVATE packed-texture dxguid bcrypt gdiplus "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
   add_test(NAME grass COMMAND grass-test)
   set_tests_properties(grass PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_executable(material-test tests/material_test.cpp "${FENB_MATERIAL_CATALOG}" ${FENB_MATERIAL_SHADERS})
@@ -404,7 +405,7 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp")
     target_include_directories(water-capture-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
     target_compile_definitions(water-capture-test PRIVATE FENB_DIAGNOSTICS)
-    target_link_libraries(water-capture-test PRIVATE dxguid bcrypt "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
+    target_link_libraries(water-capture-test PRIVATE packed-texture dxguid bcrypt "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
     if(NOT MSVC)
       target_link_options(water-capture-test PRIVATE -static)
     endif()
@@ -445,7 +446,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
   target_include_directories(water-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
-  target_link_libraries(water-test PRIVATE dxguid bcrypt)
+  target_link_libraries(water-test PRIVATE packed-texture dxguid bcrypt)
   if(MSVC)
     target_link_libraries(water-test PRIVATE "d3d9.lib")
   else()
@@ -458,7 +459,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/reflection_color_ps.hpp"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/water_vs.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/water_v2.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/ice_ps.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/caustics.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp")
   target_include_directories(water-scene-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
-  target_link_libraries(water-scene-test PRIVATE dxguid bcrypt)
+  target_link_libraries(water-scene-test PRIVATE packed-texture dxguid bcrypt)
   if(MSVC)
     target_link_libraries(water-scene-test PRIVATE "d3d9.lib")
   else()
@@ -510,7 +511,7 @@ if(BUILD_TESTING)
   add_executable(scene-fx-test tests/scene_fx_test.cpp src/scene_fx.cpp src/effects.cpp src/settings.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp")
   target_include_directories(scene-fx-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
-  target_link_libraries(scene-fx-test PRIVATE dxguid bcrypt "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
+  target_link_libraries(scene-fx-test PRIVATE packed-texture dxguid bcrypt "$<IF:$<CXX_COMPILER_ID:MSVC>,d3d9.lib,-ld3d9>")
   if(NOT MSVC)
     target_link_options(scene-fx-test PRIVATE -static)
   endif()
@@ -563,7 +564,7 @@ if(BUILD_TESTING)
   target_include_directories(runtime-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src "${IMGUI}")
   target_compile_definitions(runtime-test PRIVATE IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD IMGUI_USE_BGRA_PACKED_COLOR)
   # Use the system import library, not the d3d9 proxy target (this test instantiates Runtime directly).
-  target_link_libraries(runtime-test PRIVATE dxguid comctl32 dwmapi gdi32 imm32 bcrypt winmm)
+  target_link_libraries(runtime-test PRIVATE packed-texture dxguid comctl32 dwmapi gdi32 imm32 bcrypt winmm)
   if(MSVC)
     target_link_libraries(runtime-test PRIVATE "d3d9.lib")
     target_compile_options(runtime-test PRIVATE /utf-8)

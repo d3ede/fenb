@@ -81,8 +81,8 @@ bool WaterFX::captureScene() {
 bool WaterFX::iceTexture() {
     if(iceAttempted_)return iceTexture_.p;
     iceAttempted_=true;
-    if(!understory::UploadTexture(device_,IceTextureData,iceTexture_))return false;
-    iceBytes_=sizeof(IceTextureData)-128;
+    if(!understory::UploadTexture(device_,IceArt[0],iceTexture_))return false;
+    iceBytes_=IceArt[0].size-128;
     return true;
 }
 bool WaterFX::beginIce(const D3DMATRIX (&matrices)[3]) {

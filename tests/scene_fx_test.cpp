@@ -988,7 +988,8 @@ int main(int argc, char **argv) {
                                            unsigned(settings.terrainCloudTint);
                     D3DLOCKED_RECT pixels{};
                     if (SUCCEEDED(replacement->LockRect(0, &pixels, nullptr, D3DLOCK_READONLY))) {
-                        ok &= memcmp(pixels.pBits, terrain_cloud_art::Data[index], 256 / 4 * 8) == 0;
+                        const auto expected = terrain_cloud_art::Data[index].unpack();
+                        ok &= expected && memcmp(pixels.pBits, expected.get(), 256 / 4 * 8) == 0;
                         replacement->UnlockRect(0);
                     } else
                         ok = false;

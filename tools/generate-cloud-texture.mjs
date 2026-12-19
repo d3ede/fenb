@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {packTextures} from './pack-textures.mjs';
 
 const styles = ['banks', 'veil', 'broken'];
 const tints = ['cool', 'neutral', 'warm'];
@@ -24,27 +25,14 @@ function readTexture(style, tint) {
     if ((selectors & (selectors >>> 1) & 0x55555555) !== 0)
       throw new Error('Expected fully opaque cloud art in ' + name);
   }
-  return {name, blocks};
+  return blocks;
 }
 
-let header = '// Generated from assets/clouds by tools/generate-cloud-texture.mjs.\n#pragma once\n#include <cstdint>\n';
+let header = '// Generated from assets/clouds by tools/generate-cloud-texture.mjs.\n#pragma once\n#include <packed_texture.hpp>\n';
 header += 'namespace terrain_cloud_art {\n';
 header += `inline constexpr unsigned Size = ${size}, Levels = ${levels}, StyleCount = ${styles.length}, TintCount = ${tints.length};\n`;
-header += `inline constexpr std::uint64_t Data[StyleCount * TintCount][${textureBytes / 8}] = {\n`;
-for (const style of styles) {
-  for (const tint of tints) {
-    const {name, blocks} = readTexture(style, tint);
-    header += `{ // ${name}\n`;
-    for (let offset = 0; offset < blocks.length; offset += 64) {
-      const words = [];
-      for (let block = offset; block < Math.min(offset + 64, blocks.length); block += 8)
-        words.push('0x' + blocks.readBigUInt64LE(block).toString(16).padStart(16, '0') + 'ull');
-      header += words.join(',') + ',\n';
-    }
-    header += '},\n';
-  }
-}
-header += '};\n}\n';
+const images = styles.flatMap(style => tints.map(tint => readTexture(style, tint)));
+header += packTextures('Data', images) + '}\n';
 if (!fs.existsSync(output) || fs.readFileSync(output, 'utf8') !== header) {
   const temporary = new URL(output.href + '.tmp.' + process.pid);
   fs.writeFileSync(temporary, header);

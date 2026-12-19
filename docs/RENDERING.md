@@ -110,8 +110,16 @@ masks and works independently of material relief. The winter catalogue has
 162 original materials, including houses, foliage, mushrooms and bridges.
 It contains texture identities and surface roles only.
 
-The DLL embeds 67 DXT1/DXT5 tree textures with complete mip chains (5,047,912 bytes
-of compressed GPU data) for 56 original atlas files. Exact first-mip SHA-256 upload
+The DLL stores tree, grass, marsh, bush, ice and terrain cloud textures as
+independent Deflate streams. The built-in miniz decoder restores the original
+bytes, including every mip level. No extra DLL or texture pack is required.
+The 130 tree variants share 112 distinct DXT1/DXT5 mip chains and one
+Direct3D texture per chain per device. When tree replacements are enabled
+at device creation, FENB decodes the selected material types before rendering.
+Each upload releases its staging buffer. Later activations and cache misses
+decode on demand. Cached draws do not decompress textures.
+
+Exact first-mip SHA-256 upload
 identities, including verified ARGB8 decodes, use texture-private metadata and the
 existing resource-write invalidation hooks. Replacements load lazily per device
 and bind only for an accepted native perspective draw before the HUD. Unknown
