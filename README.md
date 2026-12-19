@@ -19,7 +19,7 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 
 **[Releases](https://github.com/d3ede/fenb/releases)** · [Comparisons](#in-game-comparisons) · [Features](#what-fenb-offers) · [Installation](#installation) · [Hotkeys](#hotkeys) · [Report an issue](https://github.com/d3ede/fenb/issues)
 
-**New in 2.1a** · WaterFX 2.0, dynamic sun and moon shadows, a redesigned SkyFX day/night cycle and four hardware profiles. [Release notes](docs/releases/2.1a.md).
+**New in 2.5a** · WeatherFX rain, snow and blowing sand, clearer world particles and equipment glow, and more natural marsh grass. [Release notes](docs/releases/2.5a.md).
 
 </div>
 
@@ -96,22 +96,22 @@ A graphics mod inspired by ENBSeries, with adjustable effects and an in-game set
 | **Optimization** | Faster submission of native particle quads and cached resource lookups. Optional shop-sign and native effect filters, plus separate visibility switches and 1–200% draw-distance controls for other players, monsters and pets. 100% keeps native distance, your character and peaceful NPCs stay visible, and gameplay keeps running. |
 | **Profiles** | Four built-in profiles. Both high-end variants use WaterFX 2.0, ShadowFX and surface reflections. Mid-range reduces grass density, drawing distances and reflection resolution. Low-end uses FXAA and lighter water, with dense grass, SSAO and ShadowFX disabled. All four keep the lightning trail and native skate particles. Armor and weapon colors stay native unless customized manually. |
 | **In-game controls** | Grouped navigation and a dedicated settings pane in English, Russian, Spanish and Brazilian Portuguese. Inactive effect names stay readable, with status indicators, individual switches, numeric inputs and parameter resets. Small windows use a section dropdown. Tahoma typography, muted violet accents and the optional compact cursor are retained. FPS unlock and background activity stay together in the footer and remain independent between running clients. Processing preserves the game HUD. |
-| **Automatic updates** | Optional background downloads through flyff-modloader f2. The loader applies updates on the next launch and restores the previous DLL if the new one fails to load. FENB 2.1a adds the new keys to the existing INI when it starts. |
+| **Automatic updates** | Optional background downloads through flyff-modloader f2. The loader applies updates on the next launch and restores the previous DLL if the new one fails to load. FENB adds missing settings to the existing INI when it starts. |
 
 ## Installation
 
-### FENB 2.1a
+### FENB 2.5a
 
 Requires Windows and a 32-bit DirectX 9 Flyff client. Install [flyff-modloader](https://github.com/d3ede/flyff-modloader/releases) separately. The minimum verified version is f1 for graphics filtering. Choose [f2](https://github.com/d3ede/flyff-modloader/releases/tag/f2) for automatic updates.
 
 1. Close all game clients. Place the loader's `d3d9.dll` beside `Neuz.exe`.
-2. Download **[FENB-2.1a-win32.zip](https://github.com/d3ede/fenb/releases/download/v2.1a/FENB-2.1a-win32.zip)**. Copy `mods/FENB.dll` into the game's `mods/` folder and keep FENB's `LICENSES.txt` in the game root.
-3. For a new installation, copy `FENB.ini` beside `Neuz.exe`. When upgrading, keep your existing INI and `FENB-presets/`. FENB adds missing WaterFX 2.0, grass SSAO and ShadowFX keys to the INI on launch, preserving your existing values.
+2. Download **[FENB-2.5a-win32.zip](https://github.com/d3ede/fenb/releases/download/v2.5a/FENB-2.5a-win32.zip)**. Copy `mods/FENB.dll` into the game's `mods/` folder and keep FENB's `LICENSES.txt` in the game root.
+3. For a new installation, copy `FENB.ini` beside `Neuz.exe`. When upgrading, keep your existing INI and `FENB-presets/`. FENB adds missing settings to the INI on launch, preserving your existing values.
 4. Launch the game and press **Shift + Enter** to open the panel.
 
 **Migrating from [1.0a](https://github.com/d3ede/fenb/releases/tag/v1.0a) or earlier** requires these manual steps once. In step 1, replace the old FENB proxy with the loader. If another tool owns the root `d3d9.dll`, check compatibility before replacing it.
 
-**Optional automatic updates** are available with f2. Create an empty `flyff-modloader.updates` beside `Neuz.exe` to enable updates for enrolled mods. The loader downloads verified DLLs in the background and applies them on the next launch. Create `mods/FENB.dll.updates-disabled` to exclude FENB. The separate DLL and INI release assets are for the loader. [Update and recovery details](docs/RENDERING.md#modloader-updates-and-recovery).
+**Optional automatic updates** are available with f2. Create an empty `flyff-modloader.updates` beside `Neuz.exe` to enable updates for enrolled mods. The loader downloads verified DLLs in the background and applies them on the next launch. Create `mods/FENB.dll.updates-disabled` to exclude FENB. For 2.5a, update manually to install the new miniz license notice. DLL-only automatic updates to 2.5a are unavailable. [Update and recovery details](docs/RENDERING.md#modloader-updates-and-recovery).
 
 **Manual updates** replace `mods/FENB.dll` and FENB's license notices with the game closed. To uninstall, remove `mods/FENB.dll`. Keep the loader if other mods use it.
 

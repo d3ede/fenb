@@ -2,7 +2,7 @@ FENB — flyff-modloader installation / Установка
 
 ENGLISH
 -------
-FENB 2.2a
+FENB 2.5a
 FENB is a graphics mod for Flyff, inspired by ENBSeries. Requires Windows and
 an x86 DirectX 9 Flyff client. Homesickness is the current target; other clients
 and live coexistence with other mods still require verification. Depth effects
@@ -26,6 +26,9 @@ old FENB-owned root d3d9.dll with the modloader and add mods/FENB.dll. Do not
 rename the old proxy into mods/ or overwrite another tool's files. Keep settings
 and custom profiles. Compatible FTools builds may also be placed in mods/.
 
+For 2.5a, update manually to install the new miniz license notice.
+DLL-only automatic updates to 2.5a are unavailable.
+
 Automatic updates: with f2, create an empty flyff-modloader.updates beside
 Neuz.exe. The loader downloads updates for enrolled mods in the background
 and installs them on the next game launch. To opt out for FENB, create an empty
@@ -37,7 +40,7 @@ may remain. Preserve the modloader while other mods use it.
 
 РУССКИЙ
 -------
-FENB 2.2a
+FENB 2.5a
 FENB — графический мод для Flyff, вдохновлённый ENBSeries. Требуются Windows и
 x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; другие клиенты и
 совместная работа модов в игре ещё требуют проверки. Для чтения глубины FENB
@@ -60,6 +63,9 @@ x86-клиент Flyff с DirectX 9. Текущая цель — Homesickness; �
 FENB корневой d3d9.dll загрузчиком и добавьте mods/FENB.dll. Не переименовывайте
 старый прокси для помещения в mods/ и не заменяйте чужие файлы. Сохраните настройки
 и свои профили. Совместимую сборку FTools также можно положить в mods/.
+
+Для 2.5a обновитесь вручную, чтобы установить новое уведомление о лицензии miniz.
+Автоматическое обновление одной DLL до 2.5a недоступно.
 
 Автообновление: с f2 создайте пустой файл flyff-modloader.updates рядом с Neuz.exe.
 Загрузчик скачивает обновления подключённых модов в фоне и устанавливает их при
