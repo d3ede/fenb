@@ -1322,3 +1322,5 @@ float4 PuddleRipplePS(float2 uv:TEXCOORD0):COLOR0 {
     ReceiverDepth(RawDepth(at),material.b,Point(at,1),n)<=0)return base;
  return float4(tex2Dlod(Image,float4(at,0,0)).rgb,base.a);
 }
+
+#include "weather.hlsl"

@@ -234,7 +234,8 @@ bool Settings::upgradeConfig(const std::wstring &path) {
     constexpr std::string_view water[] = {"water_v2=0"};
     constexpr std::string_view scene[] = {"ao_grass_strength=0.25", "shadow_fx=0", "shadow_detailed=0",
         "shadow_strength=.92", "shadow_softness=.78", "shadow_distance=44", "shadow_light_distance=110",
-        "shadow_lighting=.72", "shadow_world=1", "shadow_world_length=1", "shadow_actors=1", "shadow_actor_length=1"};
+        "shadow_lighting=.72", "shadow_world=1", "shadow_world_length=1", "shadow_actors=1", "shadow_actor_length=1",
+        "weather_fx=0", "weather_fx_rain=1", "weather_fx_snow=1", "weather_fx_sand=1"};
     bool addWater = AddMissingIniKeys(ini, "[WaterFX]", water);
     bool addScene = AddMissingIniKeys(ini, "[SceneFX]", scene);
 #ifdef FENB_ENGINE_OPTIMIZATIONS
@@ -462,6 +463,7 @@ void Settings::preserveControls(const Settings &source) {
     KEEP(openOnStart) KEEP(engineOptimizations) KEEP(unlockFps) KEEP(backgroundActivity) KEEP(multithreadedAnimation) KEEP(preciseWaterDepth) KEEP(msaaSamples) KEEP(panelPage) KEEP(language)
         KEEP(timeOverride) KEEP(timeMinutes) KEEP(freezeTime) KEEP(weatherOverride) KEEP(weatherType)
             KEEP(weatherIntensity)
+    KEEP(weatherFX) KEEP(weatherRain) KEEP(weatherSnow) KEEP(weatherSand)
 #undef KEEP
 }
 void Settings::preset(int index) {

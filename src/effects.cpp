@@ -218,7 +218,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
         (resolvedSurface_.p || makeTexture(width_,height_,resolved_.out(),resolvedSurface_.out()));
     auto *finalSurface=protect ? resolvedSurface_.p : backbuffer;
     auto *finalImage=resolved_.p;
-    bool refreshOriginal=s.dof && s.dofRadius>0;
+    bool refreshOriginal=(s.dof && s.dofRadius>0) || (s.weatherEnabled() && processed==frame_);
     if ((s.fxaa || s.smaa) && scene_.postSurface()) {
         auto *graded = processed == frame_ ? scene_.postTexture() : frame_;
         auto *gradedSurface = processed == frame_ ? scene_.postSurface() : frameSurface_;

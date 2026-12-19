@@ -340,6 +340,7 @@ void Runtime::afterPresent(HRESULT result) {
     }
 }
 void Runtime::resetFrame(bool backbufferClear) {
+    fall_ = {};
     const bool effectsEnabled = settings.enabled && !compare;
     const bool grassEnabled = effectsEnabled && settings.hasGroundVegetation();
     const bool groundCoverEnabled = grassEnabled || (effectsEnabled && settings.snowDrifts);
@@ -370,7 +371,7 @@ void Runtime::resetFrame(bool backbufferClear) {
                                     settings.skateParticleCustomColor||grassEnabled));
     const auto now = GetTickCount64();
     static const auto windStart = now;
-    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive() || settings.localLighting || settings.surfaceReflections || settings.puddles) ? environment_.skyMinutes(settings) : -1.f,
+    effects_->sceneFX().beginFrame(flaris_, effectsEnabled && (settings.sky || settings.shadowsActive() || settings.localLighting || settings.surfaceReflections || settings.puddles || settings.weatherEnabled()) ? environment_.skyMinutes(settings) : -1.f,
                                    now - windStart, backbufferClear, worldKey, coastalWater, planarPaving, fastFrame_);
     grass_->beginFrame(groundCoverEnabled, hasPlayer ? player : nullptr, worldKey, flaris_,
                        effects_->sceneFX().localLights(settings), fastFrame_);
@@ -395,6 +396,24 @@ void Runtime::resetFrame(bool backbufferClear) {
     effectsSeen_ = settings.enabled;
     invalidateDrawState();
 }
+// Only replace actual submissions. A weather option alone never starts a storm.
+bool Runtime::replaceWeatherDraw() {
+    bool sand = settings.weatherSand && (drawFVF_ == 0x142 || drawFVF_ == 0x102);
+    if (!fall_.texture && !sand) return false;
+    DWORD blend = 0, write = TRUE;
+    if (sand)
+        sand = SUCCEEDED(device_->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend)) && blend &&
+               SUCCEEDED(device_->GetRenderState(D3DRS_ZWRITEENABLE, &write)) && !write;
+    if (!fall_.texture && !sand) return false;
+    Com<IDirect3DBaseTexture9> base;
+    if (FAILED(device_->GetTexture(0, base.out())) || !base.p || base->GetType() != D3DRTYPE_TEXTURE)
+        return false;
+    auto *texture = static_cast<IDirect3DTexture9 *>(base.p);
+    auto &scene = effects_->sceneFX();
+    if (texture == fall_.texture)
+        return scene.replaceWeather(settings, fall_.mode, fall_.intensity);
+    return sand && sfx_->sandTexture(texture) && scene.replaceWeather(settings, Settings::Weather::Sand, 1.f);
+}
 bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle) {
     if (effects_->sceneFX().skyCovered()) return true;
     if (!lost_ && !hudStarted_ && settings.enabled &&
@@ -414,6 +433,14 @@ bool Runtime::beforeWaterDraw(UINT upStride, DrawCall draw,ParticleDraw particle
     if(!lost_&&!hudStarted_&&settings.enabled&&settings.hasGroundCover()&&!compare&&
        sceneBackbuffer_&&drawTarget_==sceneBackbuffer_)
         grass_->beforeTranslucency(settings,!inScene_);
+    if (!lost_ && sawWorld_ && !hudStarted_ && !compare && settings.weatherEnabled() &&
+        !vertexShaderActive_ && fvfKnown_ && (drawFVF_ & D3DFVF_POSITION_MASK) == D3DFVF_XYZ &&
+        sceneBackbuffer_ && drawTarget_ == sceneBackbuffer_ && particle.primitives && replaceWeatherDraw()) {
+        // Skipping a UP draw must still clear its bindings.
+        if (particle.data) device_->SetStreamSource(0, nullptr, 0, 0);
+        if (particle.indices) device_->SetIndices(nullptr);
+        return true;
+    }
     const bool skateDraw=!lost_&&!hudStarted_&&settings.enabled&&settings.sfx&&!compare&&
         !vertexShaderActive_&&fvfKnown_&&sceneBackbuffer_&&drawTarget_==sceneBackbuffer_;
     auto colorChannel=[](float v){return DWORD(std::clamp(v,0.f,1.f)*255+.5f);};
@@ -762,8 +789,11 @@ void Runtime::beforeDraw(UINT primitives, UINT vertices) {
             if (SUCCEEDED(device_->GetRenderState(D3DRS_ZWRITEENABLE, &write)) && write &&
                 SUCCEEDED(device_->GetRenderState(D3DRS_ZENABLE, &depth)) && depth &&
                 SUCCEEDED(device_->GetTransform(D3DTS_PROJECTION, &projection)) &&
-                std::abs(projection._34 - 1) < .001f && std::abs(projection._44) < .001f)
+                std::abs(projection._34 - 1) < .001f && std::abs(projection._44) < .001f) {
                 sawWorld_ = true;
+                if (!compare && settings.weatherEnabled() && (settings.weatherRain || settings.weatherSnow))
+                    fall_ = environment_.precipitation(settings);
+            }
         }
         return;
     }
@@ -799,7 +829,7 @@ void Runtime::finishWorld() {
 #ifdef FENB_DIAGNOSTICS
     grass_->probe(*probe_,true);
 #endif
-    if (!settings.postEnabled(effects_->sceneFX().localLights(settings))) {
+    if (!settings.postEnabled(effects_->sceneFX().localLights(settings), effects_->sceneFX().weatherSeen())) {
         if(settings.waterActive() && settings.wakeStrength()>0 && waterDraws>0)sfx_->snapshotWorld();
         return;
     }
@@ -908,7 +938,7 @@ void Runtime::beforePresent(IDirect3DSwapChain9 *provided, DWORD flags, HWND win
     if (main) publishPanel(subclassed_);
     if (!visible || !settings.customCursor || (main && !panel))
         updateCursor(false);
-    const bool post = settings.postEnabled(effects_->sceneFX().localLights(settings));
+    const bool post = settings.postEnabled(effects_->sceneFX().localLights(settings), effects_->sceneFX().weatherSeen());
     if (!settings.enabled || !post)
         effects_->idle(settings);
     // Final-frame filtering would recolor HUD. Only use this fallback if the frame

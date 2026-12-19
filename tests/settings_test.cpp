@@ -24,6 +24,7 @@ int main() {
         CHECK(upgraded.waterV2 == shipped.waterV2 && upgraded.aoGrassStrength == shipped.aoGrassStrength);
         CHECK(upgraded.shadowFX == shipped.shadowFX && upgraded.shadowLightDistance == shipped.shadowLightDistance);
         CHECK(upgraded.shadowStrength == 1.2f);
+        CHECK(!upgraded.weatherFX && upgraded.weatherRain && upgraded.weatherSnow && upgraded.weatherSand);
         auto readIni = [path] {
             char bytes[2048]{};
             FILE *file = _wfopen(path, L"rb");
@@ -35,6 +36,7 @@ int main() {
         auto text = readIni();
         CHECK(text.starts_with("; personal notes\r\n") && text.ends_with("[Custom]\r\nkeep_this=1"));
         CHECK(text.find("[WaterFX]\r\nwater=0\r\nwater_v2=0\r\n") != text.npos);
+        CHECK(text.find("weather_fx_sand=1\r\n") != text.npos);
         CHECK(text.find("ao_grass_strength=0.25\r\n") != text.npos);
         CHECK(Settings::upgradeConfig(path) && readIni() == text);
         CHECK(DeleteFileW(path));
@@ -297,6 +299,25 @@ int main() {
         Settings environment;
         CHECK(!environment.timeOverride && !environment.weatherOverride && environment.freezeTime);
         environment.timeOverride = true;
+        CHECK(!environment.weatherEnabled() && environment.weatherRain && environment.weatherSnow && environment.weatherSand);
+        for (int mask=0; mask<8; ++mask) {
+            Settings weather;
+            weather.weatherFX=true;
+            weather.weatherRain=mask&1; weather.weatherSnow=mask&2; weather.weatherSand=mask&4;
+            weather.sanitize();
+            CHECK(weather.weatherEnabled()==bool(mask) && !weather.weatherOverride);
+            CHECK(weather.replaces(Settings::Weather::Rain)==bool(mask&1));
+            CHECK(weather.replaces(Settings::Weather::Snow)==bool(mask&2));
+            CHECK(weather.replaces(Settings::Weather::Sand)==bool(mask&4));
+            CHECK(!weather.replaces(Settings::Weather::None));
+            CHECK(weather.save(L"build/weather-settings.ini"));
+            Settings loaded;
+            CHECK(loaded.load(L"build/weather-settings.ini") && loaded==weather);
+            loaded.weatherFX=false;
+            CHECK(!loaded.weatherEnabled() && !loaded.replaces(Settings::Weather::Rain));
+            loaded.weatherFX=true;
+            CHECK(loaded==weather);
+        }
         environment.weatherOverride = true;
         environment.freezeTime = false;
         environment.timeMinutes = 1110;
@@ -591,6 +612,7 @@ int main() {
         controls.freezeTime = false;
         controls.weatherType = 2;
         controls.weatherIntensity = 38;
+        controls.weatherFX = true; controls.weatherRain = false;
         controls.snowOvercast = true;
         controls.frostVignette = true;controls.iceWater = true;controls.flarisSummer = true;
         auto profile = controls;

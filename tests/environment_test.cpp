@@ -168,6 +168,17 @@ int main() {
         FrameScope scope(binding, frame, s, 1000);
         CHECK(!memcmp(&clock, &savedClock, sizeof(clock)) && !initializations && !option);
     }
+    s.weatherFX = true;
+    CHECK(!CurrentFall(binding, s).texture);
+    option = 1;
+    CHECK(CurrentFall(binding, s).mode == Settings::Weather::Snow && CurrentFall(binding, s).texture == gameTexture);
+    s.weatherSnow = false;
+    CHECK(!CurrentFall(binding, s).texture);
+    s.weatherSnow = true;
+    count = 0;
+    CHECK(!CurrentFall(binding, s).texture);
+    count = 400;
+    option = 0;
     s.timeOverride = s.weatherOverride = true;
     s.timeMinutes = 1110;
     s.weatherType = 1;
@@ -177,6 +188,8 @@ int main() {
         CHECK(clock.fixed && clock.hour == 18 && clock.minute == 30 && clock.day == 7);
         CHECK(initialized && initializations == 1 && mode == 2 && count == 100 && option == 1);
         CHECK(texture && texture != gameTexture);
+        const auto fall = CurrentFall(binding, s);
+        CHECK(fall.texture == texture && fall.mode == Settings::Weather::Rain && fall.intensity == .25f);
     }
     CHECK(!memcmp(&clock, &savedClock, sizeof(clock)));
     CHECK(!memcmp(sky.get(), savedSky.get(), 0x2b03c) && !option);

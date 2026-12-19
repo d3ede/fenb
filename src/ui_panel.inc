@@ -272,6 +272,7 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
                 {"aa", g(UiText::PanelSections), Tr(UiText::Antialiasing), nullptr, 3},
                 {"water", g(UiText::PanelSections), "WaterFX", nullptr, 1},
                 {"shadowfx", g(UiText::PanelSections), g(UiText::ShadowFX), nullptr, 10},
+                {"weatherfx", g(UiText::PanelSections), g(UiText::WeatherFX), nullptr, 11},
                 {"optimization", g(UiText::PanelSections), Tr(UiText::Optimization), nullptr, 7},
                 {"tone", g(UiText::PanelColor), g(UiText::PanelTone), &s.color},
                 {"lights", g(UiText::PanelColor), g(UiText::PanelLights), &s.color},
@@ -344,6 +345,7 @@ std::vector<PanelItem> PanelItems(Runtime &r) {
 }
 const char *PanelTitle(int page) {
     switch (page) {
+    case 11:return Tr(UiText::WeatherFX);
     case 10:return Tr(UiText::ShadowFX);
     case 9:return Tr(UiText::Grass);
     case 8:
@@ -439,21 +441,21 @@ void ResetPanelParameters(int page, int item, Settings &s, bool puddleItem=false
 #define DF(x) s.x = d.x
     if (page == 0)
         switch (item) {
-        case 5:
+        case 6:
             DF(exposure);
             DF(contrast);
             DF(gamma);
             break;
-        case 6:
+        case 7:
             DF(highlights);
             DF(shadows);
             break;
-        case 7:
+        case 8:
             DF(temperature);
             DF(tint);
             DF(saturation);
             break;
-        case 8:
+        case 9:
             s.resetBloom();
             break;
         }
@@ -601,21 +603,21 @@ void PanelParameters(Runtime &r, int item) {
     }
     if (page == 0)
         switch (item) {
-        case 5:
+        case 6:
             SR(Exposure, ExposureHelp, exposure, -2, 2, "%+.2f", .01f);
             SR(Contrast, ContrastHelp, contrast, .5f, 1.5f, "%.2f", .01f);
             SR(Gamma, GammaHelp, gamma, .5f, 2, "%.2f", .01f);
             break;
-        case 6:
+        case 7:
             SR(Highlights, HighlightsHelp, highlights, -.5f, .5f, "%+.2f", .01f);
             SR(Shadows, ShadowsHelp, shadows, -.5f, .5f, "%+.2f", .01f);
             break;
-        case 7:
+        case 8:
             SR(Temperature, TemperatureHelp, temperature, -1, 1, "%+.2f", .01f);
             SR(Tint, TintHelp, tint, -1, 1, "%+.2f", .01f);
             SR(Saturation, SaturationHelp, saturation, 0, 2, "%.2f", .01f);
             break;
-        case 8: {
+        case 9: {
             SR(Strength, BloomStrengthHelp, bloomStrength, 0, 2, "%.2f", .01f);
             SR(BrightnessThreshold, BrightnessThresholdHelp, threshold, 0, 1, "%.2f", .01f);
             SR(ThresholdSoftness, ThresholdSoftnessHelp, knee, .001f, .5f, "%.2f", .01f);
@@ -996,13 +998,30 @@ void PanelEditor(Runtime &r) {
         r.editorSelection[1] = 6;
     }
     auto &s = r.settings;
+    if (r.editorPage == 11) {
+        // Keep all three choices visible and editable even with replacement off.
+        ImGui::BeginChild("panel-inspector-weatherfx", {0, 0}, ImGuiChildFlags_None);
+        ImGui::PushID("weatherfx");
+        PanelToggle("weather-master", Tr(UiText::WeatherFX), s.weatherFX, Tr(UiText::WeatherFXHelp));
+        PanelNote(Tr(UiText::WeatherFXHelp));
+        ImGui::Separator();
+        PanelToggle("rain", Tr(UiText::WeatherRain), s.weatherRain, Tr(UiText::RainFXHelp));
+        PanelNote(Tr(UiText::RainFXHelp));
+        PanelToggle("snow", Tr(UiText::WeatherSnow), s.weatherSnow, Tr(UiText::SnowFXHelp));
+        PanelNote(Tr(UiText::SnowFXHelp));
+        PanelToggle("sand", Tr(UiText::WeatherSand), s.weatherSand, Tr(UiText::SandFXHelp));
+        PanelNote(Tr(UiText::SandFXHelp));
+        ImGui::PopID();
+        ImGui::EndChild();
+        return;
+    }
     const bool waterPage = r.editorPage == 1;
     auto items = PanelItems(r);
     if (items.empty())
         return;
     int &selected = r.editorPage == 2 ? r.sceneSelection : r.editorSelection[r.editorPage];
     if (selected < 0 || selected >= int(items.size()) || items[selected].link >= 0)
-        selected = r.editorPage == 0 ? 5 : 0;
+        selected = r.editorPage == 0 ? 6 : 0;
     const auto origin = ImGui::GetCursorScreenPos();
     const auto available = ImGui::GetContentRegionAvail();
     const float width = available.x, height = std::max(65.f, available.y - 1), rail = 174, gap = 15;
@@ -1145,7 +1164,7 @@ void PanelEditor(Runtime &r) {
     const auto p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
     auto *draw = ImGui::GetWindowDrawList();
-    const bool showEnable = item.enabled && !(r.editorPage == 0 && selected >= 5 && selected <= 7);
+    const bool showEnable = item.enabled && !(r.editorPage == 0 && selected >= 6 && selected <= 8);
     const char *help = r.editorPage == 2 ? Tr(sceneItems[selected].description) : PanelDescription(r.editorPage);
     if(r.editorPage==10)help=Tr(selected==0?UiText::ShadowHelp:selected==1?UiText::ShadowWorldHelp:UiText::ShadowActorsHelp);
     if(r.editorPage==8)help=Tr(selected==0?UiText::MaterialsCoverage:selected==2?UiText::MaterialSnowNote:
@@ -1232,7 +1251,7 @@ void PanelEditor(Runtime &r) {
 void DrawPanelEditor(Runtime &r) {
     if (r.resetEditorSelection) {
         r.editorSelection.fill(0);
-        r.editorSelection[0] = 5;
+        r.editorSelection[0] = 6;
         r.sceneSelection = 0;
         r.resetEditorSelection = false;
     }

@@ -15,6 +15,7 @@
 
 namespace {
 int failures=0;
+bool previewSand=false;
 bool Check(bool ok,const char* name) { printf("%s: %s\n",ok?"PASS":"FAIL",name); if(!ok)++failures; return ok; }
 LRESULT CALLBACK Wnd(HWND h,UINT m,WPARAM w,LPARAM l) {
     if(m==WM_CLOSE){DestroyWindow(h);return 0;}
@@ -113,6 +114,19 @@ bool ParticleFrame(IDirect3DDevice9 *d, bool visible, DWORD background=0xff1a345
             DWORD c=i?0xff1040ff:0xffff7508;
             Q q[]={{x-.5f,.8f,1,c,0,0},{x+.5f,.8f,1,c,1,0},{x-.5f,-.8f,1,c,0,1},{x+.5f,-.8f,1,c,1,1}};
             ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Q)));
+        }
+        if (previewSand) {
+            // A separate tagged sprite exercises the same draw boundary as a desert emitter.
+            Com<IDirect3DTexture9> dust;
+            DWORD tag=2;
+            if (FAILED(d->CreateTexture(128,128,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,dust.out(),nullptr)))
+                return false;
+            dust->SetPrivateData(SfxTag,&tag,sizeof(tag),0);
+            dust->SetPrivateData(SandTag,&tag,sizeof(tag),0);
+            d->SetTexture(0,dust);
+            Q puff[]={{-.1f,.1f,1,0,0,0},{.1f,.1f,1,0,1,0},{-.1f,-.1f,1,0,0,1},{.1f,-.1f,1,0,1,1}};
+            ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,puff,sizeof(Q)));
+            d->SetTexture(0,art);
         }
         // Same geometry and blend as the skills, but the center ring is an
         // elemental weapon ribbon. It must keep the world's normal grading.
@@ -339,13 +353,15 @@ int main(int argc,char** argv) {
     bool interactive=argc>1 && strcmp(argv[1],"--preview")==0;
     bool aaTest=argc>1 && strcmp(argv[1],"--aa-test")==0;
     bool aoTest=argc>1 && strcmp(argv[1],"--ao-test")==0;
-    bool particleTest=argc>1 && strcmp(argv[1],"--particle-test")==0;
+    bool weatherTest=argc>1 && !strcmp(argv[1],"--weather-test");
+    bool particleTest=weatherTest || (argc>1 && strcmp(argv[1],"--particle-test")==0);
     auto dir=Directory(); auto config=dir+L"FENB.ini";
     Settings saved;saved.load(config);
     Settings test; test.openOnStart=!aaTest && !aoTest;test.exposure=.12f;
     if(particleTest){
         test.openOnStart=test.bloom=test.preciseWaterDepth=test.water=false;
         test.saturation=0;test.smaa=true;
+        if (weatherTest) {test.weatherFX=true;test.color=false;}
     }
     if(aoTest){
         test.bloom=test.color=false;
@@ -380,6 +396,24 @@ int main(int argc,char** argv) {
     HRESULT hr=d3d->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,dev.out());
     if(FAILED(hr))hr=d3d->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,dev.out());
     if(!Check(SUCCEEDED(hr),"create DX9 device"))return 4;
+    if(weatherTest) {
+        previewSand=true;
+        Com<IDirect3DSurface9> back;
+        Check(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out())) &&
+              ParticleFrame(dev,true) && ParticleFrame(dev,true),"draw sand and skills before HUD");
+        if(back.p) {
+            DWORD sky=Sample(dev,back,125,344);
+            Check((sky>>16)>(sky&255),"replace tagged desert effect with warm dust");
+            Check(Sample(dev,back,10,10)==0x22cc77,"keep HUD outside WeatherFX");
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-weather.png"),"save weather preview");
+            previewSand=false;
+            Check(ParticleFrame(dev,true) && Sample(dev,back,125,344)==0x1a3456,
+                  "leave other particles and clear skies alone");
+        }
+        Drop(back.p);Drop(dev.p);saved.save(config);
+        return failures?1:0;
+    }
     if(particleTest){
         Com<IDirect3DSurface9> back;
         Check(SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out())) &&

@@ -19,7 +19,11 @@ std::wstring ModuleDirectory() {
 void Log(const char *s) {
     puts(s);
 }
+struct DepthCopyFixture {
+    static void portable(DepthCopy &depth) { depth.portableOnly_ = true; }
+};
 struct SceneFXFixture {
+    static void portable(SceneFX &fx) { DepthCopyFixture::portable(fx.depth_); }
     static UINT terrainDraws(const SceneFX &fx) { return fx.terrainDraws_; }
     static UINT actorDraws(const SceneFX &fx) { return fx.shadows_[1].draws; }
     static bool actorReady(const SceneFX &fx) { return fx.shadows_[1].ready && !fx.shadowFailed_; }
@@ -478,8 +482,11 @@ int main(int argc, char **argv) {
         DWORD color;
     };
     Com<IDirect3DTexture9> grassMask;
+    Settings::Weather weather = Settings::Weather::None;
+    bool weatherReplaced = false;
+    ULONGLONG weatherTick = 0;
     auto render = [&](bool solid = false) {
-        fx.sceneFX().beginFrame(flarisPaving,clockMinutes);
+        fx.sceneFX().beginFrame(flarisPaving,clockMinutes,weatherTick);
         d->SetVertexShader(nullptr);
         d->SetPixelShader(nullptr);
         d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
@@ -1056,6 +1063,7 @@ int main(int argc, char **argv) {
             d->SetRenderState(D3DRS_MULTISAMPLEMASK,0);
             d->SetRenderState(D3DRS_WRAP0,D3DWRAP_U|D3DWRAP_V);
         }
+        weatherReplaced = fx.sceneFX().replaceWeather(settings, weather, 1.f);
         // Match Runtime::finishWorld's early out for the isolated light benchmark.
         if (!lightBenchmark || settings.postEnabled(fx.sceneFX().localLights(settings))) {
             StateGuard state(d);
@@ -1139,10 +1147,54 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    bool portableWeather = argc>1 && !strcmp(argv[1], "--weather-portable");
+    if (portableWeather) SceneFXFixture::portable(fx.sceneFX());
     CHECK(render());
     auto original = Read(d);
     CHECK(original.size() == W * H);
     CHECK(Save(original, L"build/scene-original.bmp"));
+    if (!surfaceOnly) {
+        auto saved = settings;
+        settings.weatherFX = true;
+        CHECK(render() && !weatherReplaced);
+        auto clear = Read(d);
+        weather = Settings::Weather::Rain;
+        CHECK(render() && !weatherReplaced); // first frame keeps the native draw
+        for (auto mode : {Settings::Weather::Rain, Settings::Weather::Snow, Settings::Weather::Sand}) {
+            weather = mode;
+            weatherTick = 800;
+            CHECK(render() && weatherReplaced);
+            auto first = Read(d);
+            CHECK(ColorDifference(clear, first) > 10000);
+            CHECK(first[12*W+12] == original[12*W+12]);
+            CHECK(Save(first, mode == Settings::Weather::Rain ? L"build/weather-rain.bmp" :
+                mode == Settings::Weather::Snow ? L"build/weather-snow.bmp" : L"build/weather-sand.bmp"));
+            weatherTick += 280;
+            CHECK(render() && weatherReplaced && ColorDifference(first, Read(d)) > 1000);
+        }
+        settings.weatherSand = false;
+        CHECK(render() && !weatherReplaced);
+        // MSAA resolve dithers checkerboard edges even between identical clear frames.
+        auto disabled = Read(d);
+        unsigned error = 0;
+        for (size_t i = 0; i < clear.size(); ++i)
+            for (int shift : {0, 8, 16})
+                error += abs(int((clear[i]>>shift)&255) - int((disabled[i]>>shift)&255));
+        CHECK(error <= (pp.MultiSampleType ? clear.size()/4 : 0));
+        CHECK(disabled[12*W+12] == original[12*W+12]);
+        settings.weatherFX = false;
+        weather = Settings::Weather::Snow;
+        CHECK(render() && !weatherReplaced);
+        settings = saved;
+        weather = Settings::Weather::None;
+        weatherTick = 0;
+        if (portableWeather) {
+            D3DADAPTER_IDENTIFIER9 adapter{};
+            root->GetAdapterIdentifier(0,0,&adapter);
+            printf("PASS: WeatherFX without NVAPI on %s\n", adapter.Description);
+            return 0;
+        }
+    }
     if(!surfaceOnly) {
     settings.color=true;settings.exposure=1;
     CHECK(render());auto normalPost=Read(d);

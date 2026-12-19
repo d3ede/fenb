@@ -46,9 +46,18 @@ struct Settings {
     bool shadowsActive() const {
         return shadowFX && (shadowWorld || shadowActors) && (shadowStrength > 0 || shadowLighting > 0);
     }
-    bool postEnabled(bool allowLocal = true) const {
+    enum class Weather { None, Rain, Snow, Sand };
+    bool replaces(Weather mode) const {
+        return enabled && weatherFX && ((mode == Weather::Rain && weatherRain) ||
+            (mode == Weather::Snow && weatherSnow) || (mode == Weather::Sand && weatherSand));
+    }
+    bool weatherEnabled() const {
+        return enabled && weatherFX && (weatherRain || weatherSnow || weatherSand);
+    }
+    bool postEnabled(bool allowLocal = true, bool allowWeather = true) const {
         return frostVignette || bloom || color || ssao || sunRays || fog || dof || adaptation || (allowLocal && localLighting) || fxaa ||
-               smaa || shadowsActive() || lightingBalance || surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);
+               smaa || shadowsActive() || (allowWeather && weatherEnabled()) || lightingBalance ||
+               surfaceReflections || puddles || (sharpening && sharpeningStrength > 0);
     }
     bool trackParticles() const {
         return sfx || postEnabled() || (waterActive() && wakeStrength()>0);

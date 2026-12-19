@@ -37,6 +37,28 @@ UI_TEXT(FrostVignetteHelp, "Adds a subtle icy border to the world view, leaving 
 UI_TEXT(IceWater, "Ice on water", "Лёд на воде", "Agua congelada", "Água congelada")
 UI_TEXT(IceWaterHelp, "Changes only the appearance of water. You cannot walk on the ice.", "Меняет только внешний вид воды. Ходить по льду нельзя.", "Solo cambia el aspecto del agua. No permite caminar sobre el hielo.", "Altera apenas a aparência da água. Não é possível andar sobre o gelo.")
 UI_TEXT(WeatherClear, "Clear", "Ясно", "Despejado", "Céu limpo")
+UI_TEXT(WeatherFX, "WeatherFX", "WeatherFX", "WeatherFX", "WeatherFX")
+UI_TEXT(WeatherSand, "Sandstorm", "Песчаная буря", "Tormenta de arena", "Tempestade de areia")
+UI_TEXT(WeatherFXHelp,
+    "Select any combination of effects to replace. WeatherFX follows the game. Change the weather under World.",
+    "Можно выбрать несколько эффектов для замены. WeatherFX следует за погодой в игре. Изменить её можно в разделе «Мир».",
+    "Elige los efectos que quieras sustituir. WeatherFX se adapta al clima del juego. Puedes cambiarlo en Mundo.",
+    "Escolha os efeitos que deseja substituir. O WeatherFX acompanha o clima do jogo. Para mudar o clima, acesse Mundo.")
+UI_TEXT(RainFXHelp,
+    "Wind tilts the drops. Splashes and rings appear on wet ground. Enable rain puddles under World for gradual pooling and reflections.",
+    "Ветер отклоняет капли. На мокрой земле видны брызги и круги. Чтобы вода скапливалась и отражала окружение, включите лужи в разделе «Мир».",
+    "El viento inclina las gotas. Aparecen salpicaduras y ondas en el suelo mojado. Activa los charcos en Mundo para que el agua se acumule y refleje el entorno.",
+    "O vento desvia as gotas. Respingos e ondulações aparecem no chão molhado. Ative as poças em Mundo para que a água se acumule e reflita o ambiente.")
+UI_TEXT(SnowFXHelp,
+    "Flakes drift in gusts and soften near the camera. Snow cover is controlled separately under World.",
+    "Снежинки кружатся на ветру и размываются вблизи камеры. Снежный покров настраивается отдельно в разделе «Мир».",
+    "Las ráfagas arrastran los copos, que se desenfocan cerca de la cámara. La nieve del suelo se ajusta por separado en Mundo.",
+    "As rajadas carregam os flocos, que ficam desfocados perto da câmera. Ajuste a cobertura de neve separadamente em Mundo.")
+UI_TEXT(SandFXHelp,
+    "Gusts sweep sand along the ground. Dust softens distant scenery and catches the sunlight.",
+    "Порывы ветра гонят песок вдоль земли. Пыль рассеивает солнечный свет и скрывает дальние объекты.",
+    "Las ráfagas arrastran arena por el suelo. El polvo dispersa la luz del sol y difumina el paisaje a lo lejos.",
+    "As rajadas arrastam areia pelo chão. A poeira dispersa a luz do sol e suaviza a paisagem ao longe.")
 UI_TEXT(WeatherRain, "Rain", "Дождь", "Lluvia", "Chuva")
 UI_TEXT(WeatherSnow, "Snow", "Снег", "Nieve", "Neve")
 UI_TEXT(WeatherIntensity, "Intensity", "Интенсивность", "Intensidad", "Intensidade")

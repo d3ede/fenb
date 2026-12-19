@@ -395,6 +395,16 @@ class SfxFX {
                        !memcmp(SfxIdentities[lo].hash, digest, 32)
                    ? SfxIdentities[lo].kind
                    : 4;
+        // Bahara_Sand_01 and sfx_Bahara_Sand_01 share both level-zero images.
+        // Never treat the generic smoke texture used by several skills as sand.
+        static constexpr BYTE sandBGRA[] = {
+            0x02,0xc4,0x17,0x96,0xde,0x2e,0x24,0xdc,0x31,0x9a,0xa1,0x2f,0x8b,0x0b,0x9f,0xed,
+            0xcd,0x4f,0xd0,0x6c,0xe3,0x12,0x4f,0xd0,0x1e,0x90,0xbc,0xef,0xd3,0x5a,0x79,0xa8};
+        static constexpr BYTE sandDXT[] = {
+            0x51,0x5a,0x25,0x29,0x56,0xf5,0x7b,0xae,0xe4,0x1a,0xc9,0xff,0x19,0x0d,0x8a,0xa7,
+            0xe2,0x39,0xe7,0x8d,0xb9,0x4e,0xaf,0xa6,0x3f,0xd1,0x0a,0xb5,0xec,0xbe,0xdd,0x8b};
+        if (!memcmp(digest, sandBGRA, 32) || !memcmp(digest, sandDXT, 32))
+            texture->SetPrivateData(SandTag, &kind, 4, 0);
         if (kind >= 7 && kind <= 10)
             texture->SetPrivateData(GlowTag, &SfxIdentities[lo].glow, sizeof(DWORD), 0);
         texture->SetPrivateData(SfxTag, &kind, 4, 0);
@@ -402,6 +412,14 @@ class SfxFX {
     }
 
   public:
+    bool sandTexture(IDirect3DTexture9 *texture) {
+        D3DSURFACE_DESC d{};
+        if (FAILED(texture->GetLevelDesc(0, &d)) || d.Width != 128 || d.Height != 128)
+            return false;
+        classify(texture);
+        DWORD tag = 0, bytes = sizeof(tag);
+        return SUCCEEDED(texture->GetPrivateData(SandTag, &tag, &bytes));
+    }
     explicit SfxFX(IDirect3DDevice9 *d) : device_(d),coverage_(d) {
 #ifdef FENB_FRAME_LAB
         trail_timing::stats.init();

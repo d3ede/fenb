@@ -101,7 +101,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.h
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow_shaders.hpp" shadow
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shaders.hpp" scene
   COMMAND shaderc "${CMAKE_CURRENT_SOURCE_DIR}/shaders/smaa.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/generated/smaa_shaders.hpp" smaa
-  DEPENDS shaderc shaders/shadow.hlsl shaders/scene.hlsl shaders/smaa.hlsl vendor/smaa/SMAA.hlsl)
+  DEPENDS shaderc shaders/shadow.hlsl shaders/scene.hlsl shaders/weather.hlsl shaders/smaa.hlsl vendor/smaa/SMAA.hlsl)
 # The native adapters use x86 MSVC inline assembly and structured exceptions.
 set(FENB_ENGINE_DEFAULT OFF)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")

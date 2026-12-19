@@ -69,6 +69,10 @@ inline void ApplyBuiltInVisuals(Settings &s, int index) {
     s.shadowWorldLength = 1.000000f;
     s.shadowActors = true;
     s.shadowActorLength = 1.000000f;
+    s.weatherFX = false;
+    s.weatherRain = true;
+    s.weatherSnow = true;
+    s.weatherSand = true;
     s.terrainClouds = true;
     s.terrainCloudStyle = 0.000000f;
     s.terrainCloudTint = 1.000000f;

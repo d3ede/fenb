@@ -305,6 +305,22 @@ void Environment::reset() {
     std::lock_guard lock(s.mutex);
     s.frame.reset();
 }
+environment_detail::Precipitation environment_detail::CurrentFall(const Binding &b, const Settings &s) {
+    if (!b || !*b.player || !*b.weatherOption)
+        return {};
+    int mode = Field<int>(b.sky, Mode), count = Field<int>(b.sky, Count);
+    auto type = mode == 2 ? Settings::Weather::Rain : mode == 3 ? Settings::Weather::Snow : Settings::Weather::None;
+    auto *texture = Field<IDirect3DTexture9 *>(b.sky, Texture);
+    if (!texture || count <= 0 || !s.replaces(type))
+        return {};
+    float amount = s.weatherOverride && s.weatherType == int(type) ? s.weatherIntensity / 100.f : count / 400.f;
+    return {texture, type, std::clamp(amount, 0.f, 1.f)};
+}
+environment_detail::Precipitation Environment::precipitation(const Settings &settings) const {
+    auto &s = State();
+    std::lock_guard lock(s.mutex);
+    return environment_detail::CurrentFall(s.binding, settings);
+}
 float Environment::rainIntensity(const Settings &settings) const {
     if (settings.weatherOverride)
         return settings.weatherType == 1 ? std::clamp(settings.weatherIntensity/100.f,0.f,1.f) : 0.f;

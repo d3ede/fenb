@@ -288,6 +288,8 @@ if ($Tests) {
     if($LASTEXITCODE){throw 'Scene FX test build failed'}
     & '.\build\scene-fx-test.exe'
     if($LASTEXITCODE){throw 'Scene FX tests failed'}
+    & './build/scene-fx-test.exe' '--weather-portable'
+    if($LASTEXITCODE){throw 'Portable WeatherFX tests failed'}
     & '.\build\scene-fx-test.exe' '--msaa'
     if($LASTEXITCODE){throw 'MSAA scene FX tests failed'}
     & '.\build\scene-fx-test.exe' '--depth16'
@@ -331,6 +333,8 @@ if ($Tests) {
     if ($LASTEXITCODE) { throw 'Close-range occlusion tests failed' }
     & (Join-Path $outputDirectory 'FENB-preview.exe') '--particle-test'
     if ($LASTEXITCODE) { throw 'Adaptive particle tests failed' }
+    & (Join-Path $outputDirectory 'FENB-preview.exe') '--weather-test'
+    if ($LASTEXITCODE) { throw 'Weather replacement test failed' }
     & $cxx '-std=c++20' '-O2' '-static' '-Isrc' 'tests/hud_test.cpp' 'src/settings.cpp' '-ld3d9' '-ldxguid' '-o' "$outputDirectory/hud-test.exe"
     if($LASTEXITCODE){throw 'HUD test build failed'}
     & (Join-Path $outputDirectory 'hud-test.exe')

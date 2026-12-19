@@ -252,7 +252,7 @@ int main(int argc,char **argv) {
         puts("PASS: all seven native optimization controls toggle with graphics on/off in every locale using the mapped client ABI; no client callback executed.");
         return 0;
     }
-    CHECK(r.editorSelection[0]==5 && inspector());
+    CHECK(r.editorSelection[0]==6 && inspector());
     const auto body=inspector()->Pos;
     const float width=inspector()->Size.x, rowY=body.y+34;
     r.settings.exposure=.8f;frame();
@@ -273,6 +273,18 @@ int main(int argc,char **argv) {
     control("shadow-actors","enabled");r.settings.shadowActorLength=1.6f;
     control("shadow-actors","reset-section");CHECK(r.settings.shadowActorLength==1 && r.settings.shadowActors);
     activate(activeWindow("/panel-navigation_"),"shadow-master");
+    activate(child(),"back");
+    selectItem("weatherfx");CHECK(r.editorPage==11 && !r.settings.weatherFX);
+    control("weatherfx","weather-master");
+    CHECK(r.settings.weatherFX && r.settings.weatherRain && r.settings.weatherSnow && r.settings.weatherSand);
+    control("weatherfx","snow");
+    CHECK(r.settings.weatherRain && !r.settings.weatherSnow && r.settings.weatherSand);
+    control("weatherfx","rain");
+    CHECK(!r.settings.weatherRain && !r.settings.weatherSnow && r.settings.weatherSand);
+    control("weatherfx","weather-master");
+    CHECK(!r.settings.weatherFX && !r.settings.weatherRain && !r.settings.weatherSnow && r.settings.weatherSand);
+    control("weatherfx","rain");control("weatherfx","snow");
+    control("weatherfx","sand");CHECK(!r.settings.weatherSand);control("weatherfx","sand");
     activate(child(),"back");
     selectItem("water");CHECK(r.editorPage==1);selectItem("method");CHECK(r.editorSelection[1]==6);
     CHECK(r.settings==beforeNavigation);
@@ -359,7 +371,7 @@ int main(int argc,char **argv) {
         activate(popup,id.c_str());CHECK(r.settings.matchingPreset()==i);
         CHECK(r.settings.language==Language::Russian && !r.settings.customCursor && !r.settings.interfaceMotion);
     }
-    r.editorPage=0;r.resetEditorSelection=true;frame();frame();CHECK(r.editorSelection[0]==5&&r.sceneSelection==0);
+    r.editorPage=0;r.resetEditorSelection=true;frame();frame();CHECK(r.editorSelection[0]==6&&r.sceneSelection==0);
     CreateDirectoryW(L"build/ui-integrated",nullptr);
     r.settings.water=true;io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);frame();
     for(int language=0;language<static_cast<int>(LanguageCount);++language){
@@ -630,13 +642,14 @@ int main(int argc,char **argv) {
         control("microcontrast","reset-section");CHECK(r.settings.sharpening&&r.settings.sharpeningStrength==Settings{}.sharpeningStrength&&r.settings.textureContrast==Settings{}.textureContrast&&r.settings.language==static_cast<Language>(language));
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-microcontrast.png").c_str()));control("microcontrast","enabled");CHECK(!r.settings.sharpening);
         r.settings.weatherOverride=true;r.settings.weatherType=2;
-        r.settings.shadowFX=true;
+        r.settings.shadowFX=true; r.settings.weatherFX=true;
         r.settings.waterV2=false;
         struct View{int page,item;const wchar_t *name;};
-        const View views[]={{0,5,L"tone"},{0,8,L"bloom"},{10,0,L"shadow"},{10,1,L"shadow-world"},{10,2,L"shadow-actors"},{1,0,L"water"},{1,6,L"reflections"},{1,7,L"trace"},{2,0,L"scene"},{3,0,L"antialiasing"},{4,0,L"time"},{4,1,L"weather"},{5,2,L"interface"},{7,0,L"optimization-shops"},{7,1,L"optimization-decorative"},{7,2,L"optimization-skills"},{7,3,L"optimization-pets"},{7,4,L"visible-players"},{7,5,L"visible-monsters"},{7,6,L"visible-pets"}};
+        const View views[]={{0,6,L"tone"},{0,9,L"bloom"},{11,0,L"weatherfx"},{10,0,L"shadow"},{10,1,L"shadow-world"},{10,2,L"shadow-actors"},{1,0,L"water"},{1,6,L"reflections"},{1,7,L"trace"},{2,0,L"scene"},{3,0,L"antialiasing"},{4,0,L"time"},{4,1,L"weather"},{5,2,L"interface"},{7,0,L"optimization-shops"},{7,1,L"optimization-decorative"},{7,2,L"optimization-skills"},{7,3,L"optimization-pets"},{7,4,L"visible-players"},{7,5,L"visible-monsters"},{7,6,L"visible-pets"}};
         for(const auto &view:views){r.editorPage=view.page;r.editorSelection[view.page]=view.item;r.sceneSelection=0;frame();frame();CHECK(inspector());CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-"+view.name+L".png").c_str()));}
         r.editorPage=1;
         frame();frame();
+        r.settings.weatherFX=false;
         auto *waterRail=activeWindow("/panel-navigation_");
         CHECK(waterRail && !r.settings.waterV2);
         const bool manualWater=r.settings.water;
@@ -661,13 +674,14 @@ int main(int argc,char **argv) {
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-ao-grass.png").c_str()));
         for(int effect=0;effect<11;++effect){r.sceneSelection=effect;frame();frame();CHECK(inspector());}
         io.DisplaySize={334,400};r.centerPanel=true;
-        for(int page:{0,1,2,3,4,5,7,8,9}){r.editorPage=page;frame();frame();CHECK(inspector());CHECK(inspector()->Size.x>240);CHECK(inspector()->Pos.x>=0&&inspector()->Pos.x+inspector()->Size.x<=334);}
+        for(int page:{0,1,2,3,4,5,7,8,9,11}){r.editorPage=page;frame();frame();CHECK(inspector());CHECK(inspector()->Size.x>240);CHECK(inspector()->Pos.x>=0&&inspector()->Pos.x+inspector()->Size.x<=334);}
         r.editorPage=7;
         for(int item=0;item<7;++item){r.editorSelection[7]=item;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-optimization-"+std::to_wstring(item)+L"-narrow.png").c_str()));}
+        r.editorPage=11;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-weatherfx-narrow.png").c_str()));
         r.editorPage=10;r.editorSelection[10]=0;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-shadow-narrow.png").c_str()));
         r.editorPage=8;r.editorSelection[8]=0;frame();frame();CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-materials-narrow.png").c_str()));
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-narrow.png").c_str()));
-        r.editorPage=0;r.editorSelection[0]=5;frame();frame();activate(child(),"##panel-navigation");CHECK(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
+        r.editorPage=0;r.editorSelection[0]=6;frame();frame();activate(child(),"##panel-navigation");CHECK(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
         auto *navPopup=ImGui::GetCurrentContext()->OpenPopupStack.back().Window;CHECK(navPopup->Pos.x>=0&&navPopup->Pos.x+navPopup->Size.x<=334);
         CHECK(Screenshot(d,(L"build/ui-integrated/"+locale+L"-navigation-narrow.png").c_str()));
         ImGui::ActivateItemByID(ImHashStr("###select",0,navPopup->GetID("water")));frame();frame();CHECK(r.editorPage==1);

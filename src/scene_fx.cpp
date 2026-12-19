@@ -139,6 +139,9 @@ void SceneFX::beginFrame(bool flaris, float skyMinutes, ULONGLONG windMs, bool b
     skyMinutes_ = skyMinutes == 1440.f ? 0.f : skyMinutes;
     // Sample once for the visible sky, cubemap and water. Freezing the
     // lighting clock still lets wind travel one tile per real hour.
+    weatherSeen_ = false;
+    std::fill_n(weatherLevels_, 4, 0.f);
+    weatherSeconds_ = float(windMs % 512000) * .001f;
     cloudPhase_ = skyMinutes_ / 1440.f + float(windMs % 3600000) / 3600000.f;
     if (cloudPhase_ >= 1.f) cloudPhase_ -= 1.f;
     skyCycleBlend_ = 0;
@@ -231,6 +234,8 @@ void SceneFX::invalidate() {
     skyPS_.out();
     skyCyclePS_.out();
     dynamicSky_ = false;
+    weatherReady_ = false;
+    weatherSeeds_.out(); weatherVS_.out(); weatherPS_.out(); weatherAirPS_.out(); weatherDustPS_.out();
     cirrus_.out();
     cirrusFailed_ = false;
     terrainCloudPS_.out();
@@ -249,6 +254,8 @@ void SceneFX::invalidate() {
     beginFrame();
 }
 void SceneFX::releasePost() {
+    weatherReady_ = false;
+    weatherSeeds_.out();
     resetShadows(true);
     characterFilter_.clear();
     releaseMirror();
@@ -286,6 +293,7 @@ size_t SceneFX::bytes() const {
     size_t n =
         depth_.bytes() + output_.bytes() + ao_.bytes() + rays_.bytes() + raySource_.bytes() +
         smaa_.bytes() + skyBackdrop_.bytes() + terrainCloudCoverage_.bytes();
+    if (weatherSeeds_.p) n += WeatherBufferBytes;
     if (cirrus_.p) n += 4 * (CloudTileSize * CloudTileSize * 4 - 1) / 3;
     for (auto &t : luma_)
         n += t.bytes();
@@ -308,7 +316,7 @@ size_t SceneFX::bytes() const {
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
 void SceneFX::observe(const Settings &s) {
-    if (camera_ || (!s.ssao && !s.sunRays && !s.fog && !s.dof && !localLights(s) && !s.lightingBalance &&
+    if (camera_ || (!s.weatherEnabled() && !s.ssao && !s.sunRays && !s.fog && !s.dof && !localLights(s) && !s.lightingBalance &&
                     s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2 &&
                     !s.shadowsActive() && !(s.sfx && s.sfxSmoothAura && s.sfxAura > 0)))
         return;
@@ -427,7 +435,9 @@ bool SceneFX::prepare(UINT width, UINT height, const Settings &s) {
     if (!s.smaa)
         smaa_.invalidate();
     if (!s.shadowsActive()) resetShadows(true);
-    const bool geometry = s.shadowsActive() || s.ssao || s.sunRays || s.fog || s.dof || localLights(s) || s.surfaceReflections || s.puddles;
+    weatherReady_ = false;
+    if (!s.weatherEnabled()) weatherSeeds_.out();
+    const bool geometry = weatherSeen_ || s.shadowsActive() || s.ssao || s.sunRays || s.fog || s.dof || localLights(s) || s.surfaceReflections || s.puddles;
     if (!s.sceneQuality || !s.surfaceReflections || s.surfaceStrength <= 0) releaseMirror();
     if ((!s.surfaceReflections || s.surfaceStrength<=0) && !s.puddles) {
         surfaceCommands_.clear();
@@ -549,6 +559,7 @@ bool SceneFX::pass(Target &t, IDirect3DPixelShader9 *ps, IDirect3DTexture9 *imag
         FAILED(device_->SetPixelShader(ps)) || FAILED(device_->SetTexture(0, image)) ||
         FAILED(device_->SetTexture(1, depth)) || FAILED(device_->SetTexture(2, mask)))
         return false;
+    if (ps == weatherDustPS_.p && FAILED(device_->SetTexture(3, cirrus_))) return false;
     if (ps == surfaceResolvePS_.p && fastFrame_ &&
         FAILED(device_->SetTexture(4,depth_.texture()))) return false;
     if (ps == shadowVisibilityPS_.p && previousMask_.texture.p &&
@@ -827,6 +838,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
     if (FAILED(device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V))))
         return input;
     if (relight) device_->SetTexture(9, nullptr);
+    auto *resolved = output_.texture.p;
     if (s.dof && s.dofRadius > 0) {
         // Reuse the consumed world snapshot as the DoF output. No additional full-size target.
         Target borrowed;
@@ -834,10 +846,19 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         borrowed.height = output_.height;
         if (SUCCEEDED(input->GetSurfaceLevel(0, borrowed.surface.out())) &&
             pass(borrowed, dofPS_, output_.texture, depth_.texture()))
-            return input;
+            resolved = input;
     }
-    return output_.texture;
+    if (weatherSeen_ && s.weatherEnabled() && weatherPrograms()) {
+        // Leave the native draw intact until a complete frame has usable depth and shaders.
+        weatherReady_ = SUCCEEDED(device_->SetVertexShaderConstantF(0, c[0], 16)) &&
+                        SUCCEEDED(device_->SetVertexShaderConstantF(64, projectionOffset, 1));
+        if (weatherReady_)
+            return drawWeather(resolved, resolved == input ? output_.texture.p : input, s);
+    }
+    return resolved;
 }
+
+#include "weather_fx.inc"
 bool SceneFX::worldOverlay() {
     // The captured focus-arrow pass is native UI despite using world coordinates.
     // Its zero material alpha can hide color while still writing scene depth.
@@ -2295,7 +2316,9 @@ bool SceneFX::prepareCirrus() {
     // period. Box-filter the mip chain for the grazing angles near the horizon.
     constexpr unsigned size = CloudTileSize;
     Com<IDirect3DTexture9> tile;
-    if (FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, tile.out(), nullptr)))
+    // D3D9Ex has no managed pool. Upload the same tile from system memory there.
+    bool upload = FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, tile.out(), nullptr));
+    if (upload && FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, tile.out(), nullptr)))
         return false;
     auto noise = [](unsigned x, unsigned y, unsigned period) {
         unsigned h = (x % period) + (y % period) * 257 + period * 65537;
@@ -2358,6 +2381,12 @@ bool SceneFX::prepareCirrus() {
                     pixels[y * (width / 2) + x][c] =
                         BYTE((p[0][c] + p[1][c] + p[width][c] + p[width+1][c] + 2) / 4);
             }
+    }
+    if (upload) {
+        Com<IDirect3DTexture9> gpu;
+        if (FAILED(device_->CreateTexture(size, size, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, gpu.out(), nullptr)) ||
+            FAILED(device_->UpdateTexture(tile, gpu))) return false;
+        std::swap(tile.p, gpu.p);
     }
     std::swap(cirrus_.p, tile.p);
     cirrusFailed_ = false;

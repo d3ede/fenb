@@ -53,6 +53,17 @@ class SceneFX {
     Com<IDirect3DSurface9> worldDepth_;
     Smaa smaa_;
     Target output_, ao_, rays_, raySource_, luma_[4], exposure_[2], balance_[2];
+    struct WeatherSeed { float x, y, z, u, v; };
+    static constexpr UINT WeatherCount = 12288;
+    static constexpr UINT WeatherBufferBytes = WeatherCount * 6 * sizeof(WeatherSeed);
+    bool weatherReady_ = false, weatherSeen_ = false;
+    float weatherLevels_[4]{};
+    Com<IDirect3DVertexBuffer9> weatherSeeds_;
+    Com<IDirect3DVertexShader9> weatherVS_;
+    Com<IDirect3DPixelShader9> weatherPS_, weatherAirPS_, weatherDustPS_;
+    float weatherSeconds_ = 0;
+    bool weatherPrograms();
+    IDirect3DTexture9 *drawWeather(IDirect3DTexture9 *scene, IDirect3DTexture9 *spare, const Settings &);
     Target skyBackdrop_;
     Com<IDirect3DCubeTexture9> skyEnvironment_;
     Target skyMean_[3];
@@ -320,6 +331,8 @@ class SceneFX {
         if (hash_)
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
+    bool weatherSeen() const { return weatherSeen_; }
+    bool replaceWeather(const Settings &, Settings::Weather, float intensity);
     void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,
                     bool backbufferClear = false, uint64_t worldKey = 0, bool water = true, bool paving = true,
                     bool fastFrame = false);

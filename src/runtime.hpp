@@ -105,7 +105,7 @@ class Runtime {
     bool compare = false;
     bool centerPanel = true;
     bool resetEditorSelection = true;
-    std::array<int, 11> editorSelection{};
+    std::array<int, 12> editorSelection{};
     int sceneSelection = 0;
     unsigned waterDraws = 0, lastWaterDraws = 0;
     int editorPage = 0;
@@ -254,6 +254,8 @@ class Runtime {
     std::unique_ptr<skate_particles::Renderer> skateParticles_;
     FpsLimiter fpsLimiter_;
     Environment environment_;
+    environment_detail::Precipitation fall_;
+    bool replaceWeatherDraw();
     Optimization optimization_;
     PresentationReload presentation_;
 #ifdef FENB_DIAGNOSTICS
