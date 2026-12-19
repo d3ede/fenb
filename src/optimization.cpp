@@ -1,4 +1,5 @@
 #include "optimization.hpp"
+#include "desert_wind.hpp"
 #include "performance/phase_metrics.hpp"
 #include "native_binding.hpp"
 #include "actor_visibility.hpp"
@@ -131,6 +132,25 @@ bool hideSfx(const EffectsBinding &binding,const Settings &settings,void *effect
     if(kind!=Owner::Player)return false;
     return field<int>(effect,0x5e8)?settings.hideSkillEffects:settings.hideDecorativeEffects;
 }
+// Set only after the current main view has accepted the replacement pass.
+// The key is an identity token. No client world pointer is dereferenced.
+struct WindView {
+    const Optimization *owner = nullptr;
+    uintptr_t world = 0;
+};
+thread_local WindView windView;
+
+bool placedWind(void *object) {
+    if (!object || !windView.world || field<uintptr_t>(object,0x16c) != windView.world) return false;
+    const DWORD type = field<DWORD>(object,0x170), index = field<DWORD>(object,0x174);
+    if (type == 3 && index == 1942)
+        return desert_wind::placed(desert_wind::bahara, field<float>(object,0x160),
+                                   field<float>(object,0x164), field<float>(object,0x168));
+    if (type == 0 && index == 576)
+        return desert_wind::placed(desert_wind::darkon, field<float>(object,0x160),
+                                   field<float>(object,0x164), field<float>(object,0x168));
+    return false;
+}
 struct EffectContext {
     const EffectsBinding &binding;
     const Settings &settings;
@@ -141,6 +161,9 @@ struct EffectContext {
     DWORD peaceful;
 };
 thread_local const EffectContext *effectContext=nullptr;
+bool replacingWind() {
+    return windView.world && effectContext && effectContext->settings.replaces(Settings::Weather::Sand);
+}
 struct OwnerScope {
     const EffectContext *previous=effectContext;
     EffectContext context;
@@ -153,6 +176,7 @@ void __fastcall sfxRenderHook(void *effect,void *,void *device) {
 #ifdef FENB_FRAME_PROFILE
     frame_profile::Scope time(frame_profile::Effects);
 #endif
+    if(replacingWind() && placedWind(effect))return;
     if(effectContext && hideSfx(effectContext->binding,effectContext->settings,effect,effectContext->player,effectContext->actors,effectContext->ranges,effectContext->quality,effectContext->peaceful))return;
     auto *table=field<void **>(effect,0);
     reinterpret_cast<Render>(table[9])(effect,device);
@@ -340,6 +364,7 @@ Settings combined(const std::map<const Optimization *,Settings> &owners) {
     const auto distance=[](float &value,float next){if(next>0)value=value>0?std::min(value,next):next;};
     const auto percent=[](float &value,float next){if(next!=100)value=value!=100?std::min(value,next):next;};
     for(const auto &[key,s]:owners) {
+        result.weatherFX|=s.replaces(Settings::Weather::Sand);
         result.multithreadedAnimation|=s.multithreadedAnimation;
         if(s.limitShopSigns){result.shopSignDistance=result.limitShopSigns?std::min(result.shopSignDistance,s.shopSignDistance):s.shopSignDistance;result.limitShopSigns=true;}
         result.hideDecorativeEffects|=s.hideDecorativeEffects;result.hideSkillEffects|=s.hideSkillEffects;result.hidePetEffects|=s.hidePetEffects;
@@ -407,9 +432,13 @@ bool patchActorDistance(native_patch::Set &patches,const ActorBinding &actors) {
 void __cdecl actorSortHook(void *objects,size_t count,size_t stride,Compare compare) {
     fphase::Scope phase(fphase::Sort);fphase::add(fphase::SortItems,DWORD(count));
     const auto &binding=state().actors;
-    if(effectContext&&effectContext->actors&&objects==binding.data&&stride==sizeof(void *)&&
+    const bool wind=replacingWind();
+    if(effectContext&&(effectContext->actors||wind)&&objects==binding.data&&stride==sizeof(void *)&&
        count<=5000&&*binding.size==int(count)&&compare==binding.compare) {
-        count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player,effectContext->ranges,effectContext->quality,effectContext->peaceful);
+        // Static Darkon emitters are in the sorted object list, outside the SFX loop.
+        if(wind)count=std::remove_if(binding.data,binding.data+count,placedWind)-binding.data;
+        if(effectContext->actors)
+            count=actor_visibility::compact(binding.data,count,effectContext->settings,effectContext->player,effectContext->ranges,effectContext->quality,effectContext->peaceful);
         *binding.size=int(count);
     }
 #ifdef FENB_FRAME_PROFILE
@@ -456,7 +485,7 @@ void __fastcall effectsHook(void *world,void *,void *font) {
         std::lock_guard lock(shared.mutex);
         settings=combined(shared.owners);
         apply=!shared.effectsRendering&&shared.thread==GetCurrentThreadId()&&
-            (settings.hideDecorativeEffects||settings.hideSkillEffects||settings.hidePetEffects||(shared.actors.filters()&&actor_visibility::changed(settings)));
+            (settings.replaces(Settings::Weather::Sand)||settings.hideDecorativeEffects||settings.hideSkillEffects||settings.hidePetEffects||(shared.actors.filters()&&actor_visibility::changed(settings)));
         if(apply)shared.effectsRendering=true;
     }
     auto &poses=render_pose::control;
@@ -475,7 +504,15 @@ void __fastcall effectsHook(void *world,void *,void *font) {
     }
 }
 }
+void Optimization::setWindWorld(uint64_t worldKey) {
+    auto &view = optimization_detail::windView;
+    if (uint32_t(worldKey) == 1 && (worldKey >> 32))
+        view = {this, uintptr_t(worldKey >> 32)};
+    else if (view.owner == this)
+        view = {};
+}
 Optimization::~Optimization() {
+    setWindWorld(0);
 #ifdef FENB_FRAME_PROFILE
     profiling=false;
 #endif
@@ -516,6 +553,7 @@ void Optimization::update(const Settings &settings, bool forceAnimation) {
     auto &s=optimization_detail::state();if(!s.binding&&!s.effects)return;
     std::lock_guard lock(s.mutex);
     if((parallelAnimation&&animationSupported())||(settings.limitShopSigns&&s.binding)||((settings.hideDecorativeEffects||settings.hideSkillEffects)&&s.effects)||
+       (settings.replaces(Settings::Weather::Sand)&&(s.effects.owners()||s.actors))||
        (settings.hidePetEffects&&s.effects.owners())||(s.actors.filters()&&actor_visibility::changed(settings)))
     {
         auto &owner=s.owners[this];
@@ -539,7 +577,7 @@ void Optimization::update(const Settings &settings, bool forceAnimation) {
     auto &poses=render_pose::control;
     const bool animation=merged.multithreadedAnimation&&animationSupported();
     if(!animation)poses.disable();
-    const bool filters=merged.hideDecorativeEffects||merged.hideSkillEffects||merged.hidePetEffects||models;
+    const bool filters=merged.replaces(Settings::Weather::Sand)||merged.hideDecorativeEffects||merged.hideSkillEffects||merged.hidePetEffects||models;
     const bool effects=animation||filters||trace;
 #ifdef FENB_ENGINE_OPTIMIZATIONS
     // A compatible render list does not guarantee ownership of the pose

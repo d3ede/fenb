@@ -17,6 +17,7 @@ namespace {
 int failures=0;
 bool previewSand=false;
 DWORD previewTerrain=0, previewFog=0;
+bool previewWind=false;
 bool Check(bool ok,const char* name) { printf("%s: %s\n",ok?"PASS":"FAIL",name); if(!ok)++failures; return ok; }
 LRESULT CALLBACK Wnd(HWND h,UINT m,WPARAM w,LPARAM l) {
     if(m==WM_CLOSE){DestroyWindow(h);return 0;}
@@ -91,7 +92,12 @@ bool ParticleFrame(IDirect3DDevice9 *d, bool visible, DWORD background=0xff1a345
     D3DMATRIX id{};
     id._11=id._22=id._33=id._44=1;
     auto p=id;p._34=1;p._43=-.1f;p._44=0;
-    d->SetTransform(D3DTS_WORLD,&id);d->SetTransform(D3DTS_VIEW,&id);d->SetTransform(D3DTS_PROJECTION,&p);
+    auto world=id,view=id;
+    if(previewWind) {
+        world._41=5262;world._42=70;world._43=9044;
+        view._41=-world._41;view._42=-world._42;view._43=-world._43;
+    }
+    d->SetTransform(D3DTS_WORLD,&world);d->SetTransform(D3DTS_VIEW,&view);d->SetTransform(D3DTS_PROJECTION,&p);
     d->SetRenderState(D3DRS_ZENABLE,TRUE);d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
     d->SetRenderState(D3DRS_LIGHTING,FALSE);d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
@@ -142,6 +148,26 @@ bool ParticleFrame(IDirect3DDevice9 *d, bool visible, DWORD background=0xff1a345
             Q puff[]={{-.1f,.1f,1,0,0,0},{.1f,.1f,1,0,1,0},{-.1f,-.1f,1,0,0,1},{.1f,-.1f,1,0,1,1}};
             ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,puff,sizeof(Q)));
             d->SetTexture(0,art);
+        }
+        if (previewWind) {
+            // Neither size nor blend state identifies a native wind object.
+            d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+            d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG2);
+            d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+            d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+            constexpr DWORD green=0xff00ff00;
+            Q quad[]={{-.12f,.1f,0,green,0,0},{.12f,.1f,0,green,1,0},
+                      {-.12f,-.1f,0,green,0,1},{.12f,-.1f,0,green,1,1}};
+            for(float size : {4.f,1.f}) {
+                auto sprite=world;
+                sprite._11=sprite._22=size;
+                sprite._41+=size>1?-.6f:.6f;sprite._43+=1;
+                d->SetTransform(D3DTS_WORLD,&sprite);
+                ok &= SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Q)));
+            }
+            d->SetTransform(D3DTS_WORLD,&world);
+            d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+            d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
         }
         // Same geometry and blend as the skills, but the center ring is an
         // elemental weapon ribbon. It must keep the world's normal grading.
@@ -443,6 +469,21 @@ int main(int argc,char** argv) {
                   "replace Bahara haze and preserve HUD");
             if(argc>2 && !strcmp(argv[2],"--capture"))
                 Check(Screenshot(dev,back,L"FENB-haze.png"),"save haze preview");
+            previewWind=true;
+            previewFog=0;
+            previewTerrain=4;
+            auto green=[](DWORD rgb){return ((rgb>>8)&255)>180 && (rgb>>16)<65 && (rgb&255)<65;};
+            Check(ParticleFrame(dev,true) && green(Sample(dev,back,128,200)) &&
+                  green(Sample(dev,back,512,200)), "keep shared smoke without a verified desert");
+            previewTerrain=4|BaharaSand;
+            Check(ParticleFrame(dev,true) && ParticleFrame(dev,true),"draw Bahara wind with fog disabled");
+            Check(green(Sample(dev,back,128,200)) && green(Sample(dev,back,512,200)),
+                  "preserve large and small unrelated sprites in the wind field");
+            sky=Sample(dev,back,125,344);
+            Check((sky>>16)>(sky&255) && Sample(dev,back,10,10)==0x22cc77,
+                  "show moving sand at a placed wind source without warm fog");
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-wind.png"),"save wind preview");
         }
         Drop(back.p);Drop(dev.p);saved.save(config);
         return failures?1:0;

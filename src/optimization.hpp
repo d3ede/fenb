@@ -11,6 +11,7 @@ class Optimization {
     bool effectsSupported();
     bool animationSupported();
     void finishAnimations();
+    void setWindWorld(uint64_t worldKey);
     bool petEffectsSupported();
     bool actorVisibilitySupported();
     float actorDistanceMaximum();

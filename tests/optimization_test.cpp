@@ -162,6 +162,75 @@ int main() {
     }
     assert(!effectContext);sfxRenderHook(effect.data(),nullptr,&deviceToken);assert(draws==2);
     assert(effect==originalEffect&&actors[1]==originalPet&&decorative==3&&skills==4);
+    {
+        Optimization renderer;
+        Settings weather;
+        weather.weatherFX=true;
+        auto wind=effect;
+        void *object=wind.data();
+        constexpr uint64_t madrigal=(uint64_t(123)<<32)|1;
+        field<uintptr_t>(object,0x16c)=123;
+        auto place=[&](DWORD type,DWORD index,desert_wind::Source p){
+            field<DWORD>(object,0x170)=type;
+            field<DWORD>(object,0x174)=index;
+            field<float>(object,0x160)=p.x+.48f;
+            field<float>(object,0x164)=p.y-.45f;
+            field<float>(object,0x168)=p.z;
+        };
+        auto rendered=[&]{
+            const auto before=draws;
+            sfxRenderHook(object,nullptr,&deviceToken);
+            return draws==before+1;
+        };
+        OwnerScope scope(effects,weather);
+        place(3,1942,desert_wind::bahara[0]);
+        assert(rendered()); // No replacement during warmup.
+        renderer.setWindWorld(madrigal);
+        for(auto p:desert_wind::bahara){
+            place(3,1942,p);
+            assert(desert_wind::wind(p.x,p.z)==1 && !rendered());
+            for(DWORD id:{417,436,1943,1944}){
+                field<DWORD>(object,0x174)=id;
+                assert(rendered());
+            }
+        }
+        assert(desert_wind::wind(5908,8776)==1 && desert_wind::wind(3921,3146)==1);
+        assert(desert_wind::wind(3500,3500)==0 && desert_wind::wind(7000,9200)==0);
+        for(auto p:desert_wind::darkon){
+            place(0,576,p);
+            assert(desert_wind::wind(p.x,p.z)==1 && placedWind(object));
+            field<float>(object,0x164)+=3;
+            assert(!placedWind(object));
+        }
+        place(0,576,desert_wind::darkon[0]);
+        auto &list=state().actors;
+        const auto saved=list;
+        void *items[]={effect.data(),object,actors[1].data()};
+        int count=3;
+        list.data=items;list.size=&count;list.compare=nullptr;
+        list.sort=[](void *,size_t n,size_t,Compare){assert(n==2);};
+        actorSortHook(items,3,sizeof(void *),nullptr);
+        assert(count==2 && items[0]==effect.data() && items[1]==actors[1].data());
+        list=saved;
+        place(3,1942,desert_wind::bahara[0]);
+        weather.weatherSand=false;
+        assert(rendered() && !combined({{&renderer,weather}}).replaces(Settings::Weather::Sand));
+        weather.weatherSand=true;
+        assert(combined({{&renderer,weather}}).replaces(Settings::Weather::Sand));
+        weather.weatherFX=false;
+        assert(rendered());
+        weather.weatherFX=true;
+        field<uintptr_t>(object,0x16c)=124;
+        assert(rendered());
+        field<uintptr_t>(object,0x16c)=123;
+        renderer.setWindWorld(madrigal+1);
+        assert(rendered());
+        renderer.setWindWorld(madrigal);
+        assert(!rendered());
+        renderer.setWindWorld(0);
+        assert(rendered());
+    }
+    puts("PASS: Bahara and Darkon placements, native fallback, unrelated effects and actor list order.");
     // Native controls stay effective when the graphics master or engine boost changes.
     // Invalid call bytes prevent this fixture from installing a real game hook.
     auto &shared=state();

@@ -9,6 +9,7 @@
 #include <bcrypt.h>
 #include <memory_resource>
 #include "scene_tags.hpp"
+#include "desert_wind.hpp"
 #include "smaa.hpp"
 #include "puddles.hpp"
 #ifdef FENB_DIAGNOSTICS
@@ -332,6 +333,7 @@ class SceneFX {
             BCryptCloseAlgorithmProvider(hash_, 0);
     }
     bool weatherReady() const { return weatherReady_; }
+    float cameraWind() const { return camera_ ? desert_wind::strength(desert_wind::bahara, eye_[0], eye_[2]) : 0.f; }
     bool weatherSeen() const { return weatherSeen_; }
     bool replaceWeather(const Settings &, Settings::Weather, float intensity);
     void beginFrame(bool flaris = false, float skyMinutes = -1, ULONGLONG windMs = 0,

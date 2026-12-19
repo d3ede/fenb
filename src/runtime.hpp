@@ -254,7 +254,9 @@ class Runtime {
     std::unique_ptr<skate_particles::Renderer> skateParticles_;
     FpsLimiter fpsLimiter_;
     Environment environment_;
-    bool desertHaze_ = false, baharaRegion_ = false;
+    uint64_t windWorld_ = 0;
+    float desertWind_ = 0;
+    bool desertHaze_ = false;
     void observeDesertHaze();
     bool replaceSandDraw();
     Optimization optimization_;
