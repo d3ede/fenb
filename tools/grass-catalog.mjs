@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 const root = process.argv[2]; // Optional read-only verification against the client's original files.
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 const identities = new Map();
+const dryBranches = new Set();
 function add(digest, kind) {
   if (identities.has(digest) && identities.get(digest) !== kind)
     throw Error('Ambiguous material identity: ' + digest);
@@ -24,6 +25,11 @@ for (const item of items) {
     throw Error('Invalid material metadata: ' + item.file);
   add(item.decodedHash, item.kind);
   if (item.uploadHash) add(item.uploadHash, item.kind);
+  if (item.dryBranches) {
+    if (item.kind !== 5) throw Error('Expected cutout vegetation: ' + item.file);
+    for (const digest of [item.decodedHash, item.uploadHash, ...item.variants??[]])
+      if (digest) dryBranches.add(digest);
+  }
   for(const variant of item.variants??[]) {
     if(!/^[a-f0-9]{64}$/.test(variant))throw Error('Invalid foliage upload variant');
     add(variant,item.kind);
@@ -40,8 +46,8 @@ for (const item of items) {
       throw Error('Changed upload identity: ' + item.file);
   }
 }
-let out = '#pragma once\nstruct GrassIdentity { unsigned char hash[32]; unsigned kind; };\ninline constexpr GrassIdentity GrassIdentities[] = {\n';
+let out = '#pragma once\nstruct GrassIdentity { unsigned char hash[32]; unsigned kind; bool dryBranches=false; };\ninline constexpr GrassIdentity GrassIdentities[] = {\n';
 for (const [digest, kind] of [...identities].sort((a,b) => a[0].localeCompare(b[0])))
-  out += '{{' + digest.match(/../g).map(v => '0x'+v).join(',') + '},' + kind + '},\n';
+  out += '{{' + digest.match(/../g).map(v => '0x'+v).join(',') + '},' + kind + (dryBranches.has(digest)?',true':'') + '},\n';
 fs.writeFileSync('src/generated/grass_catalog.hpp', out + '};\n');
 console.log('Generated ' + identities.size + ' exact material identities');

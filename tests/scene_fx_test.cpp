@@ -2833,6 +2833,7 @@ int main(int argc, char **argv) {
     skyArt->UnlockRect(0);
     D3DMATRIX skyView = id, skyWorld = id;
     DWORD skyBackground = 0;
+    bool dryBush = false;
     auto materialFrame = [&](bool sky, bool improve, bool day, bool blueNight = false,
                              bool universalFill = false, bool scroll = false, bool neutralSky = false,
                              DWORD skyTag = 3, IDirect3DTexture9 *nativeFoliage = nullptr, float minutes = -1,
@@ -2876,6 +2877,7 @@ int main(int argc, char **argv) {
         d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         D3DMATERIAL9 material{};
         material.Ambient = material.Diffuse = {1, 1, 1, 1};
+        if (dryBush) material.Specular = {.9f,.9f,.9f,0};
         d->SetMaterial(&material);
         D3DLIGHT9 sun{};
         sun.Type = D3DLIGHT_DIRECTIONAL;
@@ -2931,21 +2933,27 @@ int main(int argc, char **argv) {
                      {3, 1, 10, 0, 0, -1, 1, 1},
                      {3, 7, 10, 0, 0, -1, 1, 0}};
             d->SetFVF(0x112);
-            DWORD foliage = universalFill ? 4 : 2;
+            DWORD foliage = dryBush ? (1024u | (1u<<16)) : universalFill ? 4 : 2;
             if (nativeFoliage) {
                 DWORD unknown = 0;
                 emitter->SetPrivateData(EmitterTag, &unknown, 4, 0);
-                nativeFoliage->SetPrivateData(EmitterTag, &foliage, 4, 0);
+                if (!dryBush) nativeFoliage->SetPrivateData(EmitterTag, &foliage, 4, 0);
             } else {
                 emitter->SetPrivateData(EmitterTag, &foliage, 4, 0);
             }
             if (improve)
                 fx.sceneFX().beginFoliage(s, nativeFoliage);
+            D3DMATERIAL9 applied{};
+            if (dryBush && improve && !day)
+                ok = SUCCEEDED(d->GetMaterial(&applied)) && applied.Specular.r < .25f &&
+                     applied.Diffuse.r < .6f && applied.Diffuse.a == 1 && applied.Ambient.r > .75f;
             d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
             fx.sceneFX().endFoliage();
+            if (dryBush)
+                ok = ok && SUCCEEDED(d->GetMaterial(&applied)) && !memcmp(&material,&applied,sizeof(material));
             DWORD restored = 0;
             d->GetRenderState(D3DRS_AMBIENT, &restored);
-            ok = restored == 0xff080810;
+            ok = ok && restored == 0xff080810;
         }
         d->EndScene();
         return ok;
@@ -3176,6 +3184,20 @@ int main(int argc, char **argv) {
     CHECK(fx.sceneFX().trailDaylight()==1.f);
     CHECK(materialFrame(false, true, false));
     CHECK(fx.sceneFX().trailDaylight()==0.f);
+    dryBush = true;
+    CHECK(materialFrame(false, true, false));
+    for (auto format : {D3DFMT_UNKNOWN,D3DFMT_A8R8G8B8}) {
+        Com<IDirect3DTexture9> bush;
+        const auto *path = _wgetenv(L"FENB_TEST_DESERT_BUSH");
+        if (path) {
+            CHECK(LoadMaterial(d,path,bush,format));
+            CHECK(materialFrame(false,true,false,false,false,false,false,3,bush));
+            puts("Desert shrub material recognized and restored");
+        }
+    }
+    CHECK(materialFrame(false, true, true));
+    CHECK(dayLeaves == Read(d));
+    dryBush = false;
     // The exact lens-flare material becomes a smooth halo while preserving native fade/state.
     DWORD flareTag = 8;
     emitter->SetPrivateData(EmitterTag, &flareTag, 4, 0);

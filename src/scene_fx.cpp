@@ -23,6 +23,8 @@
 #include "pipeline_probe.hpp"
 #endif
 namespace {
+// Preserve the cutout bit. The upper word is unused for vegetation.
+constexpr DWORD DryBushTag = 1024u | (1u << 16);
 float distanceSquared(const float *a,const float *b) {
     float sum=0;
     for(int i=0;i<3;++i)sum+=(a[i]-b[i])*(a[i]-b[i]);
@@ -900,7 +902,8 @@ bool SceneFX::emissive(IDirect3DTexture9 *texture) {
             tag |= 1024;
     for (const auto &known : GrassIdentities)
         if (!memcmp(digest, known.hash, 32))
-            tag |= known.kind == 2 || known.kind == 5 ? 1024 : known.kind == 1 ? 2048 : known.kind == 3 ? 4096 : 0;
+            tag |= known.dryBranches ? DryBushTag :
+                   known.kind == 2 || known.kind == 5 ? 1024 : known.kind == 1 ? 2048 : known.kind == 3 ? 4096 : 0;
     for (auto &known : SunIdentities)
         if (!memcmp(digest, known.hash, 32))
             tag |= known.disc ? 128 : 8;
@@ -1052,6 +1055,20 @@ void SceneFX::beginFoliage(const Settings &s, IDirect3DTexture9 *nativeTexture) 
     emissive(nativeTexture);
     DWORD tag = 0, size = 4;
     nativeTexture->GetPrivateData(EmitterTag, &tag, &size);
+    if (tag == DryBushTag) {
+        // The desert shrub uses intersecting cards with near-white specular
+        // reflectance and zero shininess. Suppress the bright faces at night
+        // without lifting the whole cutout with the general prop fill.
+        if (FAILED(device_->GetMaterial(&originalMaterial_)) ||
+            FAILED(device_->GetRenderState(D3DRS_AMBIENT, &originalAmbient_))) return;
+        auto material=originalMaterial_;
+        auto scale=[](D3DCOLORVALUE &c, float k) { c.r*=k; c.g*=k; c.b*=k; };
+        scale(material.Specular,1.f-night);
+        scale(material.Diffuse,1.f-.60f*night);
+        scale(material.Ambient,1.f-.18f*night);
+        foliageActive_=SUCCEEDED(device_->SetMaterial(&material));
+        return;
+    }
     float fill = (tag & 2) ? s.nightFoliage * .25f : 0.f;
     // Common opaque fixed-function props and weapons receive bounded ambient illumination
     // before texture shading. Skinned/programmed paths are covered by the shared tone balance.

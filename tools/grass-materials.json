@@ -470,6 +470,7 @@
   {
     "file": "Model/Texture/Obj_DesertBush01.dds",
     "kind": 5,
+    "dryBranches": true,
     "width": 256,
     "height": 256,
     "decodedHash": "90cf570e31f0858f40a4170b9b2617998f5edaee327810d0b439467b582569b1",
