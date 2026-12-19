@@ -9,6 +9,7 @@ class ParticleCoverage {
     Com<IDirect3DSurface9> surface_, samples_;
     D3DSURFACE_DESC desc_{};
     bool used_=false, failed_=false, mrt_=false, bound_=false;
+    bool skills_=false, mist_=false;
     UINT slots_=0;
     DWORD write_=0;
 
@@ -27,7 +28,8 @@ class ParticleCoverage {
             slots_=std::min(4u,UINT(caps.NumSimultaneousRTs));
             mrt_=slots_>=2 && d.MultiSampleType==D3DMULTISAMPLE_NONE &&
                  (d.Format==D3DFMT_X8R8G8B8 || d.Format==D3DFMT_A8R8G8B8) &&
-                 (caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING);
+                 (caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING) &&
+                 (caps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS);
             if (FAILED(device_->CreateTexture(d.Width,d.Height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
                                               D3DPOOL_DEFAULT,texture_.out(),nullptr)) ||
                 FAILED(texture_->GetSurfaceLevel(0,surface_.out())) ||
@@ -56,14 +58,14 @@ class ParticleCoverage {
     void reset() {
         unbind();
         release();
-        used_=failed_=false;
+        skills_=mist_=used_=failed_=false;
     }
     void beginFrame(bool enabled) {
         unbind();
         // A Present followed by a full Clear starts two epochs before the
         // next particle. Keep the allocation across these empty intervals.
         if (!enabled) release();
-        used_=failed_=false;
+        skills_=mist_=used_=failed_=false;
     }
     size_t bytes() const {
         return size_t(desc_.Width)*desc_.Height*4*(1+UINT(desc_.MultiSampleType));
@@ -83,10 +85,11 @@ class ParticleCoverage {
         if (!mrt_ || FAILED(device_->GetRenderState(D3DRS_COLORWRITEENABLE1,&write_)) ||
             FAILED(device_->SetRenderTarget(1,surface_))) return false;
         bound_=true;
-        if (FAILED(device_->SetRenderState(D3DRS_COLORWRITEENABLE1,15))) {
+        if (FAILED(device_->SetRenderState(D3DRS_COLORWRITEENABLE1,7))) {
             unbind();
             return false;
         }
+        skills_=true;
         return true;
     }
     void unbind() {
@@ -97,23 +100,29 @@ class ParticleCoverage {
     }
     // DX9 cannot rely on simultaneous blending with MSAA. Replay immediately,
     // before borrowed UP data or dynamic vertex buffers can change.
-    void replay(IDirect3DSurface9 *world,DrawCall draw) {
+    void replay(IDirect3DSurface9 *world,DrawCall draw,bool mist=false) {
         D3DVIEWPORT9 vp{};
         RECT rect{};
-        DWORD stencil=0;
+        DWORD stencil=0,write=0;
         if (FAILED(device_->GetRenderState(D3DRS_STENCILENABLE,&stencil)) || stencil ||
+            FAILED(device_->GetRenderState(D3DRS_COLORWRITEENABLE,&write)) ||
             FAILED(device_->GetViewport(&vp)) || FAILED(device_->GetScissorRect(&rect)) ||
             FAILED(device_->SetRenderTarget(0,target()))) return;
-        if (SUCCEEDED(device_->SetViewport(&vp)) && SUCCEEDED(device_->SetScissorRect(&rect)))
-            draw();
+        if (SUCCEEDED(device_->SetViewport(&vp)) && SUCCEEDED(device_->SetScissorRect(&rect)) &&
+            SUCCEEDED(device_->SetRenderState(D3DRS_COLORWRITEENABLE,mist?D3DCOLORWRITEENABLE_ALPHA:7)) &&
+            SUCCEEDED(draw())) {
+            if (mist) mist_=true;
+            else skills_=true;
+        }
+        device_->SetRenderState(D3DRS_COLORWRITEENABLE,write);
         device_->SetRenderTarget(0,world);
         device_->SetViewport(&vp);
         device_->SetScissorRect(&rect);
     }
-    IDirect3DTexture9 *resolve() {
-        if (!used_ || bound_) return nullptr;
+    ParticleMasks resolve() {
+        if (!used_ || bound_) return {};
         if (samples_.p && FAILED(device_->StretchRect(samples_,nullptr,surface_,nullptr,D3DTEXF_NONE)))
-            return nullptr;
-        return texture_;
+            return {};
+        return {skills_?texture_.p:nullptr,mist_?texture_.p:nullptr};
     }
 };

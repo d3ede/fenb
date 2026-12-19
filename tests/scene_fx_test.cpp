@@ -481,7 +481,7 @@ int main(int argc, char **argv) {
         float x, y, z;
         DWORD color;
     };
-    Com<IDirect3DTexture9> grassMask;
+    Com<IDirect3DTexture9> grassMask,mistMask;
     Settings::Weather weather = Settings::Weather::None;
     bool weatherReplaced = false;
     ULONGLONG weatherTick = 0;
@@ -1069,7 +1069,7 @@ int main(int argc, char **argv) {
             StateGuard state(d);
             if (fx.prepare(bb, settings)) {
                 state.isolateTargets();
-                fx.draw(bb, settings, grassMask);
+                fx.draw(bb, settings, grassMask, {nullptr,mistMask.p});
             } else if (settings.postEnabled())
                 ok = false;
         }
@@ -2054,6 +2054,27 @@ int main(int argc, char **argv) {
             const auto shaded=Read(d);
             CHECK(ColorDifference(unlit,shaded)>100);
             CHECK(shaded[12*W+12]==unlit[12*W+12]);
+            // A band of daylight mist crosses the lit and shadowed plane.
+            CHECK(SUCCEEDED(d->CreateTexture(W,H,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,mistMask.out(),nullptr)));
+            CHECK(SUCCEEDED(mistMask->LockRect(0,&lock,nullptr,0)));
+            for(UINT y=0;y<H;++y) {
+                auto *row=reinterpret_cast<DWORD *>(static_cast<BYTE *>(lock.pBits)+y*lock.Pitch);
+                for(UINT x=0;x<W;++x)row[x]=(x%32<16)?0x80000000u:0;
+            }
+            mistMask->UnlockRect(0);
+            CHECK(render());
+            const auto glowing=Read(d);
+            unsigned restored=0,isolated=0;
+            for(size_t i=0;i<shaded.size();++i) {
+                const bool covered=(i%W)%32<16;
+                if(!covered || shaded[i]==unlit[i])CHECK(glowing[i]==shaded[i]);
+                if(Luma(unlit[i])>Luma(shaded[i])+8) {
+                    if(covered)restored+=Luma(glowing[i])>Luma(shaded[i])+8;
+                    else ++isolated;
+                }
+            }
+            CHECK(restored>50 && isolated>50);
+            mistMask.out();
             {
                 const auto beforeCanopy=settings;
                 settings.trees=settings.treeFoliage=true;

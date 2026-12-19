@@ -464,10 +464,25 @@ int main(int argc,char** argv) {
             Check(ParticleFrame(dev,true,0xffdbbd94),"draw additive particles on bright sand");
             const DWORD blue=Sample(dev,back,590,200);
             Check((blue&255)>(blue>>16)+65,"keep a blue stroke distinct on bright sand");
-            Check(gray(Sample(dev,back,320,156)) && Sample(dev,back,10,10)==0x22cc77,
-                  "leave equipment and HUD outside daylight correction");
+            const DWORD additive=Sample(dev,back,320,156);
+            Check(gray(additive) && Sample(dev,back,10,10)==0x22cc77,
+                  "keep ordinary equipment grading without a directional light");
             if(argc>2 && !strcmp(argv[2],"--capture"))
                 Check(Screenshot(dev,back,L"FENB-particles-day.png"),"save daylight particle preview");
+            D3DLIGHT9 sun{};
+            sun.Type=D3DLIGHT_DIRECTIONAL;
+            sun.Direction={0,-1,0};
+            sun.Diffuse={.85f,.85f,.85f,1};
+            Check(SUCCEEDED(dev->SetLight(0,&sun)) && SUCCEEDED(dev->LightEnable(0,TRUE)) &&
+                  ParticleFrame(dev,true,0xffdbbd94),"draw a sunlit elemental ribbon");
+            const DWORD compensated=Sample(dev,back,320,156);
+            Check(gray(compensated) && (compensated&255)+5<(additive&255),
+                  "reduce daylight washout before world grading");
+            Check(Sample(dev,back,590,200)==blue && Sample(dev,back,10,10)==0x22cc77,
+                  "isolate elemental blending from skills and HUD");
+            if(argc>2 && !strcmp(argv[2],"--capture"))
+                Check(Screenshot(dev,back,L"FENB-particles-sun.png"),"save elemental daylight preview");
+            dev->LightEnable(0,FALSE);
             Check(ParticleFrame(dev,false) && gray(Sample(dev,back,270,200)),"clear particle coverage on a new world");
         }
         Drop(back.p);Drop(dev.p);saved.save(config);

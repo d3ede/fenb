@@ -77,8 +77,8 @@ for(const item of JSON.parse(fs.readFileSync(new URL('./sfx-materials.json',impo
   if(count>0&&128+count<=b.length)identify(crypto.createHash('sha256').update(b.subarray(128,128+count)).digest('hex'));
  }
 }
-// Keep the ordinary shader and light classification. Some exclusive marks
-// have no styling entry and must stay native even on the additive fallback.
+// Keep the original styling and light classification. Exclusive marks without
+// a styling entry still qualify for the elemental daylight blend.
 for(const [hash,mixed] of entries) {
  if(mixed||shared.has(hash))continue;
  const tag=identities.get(hash);

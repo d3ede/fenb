@@ -1,6 +1,12 @@
 #pragma once
 #include "common.hpp"
 
+// Two views of one frame-local texture. Null views skip unused resolve work.
+struct ParticleMasks {
+    IDirect3DTexture9 *skills = nullptr; // RGB
+    IDirect3DTexture9 *mist = nullptr;   // alpha
+};
+
 // GPU-backed draw arguments may be retained for a bounded material-mask batch.
 // UP draws deliberately use the immediate path: their CPU pointers are borrowed.
 struct SurfaceDraw {

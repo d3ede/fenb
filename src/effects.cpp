@@ -136,7 +136,7 @@ void Effects::pass(IDirect3DSurface9 *target, UINT w, UINT h, IDirect3DPixelShad
     device_->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(Vertex));
 }
 void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTexture9 *grassMask,
-                   IDirect3DTexture9 *particles) {
+                   ParticleMasks masks) {
     device_->SetVertexShader(nullptr);
     device_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
     device_->SetRenderState(D3DRS_ZENABLE, FALSE);
@@ -171,7 +171,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
     device_->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
     // Keep linear filtering on the coverage mask for subpixel grass edges.
     device_->SetTexture(8,grassMask);
-    auto *processed = scene_.process(frame_, s, grassMask!=nullptr);
+    auto *processed = scene_.process(frame_, s, grassMask!=nullptr, masks.mist);
     device_->SetTexture(8,nullptr);
     auto *exposure = scene_.exposure(processed, s);
     device_->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
@@ -213,7 +213,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
     device_->SetPixelShaderConstantF(4, sceneStep, 1);
     // Leave the backbuffer untouched until the last pass. Only allocate
     // another full-size target for frames that actually have particles.
-    const bool protect=particles &&
+    const bool protect=masks.skills &&
         (particleResolve_.p || SUCCEEDED(device_->CreatePixelShader(ShaderParticleResolve,particleResolve_.out()))) &&
         (resolvedSurface_.p || makeTexture(width_,height_,resolved_.out(),resolvedSurface_.out()));
     auto *finalSurface=protect ? resolvedSurface_.p : backbuffer;
@@ -236,7 +236,7 @@ void Effects::draw(IDirect3DSurface9 *backbuffer, const Settings &s, IDirect3DTe
         for (DWORD i=0;i<3;++i) device_->SetTexture(i,nullptr);
         if (!refreshOriginal || SUCCEEDED(device_->StretchRect(backbuffer,nullptr,frameSurface_,nullptr,D3DTEXF_NONE))) {
             device_->SetTexture(2,frame_);
-            pass(backbuffer,width_,height_,particleResolve_,finalImage,particles);
+            pass(backbuffer,width_,height_,particleResolve_,finalImage,masks.skills);
         } else {
             device_->StretchRect(finalSurface,nullptr,backbuffer,nullptr,D3DTEXF_NONE);
         }

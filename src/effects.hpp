@@ -10,7 +10,7 @@ class Effects {
     }
     bool prepare(IDirect3DSurface9 *backbuffer, const Settings &settings);
     void draw(IDirect3DSurface9 *backbuffer, const Settings &settings, IDirect3DTexture9 *grassMask=nullptr,
-              IDirect3DTexture9 *particles=nullptr);
+              ParticleMasks masks={});
     void invalidate();
     void idle(const Settings &);
     size_t bytes() const {

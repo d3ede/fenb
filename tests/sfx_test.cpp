@@ -274,7 +274,7 @@ int main(int argc, char **argv) {
                           == (style && layer!=SfxWeaponLayer));
                     CHECK(SUCCEEDED(submit()));
                     sfx.end(true);
-                    CHECK(SUCCEEDED(d->EndScene()) && !sfx.coverage());
+                    CHECK(SUCCEEDED(d->EndScene()) && !sfx.coverage().skills);
                     if (!adaptive) expected=Read(d);
                     else CHECK(Difference(expected,Read(d),0)==0);
                 }
@@ -299,12 +299,12 @@ int main(int argc, char **argv) {
             {
                 native_refinement::Scope scope(&weapon);
                 CHECK(layerDraw(SfxWeaponLayer|2u)==0 && layerDraw(1)==0);
-                CHECK(!sfx.coverage());
+                CHECK(!sfx.coverage().skills);
             }
             {
                 native_refinement::Scope scope(&weapon);
                 CHECK(layerDraw(SfxGradedModel|1u)==0 && layerDraw(1)==0);
-                CHECK(!sfx.coverage());
+                CHECK(!sfx.coverage().skills);
             }
             {
                 native_refinement::Scope scope(&spell);
@@ -314,10 +314,10 @@ int main(int argc, char **argv) {
                 sfx.begin(settings,false,true,fan,nullptr,false,mainTarget,&call);
                 CHECK(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLEFAN,2,quad,sizeof(V))));
                 sfx.end(true);
-                CHECK(!sfx.coverage());
+                CHECK(!sfx.coverage().skills);
                 CHECK(layerDraw(hand)==0); // A spell reuses the art as a strip.
             }
-            CHECK(SUCCEEDED(d->EndScene()) && sfx.coverage());
+            CHECK(SUCCEEDED(d->EndScene()) && sfx.coverage().skills);
             CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&tag,sizeof(tag),0)));
             sfx.beginFrame(true);
             background();
@@ -338,7 +338,7 @@ int main(int argc, char **argv) {
             Com<IDirect3DSurface9> other;
             CHECK(FAILED(d->GetRenderTarget(1,other.out())) && !other.p);
             CHECK(SUCCEEDED(d->EndScene()));
-            auto *light=sfx.coverage();
+            auto *light=sfx.coverage().skills;
             CHECK(light);
             const auto pixels=Read(d,light);
             CHECK(pixels.size()==W*H);
@@ -346,13 +346,14 @@ int main(int argc, char **argv) {
             CHECK(scene.size()==pixels.size());
             unsigned visible=0;
             for (UINT y=0;y<H;++y) for (UINT x=0;x<W;++x) {
+                CHECK(!(pixels[y*W+x]>>24)); // No armor coverage from skills.
                 if (!(pixels[y*W+x]&0xffffff)) continue;
                 CHECK(x>=W/2);
                 ++visible;
             }
             CHECK(visible>100);
             sfx.beginFrame(true);
-            CHECK(!sfx.coverage());
+            CHECK(!sfx.coverage().skills);
             if (!style) {
                 background();
                 setup();
@@ -361,6 +362,61 @@ int main(int argc, char **argv) {
             }
         }
         d->SetRenderState(D3DRS_COLORWRITEENABLE1,15);
+        // Isolate the same elemental stroke over sand at three sun intensities.
+        // Exercise both additive conventions and the shipped unstyled profile.
+        occlude=false;
+        auto elementFrame=[&](DWORD layer,float daylight,DWORD tint,DWORD source,
+                              std::vector<DWORD> &pixels)->int {
+            CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&layer,sizeof(layer),0)));
+            for(auto &v:quad)v.color=tint;
+            sfx.beginFrame(true);
+            setup();
+            d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffbb955a,1,0);
+            d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
+            sfx.observe();
+            d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+            d->SetRenderState(D3DRS_SRCBLEND,source);
+            MistStateSnapshot before{},after{};
+            CHECK(SUCCEEDED(d->BeginScene()) && before.read(d));
+            sfx.begin(settings,false,true,{},nullptr,false,mainTarget,&call,daylight);
+            CHECK(SUCCEEDED(submit()));
+            sfx.end(true);
+            CHECK(after.read(d) && !memcmp(&before,&after,sizeof(before)));
+            CHECK(SUCCEEDED(d->EndScene()) && !sfx.coverage().skills);
+            pixels=Read(d);
+            CHECK(pixels.size()==W*H);
+            return 0;
+        };
+        for(bool style:{false,true}) {
+            settings.sfx=style;
+            std::vector<DWORD> low,mid,high;
+            for(DWORD layer:{9u,10u,SfxWeaponLayer,SfxWeaponLayer|1u,SfxWeaponLayer|2u}) {
+                for(DWORD source:{D3DBLEND_ONE,D3DBLEND_SRCALPHA}) {
+                    constexpr DWORD blue=0x631538c0;
+                    CHECK(!elementFrame(layer,0,blue,source,low));
+                    CHECK(!elementFrame(layer,.5f,blue,source,mid));
+                    CHECK(!elementFrame(layer,1,blue,source,high));
+                    auto contrast=[](DWORD c){return int(c&255)-int((c>>16)&255);};
+                    unsigned stronger=0;
+                    for(size_t i=0;i<low.size();++i)
+                        stronger+=contrast(high[i])>contrast(mid[i])+5 && contrast(mid[i])>contrast(low[i])+5;
+                    CHECK(stronger>100);
+                }
+            }
+            CHECK(!elementFrame(9,1,0x001538c0,D3DBLEND_SRCALPHA,high));
+            for(auto c:high) CHECK((c&0xffffff)==0xbb955a);
+            CHECK(!elementFrame(9,0,0x60ffffff,D3DBLEND_SRCALPHA,low));
+            CHECK(!elementFrame(9,1,0x60ffffff,D3DBLEND_SRCALPHA,high));
+            CHECK(!Difference(low,high,1));
+            for(DWORD layer:{7u,8u,SfxGradedLayer|1u,SfxGradedModel|1u}) {
+                settings.sfxSmoothAura=false;
+                CHECK(!elementFrame(layer,0,0x701538c0,D3DBLEND_SRCALPHA,low));
+                CHECK(!elementFrame(layer,1,0x701538c0,D3DBLEND_SRCALPHA,high));
+                CHECK(low==high);
+            }
+        }
+        for(auto &v:quad)v.color=fade;
+        CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&tag,sizeof(tag),0)));
         sfx.invalidate();
         CHECK(!sfx.bytes());
         settings=original;
@@ -846,6 +902,7 @@ int main(int argc, char **argv) {
         flatBackground=true;
         bool sand=false;
         float daylight=0;
+        Com<IDirect3DSurface9> trailTarget;
         auto clouds=[&](bool continuous,float amount,float phase=17,bool buffered=false,bool separateModels=false,
                         unsigned modelsCount=1,unsigned pointsCount=6,float grassHeight=0,bool moving=false,bool reuse=false,bool batch=false)->int {
             sfx.beginFrame(true);background();setup();
@@ -890,7 +947,7 @@ int main(int argc, char **argv) {
                         sfx.end();
                     }
                     CHECK(sfx.begin(settings,false,true,continuous?geometry:ParticleDraw{},nullptr,reuse,
-                                    nullptr,nullptr,daylight));
+                                    trailTarget,nullptr,daylight));
                     if(continuous&&settings.sfxSmoothAura)CHECK(SfxFXFixture::captured(sfx,d));
                     if(grassHeight>0)sfx.grassClearance(grassHeight);
                     if(!sfx.skipNativeDraw()){
@@ -934,9 +991,56 @@ int main(int argc, char **argv) {
         for(size_t i=0;i<sunlit.size();++i)
             readable+=blueContrast(sunlit[i])>blueContrast(washed[i])+10;
         CHECK(readable>50);
+        const auto daylightSettings=settings;
+        settings.shadowFX=settings.shadowWorld=true;
+        settings.shadowStrength=1;
+        CHECK(SUCCEEDED(d->GetRenderTarget(0,trailTarget.out())));
+        CHECK(clouds(true,1)==0 && !Difference(sunlit,Read(d),0));
+        auto masks=sfx.coverage();
+        CHECK(!masks.skills && masks.mist);
+        auto alpha=Read(d,masks.mist);
+        CHECK(alpha.size()==W*H);
+        unsigned covered=0;
+        for(DWORD pixel:alpha){
+            CHECK(!(pixel&0xffffff));
+            covered+=(pixel>>24)>8;
+        }
+        CHECK(covered>50 && covered<W*H/2);
+        // A later skill may share the same pixels. Both MRT and replay
+        // must preserve the existing trail channel across that draw.
+        DWORD skill=1;
+        CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&skill,sizeof(skill),0)));
+        setup();
+        auto drawSkill=[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V));};
+        DrawCall callSkill(drawSkill);
+        CHECK(SUCCEEDED(d->BeginScene()));
+        sfx.begin(settings,false,true,{},nullptr,false,trailTarget,&callSkill,1);
+        CHECK(SUCCEEDED(drawSkill()));
+        sfx.end(true);
+        CHECK(SUCCEEDED(d->EndScene()));
+        const auto mixed=sfx.coverage();
+        CHECK(mixed.skills && mixed.skills==mixed.mist);
+        const auto combined=Read(d,mixed.skills);
+        CHECK(combined.size()==alpha.size());
+        unsigned overlap=0;
+        for(size_t i=0;i<alpha.size();++i){
+            // Separate MSAA resolves can round a partially covered edge
+            // to neighboring UNORM8 values.
+            const int delta=int(combined[i]>>24)-int(alpha[i]>>24);
+            CHECK(std::abs(delta)<=(pp.MultiSampleType==D3DMULTISAMPLE_NONE?0:1));
+            overlap+=alpha[i] && (combined[i]&0xffffff);
+        }
+        CHECK(overlap>50);
+        CHECK(SUCCEEDED(texture->SetPrivateData(SfxTag,&tag,sizeof(tag),0)));
         CHECK(clouds(true,0)==0);
         for(DWORD pixel:Read(d))CHECK((pixel&0xffffff)==0xbb955a);
+        if(auto *mask=sfx.coverage().mist)for(DWORD pixel:Read(d,mask))CHECK(!pixel);
         daylight=0;
+        CHECK(clouds(true,1)==0 && !sfx.coverage().mist);
+        settings=daylightSettings;
+        trailTarget.out();
+        sfx.beginFrame(false);
+        CHECK(!sfx.bytes());
         sand=false;
         CHECK(clouds(true,1,17,true)==0);CHECK(Difference(mist,Read(d),1)==0);
         settings.sceneQuality=false;CHECK(clouds(true,1,17,true)==0);CHECK(Difference(mist,Read(d),1)==0);

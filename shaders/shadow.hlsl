@@ -41,6 +41,7 @@ float4 ShadowCastPS(Caster i):COLOR0 {
 sampler2D ZBuffer : register(s1);
 sampler2D Extra : register(s2);
 sampler2D PreviousMask : register(s4);
+sampler2D MistCoverage : register(s7);
 sampler2D GrassCoverage : register(s8);
 float4 GrassSettings : register(c2); // same mask flag as the scene composite
 float4 WorldRows[3] : register(c90);
@@ -53,6 +54,7 @@ float4 Lights : register(c100); // night blend, depth quantization, world ready,
 float4 Texels : register(c101); // screen texel, mask texel
 float4 Vertical : register(c102); // view-space up, lighting distance
 float4 History : register(c103); // history weight, world and actor radii, screen mode
+float4 MistControl : register(c104);
 float DepthAt(float2 uv) {
     float z=tex2Dlod(ZBuffer,float4(uv,0,0)).r;
     return z>=1 ? 2048 : Camera.w/min(-.000001,z-Camera.z);
@@ -231,5 +233,17 @@ float4 ShadowResolvePS(float2 uv:TEXCOORD0):COLOR0 {
     float shadowFade=1-smoothstep(.66*Coverage.w,Coverage.w,distance);
     float lightFade=1-smoothstep(.66,1,distance/max(1,Vertical.w));
     float3 gain=lerp(1,lit,lightFade)*(1-loss*shade*shadowFade);
-    return float4(base.rgb*lerp(1,gain,saturate(weight.x*3)),base.a);
+    float confidence=saturate(weight.x*3);
+    float3 shaded=base.rgb*lerp(1,gain,confidence);
+    [branch]if(MistControl.x>.5) {
+        // Mist writes no depth. Keep the receiver's shadow on the ground,
+        // but return lost light in proportion to visible ribbon opacity.
+        float a=tex2Dlod(MistCoverage,float4(uv,0,0)).a;
+        float shadow=saturate(shade*shadowFade)*confidence;
+        float core=saturate(2.4*a);
+        shaded+=shadow*core*max(0,base.rgb-shaded);
+        // A brighter center fades smoothly to the native colored fringe.
+        shaded+=shadow*core*core*.21*sqrt(base.rgb)*(1-saturate(shaded));
+    }
+    return float4(shaded,base.a);
 }

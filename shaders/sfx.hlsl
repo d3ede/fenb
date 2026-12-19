@@ -23,7 +23,7 @@ float4 Texel : register(c6); // texel xy, kind, crowding/age attenuation
 float4 Screen : register(c7); // inverse viewport / refinement RGB, snapshot valid, wake strength / curtain time / refinement phase
 float4 FogColor : register(c8);
 float4 Fog : register(c9);
-float4 FogExtra : register(c10); // fog density, aura strength, custom color enabled, trail daylight
+float4 FogExtra : register(c10); // fog density, aura strength, custom color enabled, equipment daylight
 float3 RefinementColor(float3 rgb) {
  return FogExtra.z>.5?Screen.xyz*max(rgb.r,max(rgb.g,rgb.b)):rgb;
 }
@@ -56,7 +56,20 @@ float4 ReconstructArt(float2 uv,float2 low,float2 high) {
   sum+=tex2Dlod(Art,float4(clamp(float2(x[i],y[j]),low,high),0,0))*wx[i]*wy[j];
  return saturate(sum);
 }
-float4 ParticleColor(float2 uv,float fogDepth,float4 color,float2 pixel,bool worldParticle) {
+// Premultiplied daylight blend for elemental weapons. Attenuating the
+// destination removes more competing light on sand than on a dark weapon.
+// Key coverage to visible chroma, never the rectangular sprite's alpha alone.
+float4 ElementDaylight(float4 source,float visibility) {
+ float opacity=AlphaStage.z>.5?saturate(source.a):1;
+ float3 light=saturate(source.rgb)*opacity;
+ float peak=max(light.r,max(light.g,light.b));
+ float chroma=(peak-min(light.r,min(light.g,light.b)))/max(peak,.001);
+ float weight=FogExtra.w*visibility*smoothstep(.08,.50,chroma)*smoothstep(.008,.15,peak);
+ // Lift midtones gently. At the core, leave headroom for overlapping layers.
+ float3 rgb=light*(1+weight*(.46-.56*peak));
+ return float4(rgb,weight*min(.78,.84*peak));
+}
+float4 ParticleColor(float2 uv,float fogDepth,float4 color,float2 pixel,bool worldParticle,bool element) {
  float2 low=Bounds.xy+Texel.xy*.5,high=max(low,Bounds.zw-Texel.xy*.5);
  float2 materialUV=uv;
  bool curtain=!worldParticle && Texel.z==5;
@@ -116,14 +129,19 @@ float4 ParticleColor(float2 uv,float fogDepth,float4 color,float2 pixel,bool wor
   else visibility=exp(-FogExtra.x*fogDepth);
  }
  original.rgb=lerp(FogColor.rgb,original.rgb,visibility);
+ if(element)return ElementDaylight(original,visibility);
  return original;
 }
 float4 SfxPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0,float2 pixel:VPOS):COLOR0 {
- return ParticleColor(uv,fogDepth,color,pixel,false);
+ return ParticleColor(uv,fogDepth,color,pixel,false,false);
+}
+// Specialize away curtain and water refraction on the SM3 weapon path.
+float4 ElementPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0):COLOR0 {
+ return ParticleColor(uv,fogDepth,color,0,true,true);
 }
 void SfxCoveragePS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0,float2 pixel:VPOS,
                    out float4 scene:COLOR0,out float4 coverage:COLOR1) {
- scene=coverage=ParticleColor(uv,fogDepth,color,pixel,true);
+ scene=coverage=ParticleColor(uv,fogDepth,color,pixel,true,false);
 }
 // Energy-weighted filtering avoids opaque RGB leaking out of transparent source texels.
 float4 RefinementSample(float2 uv,float2 dx,float2 dy,float2 low,float2 high) {
@@ -193,6 +211,7 @@ float4 StyleAura(float4 original,float2 uv,float fogDepth,float4 color,bool wisp
   else visibility=exp(-FogExtra.x*fogDepth);
  }
  original.rgb=lerp(FogColor.rgb,original.rgb,visibility);
+ if(!wisp && FogExtra.w>0)return ElementDaylight(original,visibility);
  return original;
 }
 float4 AuraPS(float2 uv:TEXCOORD0,float fogDepth:TEXCOORD1,float4 color:COLOR0):COLOR0 {

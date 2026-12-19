@@ -540,7 +540,7 @@ bool SceneFX::replayShadows(ShadowMap &map, bool actor, bool complete) {
     return true;
 }
 
-IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings &s) {
+IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings &s, IDirect3DTexture9 *mist) {
     auto &world = shadows_[0];
     auto &actors = shadows_[1];
     if (!s.shadowsActive() || shadowFailed_ || !shadowFrame_ || (!fastFrame_ && !world.ready && !actors.ready)) return input;
@@ -583,15 +583,19 @@ IDirect3DTexture9 *SceneFX::shadeWorld(IDirect3DTexture9 *input, const Settings 
         {shadowNight_,depth_.quantum()/std::max(.000001f,std::abs(projection_._43)),world.ready ? 1.f : 0.f,actors.ready ? 1.f : 0.f},
         {1.f/w,1.f/h,1.f/shadowMask_.width,1.f/shadowMask_.height},
         {view_._21,view_._22,view_._23,s.shadowLighting>0 ? s.shadowLightDistance : 0.f},
-        {history,.5f*world.size*world.pitch,.5f*actors.size*actors.pitch,fastFrame_ ? 1.f : 0.f}
+        {history,.5f*world.size*world.pitch,.5f*actors.size*actors.pitch,fastFrame_ ? 1.f : 0.f},
+        {mist ? 1.f : 0.f,0,0,0}
     };
     device_->SetPixelShaderConstantF(90,world.rows[0],3);
     device_->SetPixelShaderConstantF(93,actors.rows[0],3);
     device_->SetPixelShaderConstantF(96,parameters[0],std::size(parameters));
     PointSampler point(device_,0);
     if (!pass(shadowMask_,visibility,world.ready ? world.target.texture.p : nullptr,
-              depth_.texture(),actors.ready ? actors.target.texture.p : nullptr) ||
-        !pass(shadowOutput_,shadowResolvePS_,input,depth_.texture(),shadowMask_.texture)) return input;
+              depth_.texture(),actors.ready ? actors.target.texture.p : nullptr)) return input;
+    if (mist) device_->SetTexture(7,mist);
+    const bool resolved=pass(shadowOutput_,shadowResolvePS_,input,depth_.texture(),shadowMask_.texture);
+    if (mist) device_->SetTexture(7,nullptr);
+    if (!resolved) return input;
     if (record)
         prev = {view_,projection_,viewport_,sceneryFrame_,skyMinutes_,world.pitch,s.shadowSoftness,s.shadowWorldLength,now};
     shadowApplied_ = true;

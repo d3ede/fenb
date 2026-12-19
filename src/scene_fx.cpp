@@ -316,9 +316,7 @@ size_t SceneFX::bytes() const {
            mirrorPlane_.bytes() + mirrorColor_.bytes() * (mirrorDepth_.p ? 2 : 1);
 }
 void SceneFX::observe(const Settings &s) {
-    if (camera_ || (!s.weatherEnabled() && !s.ssao && !s.sunRays && !s.fog && !s.dof && !localLights(s) && !s.lightingBalance &&
-                    s.nightFoliage <= 0 && !s.surfaceReflections && !s.puddles && !s.grass && !s.waterV2 &&
-                    !s.shadowsActive() && !(s.sfx && s.sfxSmoothAura && s.sfxAura > 0)))
+    if (camera_ || (!s.postEnabled() && !s.sfx && s.nightFoliage <= 0 && !s.grass && !s.waterV2))
         return;
     DWORD z = 0;
     device_->GetRenderState(D3DRS_ZWRITEENABLE, &z);
@@ -393,7 +391,7 @@ void SceneFX::observe(const Settings &s) {
     BOOL on = FALSE;
     sunValid_ = SUCCEEDED(device_->GetLight(0, &sun_)) && SUCCEEDED(device_->GetLightEnable(0, &on)) && on &&
                 sun_.Type == D3DLIGHT_DIRECTIONAL;
-    // Keep evening mist additive. Use the same light sample across all
+    // Keep evening mist and elemental weapons additive. Use the same light sample across all
     // particles in a frame, including deferred batches and fan reuse.
     const float t = sunValid_ ? std::clamp((LightLuminance(sun_.Diffuse) - .30f) / .42f, 0.f, 1.f) : 0.f;
     trailDaylight_ = t*t*(3.f-2.f*t);
@@ -591,7 +589,8 @@ bool SceneFX::antialias(IDirect3DTexture9 *input, IDirect3DSurface9 *target, con
     device_->SetPixelShaderConstantF(1, control, 1);
     return pass(borrowed, fxaaPS_, input);
 }
-IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s, bool grassMask) {
+IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s, bool grassMask,
+                                   IDirect3DTexture9 *mist) {
     if (!fastFrame_ && surfaceCaptured_ && s.sceneQuality && s.surfaceReflections && s.surfaceStrength > 0)
         recoverScenery(false, s.surfaceDistance);
     if (!shadowFailed_ && s.shadowsActive() && s.shadowWorld && camera_) {
@@ -750,7 +749,7 @@ IDirect3DTexture9 *SceneFX::process(IDirect3DTexture9 *input, const Settings &s,
         device_->SetTexture(7,nullptr);
     }
     auto *beforeShadows = input;
-    input = shadeWorld(input, s);
+    input = shadeWorld(input, s, mist);
     device_->SetPixelShaderConstantF(20, positions_[0], 8);
     device_->SetPixelShaderConstantF(28, colors_[0], 8);
     device_->SetPixelShaderConstantF(36, attenuation_[0], 8);

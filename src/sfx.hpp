@@ -30,7 +30,7 @@ class SfxFX {
     Com<IDirect3DPixelShader9> coveragePS_;
     BCRYPT_ALG_HANDLE hash_ = nullptr;
     Com<IDirect3DVertexShader9> vs_;
-    Com<IDirect3DPixelShader9> ps_, auraPS_, refinementPS_, cloudPS_;
+    Com<IDirect3DPixelShader9> ps_, elementPS_, auraPS_, refinementPS_, cloudPS_;
     Com<IDirect3DVertexShader9> wakeVS_;
     Com<IDirect3DPixelShader9> wakePS_;
     water_wake::Motion wakeMotion_;
@@ -51,7 +51,7 @@ class SfxFX {
     float trailConstants_[11][4]{};
     DWORD trailSource_=D3DBLEND_SRCALPHA;
     refinement_trail::FanCorners trailCorners_;
-    bool trailRange_=false;
+    bool trailRange_=false, trailShadows_=false;
     float trailLift_=0;
     // Only Runtime's validated fan window may extend a command batch.
     // Model ownership always ends at the original boundary. Only finished
@@ -126,7 +126,16 @@ class SfxFX {
             device_->SetRenderState(D3DRS_DESTBLEND,daylight?D3DBLEND_INVSRCALPHA:D3DBLEND_ONE);
             device_->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);device_->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,FALSE);
             FENB_TRAIL_SCOPE(Draw);
-            device_->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(vertices.size()/3),vertices.data(),sizeof(refinement_trail::Vertex));
+            auto draw=[&] {
+                return device_->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(vertices.size()/3),vertices.data(),sizeof(refinement_trail::Vertex));
+            };
+            if(SUCCEEDED(draw()) && daylight && trailShadows_){
+                // Save the visible opacity of the assembled ribbon. Its depth
+                // belongs to the ground when ShadowFX later resolves lighting.
+                Com<IDirect3DSurface9> world;
+                if(SUCCEEDED(device_->GetRenderTarget(0,world.out())) && coverage_.available(world))
+                    coverage_.replay(world,draw,true);
+            }
         }
     }
     bool captureTrail(ParticleDraw draw,DWORD fvf,const D3DMATRIX &world,
@@ -311,6 +320,7 @@ class SfxFX {
     float savedVertex_[13][4]{}, savedPixel_[11][4]{};
     bool compactState_=false;
     DWORD savedFog_ = 0, savedFilters_[2]{}, savedWakeSampler_[4]{}, savedDestination_ = 0;
+    DWORD elementSource_ = 0;
     Com<IDirect3DBaseTexture9> savedTexture_;
     static constexpr D3DSAMPLERSTATETYPE filters_[] = {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER};
     static constexpr D3DSAMPLERSTATETYPE wakeSampler_[] = {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER,
@@ -447,6 +457,7 @@ class SfxFX {
         wakeMotion_={};
         vs_.out();
         ps_.out();
+        elementPS_.out();
         auraPS_.out();
         refinementPS_.out();
         cloudPS_.out();trailArt_.out();
@@ -479,7 +490,7 @@ class SfxFX {
     size_t bytes() const {
         return coverage_.bytes() + (background_.p ? size_t(width_) * height_ * 4 : 0);
     }
-    IDirect3DTexture9 *coverage() { return coverage_.resolve(); }
+    ParticleMasks coverage() { return coverage_.resolve(); }
     void observe() {
         if (camera_)
             return;
@@ -551,18 +562,26 @@ class SfxFX {
         const unsigned material=tagged & 0xffu;
         // Armor trails (7), elemental ribbons (9) and dedicated model art
         // can also emit shared particles. Keep the decision local to the model.
+        const bool elemental=(tagged & SfxWeaponLayer) || material==9 || material==10;
         const bool dedicated=(tagged & (SfxWeaponLayer|SfxGradedModel)) || material==7 || material==9;
         auto *model=native_refinement::current;
         if (model && dedicated) model->worldGraded=true;
         const bool gradedModel=dedicated || (model && model->worldGraded);
         const bool hand=(tagged & SfxHandLayer) && draw.type==D3DPT_TRIANGLEFAN &&
                         draw.primitives==2 && !draw.indices && !draw.buffered.indexed;
-        const bool adaptive=protect && !gradedModel && !hand && !(tagged & SfxGradedLayer);
+        const bool adaptive=protect && !elemental && !gradedModel && !hand && !(tagged & SfxGradedLayer);
         unsigned kind=material == 9 ? 1 : material == 10 ? 8 : material;
-        if(!adaptive && (!kind||(!s.sfx&&kind!=3)))return false;
+        // Only confirmed weapon art gets daylight compensation. Shared sparks
+        // keep ordinary grading even when they follow a dedicated layer.
+        const bool sunlit=elemental && daylight>0 && worldTarget && canSnapshot &&
+                          s.enabled && (s.sfx || protect);
+        if(!adaptive && !sunlit && (!kind||(!s.sfx&&kind!=3)))return false;
         inputState.GetRenderState(D3DRS_ZENABLE, &z);
         inputState.GetRenderState(D3DRS_SRCBLEND, &src);
         inputState.GetRenderState(D3DRS_DESTBLEND, &dst);
+        const bool elementBlend=sunlit && dst==D3DBLEND_ONE;
+        const bool plainElement=elementBlend && (!s.sfx || !kind);
+        if(plainElement)kind=1; // Preserve native sampling for unstyled marks.
         if ((!z&&kind!=5)||(src != D3DBLEND_SRCALPHA && src != D3DBLEND_ONE) ||
             (dst != D3DBLEND_ONE && !(dst == D3DBLEND_INVSRCALPHA && src == D3DBLEND_SRCALPHA)))
             return false;
@@ -638,7 +657,7 @@ class SfxFX {
         // depth-tested additive world pipeline, never generic alpha geometry.
         const bool particle=adaptive && !wake && z &&
                             (kind==1 || kind==2 || (!kind && dst==D3DBLEND_ONE));
-        if (!kind || (!wake && !s.sfx && !particle)) {
+        if (!kind || (!wake && !s.sfx && !particle && !plainElement)) {
             if (particle && coverage_.available(worldTarget))
                 coverage_.replay(worldTarget,*submit);
             return false;
@@ -658,10 +677,11 @@ class SfxFX {
         float layout[] = {fvf & D3DFVF_DIFFUSE ? 1.f : 0.f, transform ? 1.f : 0.f, range ? 1.f : 0.f, 0};
         float c[11][4]{};
         const bool nativeParticle=particle && !s.sfx;
-        c[0][0] = nativeParticle ? 1.f : s.sfxIntensity;
-        c[0][1] = nativeParticle ? 0.f : s.sfxGlow;
-        c[0][2] = nativeParticle ? 1.f : s.sfxSaturation;
-        c[0][3] = nativeParticle ? 0.f : s.sfxSoftness;
+        const bool unstyled=nativeParticle || plainElement;
+        c[0][0] = unstyled ? 1.f : s.sfxIntensity;
+        c[0][1] = unstyled ? 0.f : s.sfxGlow;
+        c[0][2] = unstyled ? 1.f : s.sfxSaturation;
+        c[0][3] = unstyled ? 0.f : s.sfxSoftness;
         c[1][0] = float(operations[0]);
         c[1][1] = float(operations[1]);
         c[1][2] = float(operations[2]);
@@ -711,7 +731,7 @@ class SfxFX {
         memcpy(&c[9][3], &end, 4);
         memcpy(c[10], &density, 4);
         c[10][1] = aura ? s.sfxAura : 0;
-        c[10][3] = refinement ? daylight : 0;
+        c[10][3] = refinement || elementBlend ? daylight : 0;
         if((material==7&&s.sfxAuraCustomColor)||(material==8&&s.sfxWeaponCustomColor)){
             c[10][2]=1;
             c[7][0]=kind==8?s.sfxWeaponR:s.sfxAuraR;
@@ -723,6 +743,7 @@ class SfxFX {
             sampleGlow(*light,draw,fvf,worldView,texture,c,s,material);
         const bool fullTexture=std::abs(c[5][0])+std::abs(c[5][1])+std::abs(c[5][2]-1)+std::abs(c[5][3]-1)<.00001f;
         if(refinement&&fullTexture&&captureTrail(draw,fvf,world,texture,c,src,dst)){
+            trailShadows_=worldTarget && canSnapshot && s.shadowsActive() && s.shadowStrength>0;
             captured_=true;
 #if defined(FENB_ENGINE_OPTIMIZATIONS) && !defined(FENB_DIAGNOSTICS)
             ++performance::trailStats.captured;
@@ -746,8 +767,10 @@ class SfxFX {
             ++draws_;
             return true;
         }
-        auto &shader=softWake ? wakePS_ : refinement ? refinementPS_ : aura ? auraPS_ : ps_;
-        const DWORD *code=softWake ? ShaderWakePS : refinement ? ShaderRefinementPS : aura ? ShaderAuraPS : ShaderSfxPS;
+        auto &shader=softWake ? wakePS_ : refinement ? refinementPS_ : aura ? auraPS_ :
+                     elementBlend ? elementPS_ : ps_;
+        const DWORD *code=softWake ? ShaderWakePS : refinement ? ShaderRefinementPS : aura ? ShaderAuraPS :
+                          elementBlend ? ShaderElementPS : ShaderSfxPS;
         if (!nativeParticle && !shader.p && FAILED(device_->CreatePixelShader(code,shader.out()))) return false;
         if (!saveState(wake)) return false;
         if (softWake) {
@@ -797,7 +820,12 @@ class SfxFX {
         }
         device_->SetPixelShaderConstantF(0, c[0], 11);
         if(!compactState_ || savedFog_)device_->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        if (!nativeParticle)
+        if (elementBlend) {
+            elementSource_=src;
+            if (src!=D3DBLEND_ONE) device_->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE);
+            device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+        }
+        if (!unstyled)
             for(int i=0;i<2;++i)if(!compactState_ || savedFilters_[i]!=D3DTEXF_LINEAR)
                 device_->SetSamplerState(0,filters_[i],D3DTEXF_LINEAR);
         if (capture && !parallel) coverage_.replay(worldTarget,*submit);
@@ -962,6 +990,11 @@ class SfxFX {
         if(!compactState_ || savedFog_)device_->SetRenderState(D3DRS_FOGENABLE, savedFog_);
         for(int i=0;i<2;++i)if(!compactState_ || savedFilters_[i]!=D3DTEXF_LINEAR)
             device_->SetSamplerState(0,filters_[i],savedFilters_[i]);
+        if (elementSource_) {
+            if (elementSource_!=D3DBLEND_ONE) device_->SetRenderState(D3DRS_SRCBLEND,elementSource_);
+            device_->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+            elementSource_=0;
+        }
         if (wakeState_) {
             device_->SetTexture(1, savedTexture_);
             savedTexture_.out();

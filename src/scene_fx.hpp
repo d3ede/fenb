@@ -131,7 +131,7 @@ class SceneFX {
     void setupShadows(const Settings &);
     performance::StaticShadows staticShadows_;
     bool replayShadows(ShadowMap &, bool actor, bool complete=false);
-    IDirect3DTexture9 *shadeWorld(IDirect3DTexture9 *, const Settings &);
+    IDirect3DTexture9 *shadeWorld(IDirect3DTexture9 *, const Settings &, IDirect3DTexture9 *mist);
     Target surfaceMask_, surfaceOutput_, surfaceTrace_;
     Com<IDirect3DSurface9> surfaceMaskDepth_;
     Com<IDirect3DVertexShader9> surfaceVS_;
@@ -347,7 +347,8 @@ class SceneFX {
     void invalidate();
     void releasePost();
     bool prepare(UINT, UINT, const Settings &);
-    IDirect3DTexture9 *process(IDirect3DTexture9 *, const Settings &, bool grassMask=false);
+    IDirect3DTexture9 *process(IDirect3DTexture9 *, const Settings &, bool grassMask=false,
+                              IDirect3DTexture9 *mist=nullptr);
     IDirect3DTexture9 *postTexture() const {
         return output_.texture;
     }
